@@ -33,7 +33,9 @@ Import("env")  # noqa: F821  - injected by PlatformIO
 
 MARK = "FPVGate patch"
 
-REPLACEMENTS = [
+# 3.6.0 (ESP32Async, pinned by commit before 1.9.0-Multi-Alpha-4). Its lock is
+# a plain std::mutex.
+REPLACEMENTS_3_6 = [
     (
         """AsyncEventSourceClient::~AsyncEventSourceClient() {
 #ifdef ESP32
@@ -84,6 +86,37 @@ REPLACEMENTS = [
     ),
 ]
 
+# 3.12.1 already null-checks _client before sending, and its lock is a
+# recursive_mutex (so close() under it in the destructor is fine), but
+# _onDisconnect() still clears _client outside the lock: a send can pass the
+# check and then use it after it is cleared.
+REPLACEMENTS_3_12 = [
+    (
+        """void AsyncEventSourceClient::_onDisconnect() {
+  if (!_client) {
+    return;
+  }
+  _client = nullptr;
+  _server->_handleDisconnect(this);
+}""",
+        """void AsyncEventSourceClient::_onDisconnect() {
+  if (!_client) {
+    return;
+  }
+  {
+    // FPVGate patch: under the lock, so a send in progress finishes with
+    // _client before it is cleared.
+    asyncsrv::lock_guard_type lock(_lockmq);
+    _client = nullptr;
+  }
+  _server->_handleDisconnect(this);
+}""",
+        1,
+    ),
+]
+
+VARIANTS = [REPLACEMENTS_3_6, REPLACEMENTS_3_12]
+
 
 def patch_event_source(env):
     libdeps = os.path.join(env.subst("$PROJECT_LIBDEPS_DIR"), env.subst("$PIOENV"))
@@ -94,15 +127,14 @@ def patch_event_source(env):
         if MARK in text:
             patched += 1
             continue
-        counts = [text.count(old) for old, _, _ in REPLACEMENTS]
-        if not any(counts):
+        variant = next((v for v in VARIANTS if [text.count(old) for old, _, _ in v] == [n for _, _, n in v]), None)
+        if variant is None:
+            if any(text.count(old) for v in VARIANTS for old, _, _ in v):
+                print(f"*** patch_async_event_source: {path} has changed; update scripts/patch_async_event_source.py")
+                env.Exit(1)
             # Another version left in libdeps by an older pin; not the one built.
             continue
-        if counts != [n for _, _, n in REPLACEMENTS]:
-            print(f"*** patch_async_event_source: {path} has changed (matches {counts}); "
-                  "update scripts/patch_async_event_source.py")
-            env.Exit(1)
-        for old, new, _ in REPLACEMENTS:
+        for old, new, _ in variant:
             text = text.replace(old, new)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
