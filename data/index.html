@@ -1738,6 +1738,25 @@
             <div id="settings-osd" class="settings-section">
               <h2 data-i18n="settings.osd.title">On Screen Displays</h2>
 
+              <form id="elrs-osd" onsubmit="saveElrsOsd(event)" style="margin-bottom:24px">
+                <h3 data-i18n="settings.osd.elrs_title">HDZero goggle OSD / ELRS backpack</h3>
+                <p data-i18n="settings.osd.elrs_hint">Sends last lap and best 3 consecutive laps (excluding Gate 1) to one bound backpack. Requires FPVGate hotspot mode on Wi-Fi channel 1. The C3 backpack can receive these packets; C5VRX does not render this OSD.</p>
+                <div class="config-item"><label><input type="checkbox" id="elrs-enabled"> <span data-i18n="settings.osd.elrs_enable">Enable backpack OSD</span></label></div>
+                <div class="config-item"><label for="elrs-phrase" data-i18n="settings.osd.elrs_phrase">Binding phrase (blank keeps current pairing)</label><input id="elrs-phrase" type="password" maxlength="63" autocomplete="new-password"></div>
+                <div class="config-item"><label><input type="checkbox" id="elrs-forget"> <span data-i18n="settings.osd.elrs_forget">Forget pairing (disable OSD first)</span></label></div>
+                <div class="config-item"><label for="elrs-pilot" data-i18n="settings.osd.elrs_pilot">C5 pilot slot (1–8; ignored for RX5808)</label><input id="elrs-pilot" type="number" min="1" max="8" value="1" required></div>
+                <div class="config-item"><label for="elrs-layout" data-i18n="settings.osd.elrs_layout">Layout</label><select id="elrs-layout"><option value="0" data-i18n="settings.osd.elrs_rows">Rows</option><option value="1" data-i18n="settings.osd.elrs_column">Narrow column</option></select></div>
+                <div class="config-item"><label for="elrs-row" data-i18n="settings.osd.elrs_row">Row (0–13 rows / 0–11 column)</label><input id="elrs-row" type="number" min="0" max="13" value="3" required></div>
+                <div class="config-item"><label for="elrs-col" data-i18n="settings.osd.elrs_col">Column (0–18 rows / 0–36 column)</label><input id="elrs-col" type="number" min="0" max="18" value="1" required></div>
+                <div class="config-item"><label><input type="checkbox" id="elrs-idle" checked> <span data-i18n="settings.osd.elrs_idle">Show receiver status and RSSI outside races</span></label></div>
+                <div class="config-item"><label><input type="checkbox" id="elrs-clearOnStop"> <span data-i18n="settings.osd.elrs_clear">Hide results after race stop</span></label></div>
+                <p data-i18n="settings.osd.elrs_restart">Saving restarts FPVGate. Stop the race first. Only the derived pairing ID is stored, not your phrase. An ESP-NOW ACK confirms radio delivery, not on-screen rendering.</p>
+                <button id="elrs-save" type="submit" disabled data-i18n="settings.osd.elrs_save">Save and restart</button>
+                <button id="elrs-test" type="button" onclick="testElrsOsd()" disabled data-i18n="settings.osd.elrs_test">Send display test</button>
+                <button type="button" onclick="loadElrsOsd(false)" data-i18n="settings.osd.elrs_refresh">Refresh status</button>
+                <pre id="elrs-status" role="status" aria-live="polite" style="white-space:pre-wrap"></pre>
+              </form>
+
               <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
                 <p style="margin: 0" data-i18n="settings.osd.description">Use these overlays as OBS Browser Sources for live streaming.</p>
               </div>
@@ -1887,6 +1906,7 @@
     </div>
 
     <script src="script.js" defer></script>
+    <script src="elrs-osd.js" defer></script>
     <script src="race-trace.js" defer></script>
     <script src="c5-multipilot.js" defer></script>
     <script src="event.js" defer></script>

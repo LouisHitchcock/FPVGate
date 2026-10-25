@@ -51,6 +51,26 @@ results. The gate runs the race itself: each racer finishes at the lap limit,
 and the race stops and saves when everyone is done or the heat time runs out,
 even with no browser open.
 
+## Experimental ELRS goggle OSD (1.9.0 development)
+
+**Settings > On Screen Displays** can send last-lap and best-three-consecutive
+times to one bound HDZero/ExpressLRS backpack. Gate 1 is excluded. Select one
+C5 pilot slot, or use the local RX5808 timer. This is opt-in and requires the
+gate's hotspot mode (channel 1); it is not available in Wi-Fi client mode.
+See [setup, compatibility and test status](docs/ELRS_BACKPACK_OSD.md).
+
+This adapts the feature proposed by **renanbsantos** in
+[PR #21](https://github.com/LouisHitchcock/FPVGate/pull/21), rewritten for
+the current race controller and settings UI. The ExpressLRS backpack protocol
+belongs to the [ExpressLRS project](https://github.com/ExpressLRS/Backpack).
+
+The optional C3/C5VRX compatibility test uses
+[C5VRX](https://github.com/Twotoz/C5VRX) by **Twotoz and the C5VRX contributors**,
+not an FPVGate-authored video receiver. Its [official website](https://twotoz.github.io/C5VRX/)
+also provides the C5VRX Discord invite. No C5VRX firmware code is incorporated
+in this OSD sender. This integration is not an official C5VRX release or endorsement;
+C5VRX currently does not render these goggle OSD commands.
+
 ## Screenshots
 
 ![FPVGate race screen timing six pilots from one ESP32-C5 receiver, with lap times, gaps and live standings](images/screenshots/v1.9.0/race-multi-pilot.png)

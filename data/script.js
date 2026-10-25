@@ -9543,6 +9543,7 @@ document.addEventListener("click", function (event) {
 });
 
 function switchSettingsSection(ev, sectionName) {
+  if (sectionName === "osd" && typeof loadElrsOsd === "function") loadElrsOsd(true);
   // Hide all sections
   const sections = document.querySelectorAll(".settings-section");
   sections.forEach((section) => section.classList.remove("active"));

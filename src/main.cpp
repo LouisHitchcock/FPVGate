@@ -3,6 +3,7 @@
 #include "debug.h"
 #include "led.h"
 #include "webserver.h"
+#include "elrs_osd.h"
 #include "racehistory.h"
 #include "race_rssi_recorder.h"
 #include "c5link.h"
@@ -481,6 +482,7 @@ void setup() {
         }
     }
     
+    elrsOsd.begin(&config, &timer, &c5Link, &c5MultiPilot, &c5RaceControl);
 #ifdef HAS_BATTERY_MONITOR
     ws.init(&config, &timer, &monitor, &buzzer, &led, &raceHistory, &storage, &selfTest, &rx, &trackManager, &webhookManager);
 #else
@@ -907,6 +909,7 @@ void loop() {
     // Broadcast lap events to all transports (WiFi + USB)
     if (timer.isLapAvailable()) {
         uint32_t lapTime = timer.getLapTime();
+        if (config.getReceiverRadio() != 2) elrsOsd.onSoloLap(timer.getRaceStartMs(), lapTime);
         transportManager.broadcastLapEvent(lapTime);
 
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)

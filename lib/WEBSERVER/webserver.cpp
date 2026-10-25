@@ -1,4 +1,5 @@
 #include "webserver.h"
+#include "elrs_osd.h"
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_timer.h>
@@ -63,10 +64,11 @@ static const char *wifi_ap_address = "192.168.4.1";
 String wifi_ap_ssid;
 
 static wifi_mode_t effectiveWifiModeForRole(bool primaryAp, Config* /*cfg*/) {
-    return primaryAp ? WIFI_AP : WIFI_STA;
+    return primaryAp ? (elrsOsd.enabled() ? WIFI_AP_STA : WIFI_AP) : WIFI_STA;
 }
 
 void Webserver::requestWifiStackReinit() {
+    elrsOsd.stop();
     WiFi.softAPdisconnect(true);
     WiFi.disconnect(true, true);
     wifiMode = WIFI_OFF;
@@ -576,6 +578,7 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
 }
 
 void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
+    elrsOsd.service(currentTimeMs);
     if (const uint32_t free = lowHeapPending) {
         lowHeapPending = 0;
         if (free < lowHeap.free) {
@@ -759,6 +762,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             case WIFI_AP:
                 DEBUG("Changing to WiFi AP mode\n");
 
+                elrsOsd.stop();
                 WiFi.softAPdisconnect(true);
                 WiFi.disconnect(true);
                 WiFi.mode(WIFI_OFF);
@@ -767,6 +771,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
                 wifiMode = WIFI_AP;
                 WiFi.setHostname(wifi_hostname);  // hostname must be set before the mode is set to STA
                 WiFi.mode(effectiveWifiModeForRole(true, conf));
+                elrsOsd.afterModeSet();
                 changeTimeMs = currentTimeMs;
 
                 // Power-saving settings for AP mode to prevent boot-looping
@@ -777,7 +782,9 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
                 DEBUG("Starting WiFi AP: %s with password: %s\n", wifi_ap_ssid.c_str(), wifi_ap_password);
                 
                 // Start AP with max 4 connections to limit power draw.
-                WiFi.softAP(wifi_ap_ssid.c_str(), wifi_ap_password, 6, 0, 4);
+                if (WiFi.softAP(wifi_ap_ssid.c_str(), wifi_ap_password, elrsOsd.enabled() ? 1 : 6, 0, 4)) {
+                    elrsOsd.afterApStarted();
+                }
 
 #ifdef SEEED_XIAO_ESP32S3
                 // Disable WiFi power saving for faster responsiveness on XIAO
@@ -797,6 +804,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
                 break;
             case WIFI_STA:
                 DEBUG("Connecting to WiFi network\n");
+                elrsOsd.stop();
                 WiFi.softAPdisconnect(true);
                 WiFi.disconnect(true);
                 WiFi.mode(WIFI_OFF);
@@ -883,7 +891,7 @@ static void handleRoot(AsyncWebServerRequest *request) {
     String host = request->host();
     if (!isIp(host)) {
         // Get the device's IP address
-        IPAddress deviceIP = (WiFi.getMode() == WIFI_AP) ? WiFi.softAPIP() : WiFi.localIP();
+        IPAddress deviceIP = (WiFi.getMode() & WIFI_AP) ? WiFi.softAPIP() : WiFi.localIP();
         String redirectUrl = "http://" + deviceIP.toString() + request->url();
         DEBUG("Redirecting %s to %s\n", host.c_str(), redirectUrl.c_str());
         request->redirect(redirectUrl);
@@ -1006,6 +1014,7 @@ void Webserver::startServices() {
     DEBUG("CORS headers configured\n");
 
     startLittleFS();
+    elrsOsd.registerRoutes(server);
     
     // Note: storage is already initialized in main.cpp before webserver starts
     // Do NOT call storage->init() here as it would reset the sdAvailable flag!
@@ -1210,6 +1219,8 @@ EEPROM:\n\
         JsonObject jsonObj = json.as<JsonObject>();
         if (!jsonObj["lapTime"].isNull()) {
             uint32_t lapTimeMs = jsonObj["lapTime"].as<uint32_t>();
+            if (conf->getReceiverRadio() != 2 && timer->isRaceRunning())
+                elrsOsd.onSoloLap(timer->getRaceStartMs(), lapTimeMs);
             if (transportMgr) {
                 transportMgr->broadcastLapEvent(lapTimeMs);
             }
@@ -1303,6 +1314,7 @@ EEPROM:\n\
         }
         // Send sync to slaves first (if master)
         sendSyncCommand(conf, "/timer/clearLaps");
+        elrsOsd.clearSolo();
         // Broadcast clearLaps event to all connected clients (including OSD)
         if (transportMgr) {
             transportMgr->broadcastRaceStateEvent("cleared");
@@ -2084,7 +2096,7 @@ EEPROM:\n\
         
         // Get WiFi mode
         wifi_mode_t mode = WiFi.getMode();
-        if (mode == WIFI_AP) {
+        if (mode & WIFI_AP) {
             doc["mode"] = "AP";
             doc["ssid"] = WiFi.softAPSSID();
             doc["ip"] = WiFi.softAPIP().toString();
