@@ -72,6 +72,7 @@ public:
     // every pass), and queue each one for takePass().
     void setPassStream(bool on) { passStream_ = on; }
     bool takePass(C5Pass &pass);
+    uint32_t timingPassDrops() const { return timingPassDrops_; }
     // Highest filtered value since the last call (0..1023), for the RSSI
     // debug popout: at 25 frames a second a pass's peak would otherwise fall
     // between frames.
@@ -112,6 +113,12 @@ public:
     bool requestManualLap(uint8_t pilot);
 
 private:
+    bool lastTimingCapable_ = false;
+    uint32_t lastTimingSession_ = 0, timingPassDrops_ = 0;
+    C5Peak timingCurrent_[8] = {};
+#ifdef C5_TIMING_TRACE
+    void traceSample(uint8_t pilot, uint16_t filtered, uint16_t input, uint32_t us);
+#endif
     Config *config_ = nullptr;
     C5Link *link_ = nullptr;
     volatile bool running_ = false;

@@ -74,7 +74,18 @@ static Result run(unsigned shape,const std::string& name,uint64_t startUs,std::o
  routeCommands();CHECK(!multi.running());CHECK(node.rejected==0);CHECK(node.reader.bad==0);CHECK(node.reader.overflow==0);CHECK(node.badChunks==0);CHECK(node.failedDumps==0);CHECK(node.state()==node::State::Scan);CHECK(node.scanMask()==15);CHECK(link.scanMode());CHECK(link.tuningReady());CHECK(link.badRecords()==0);CHECK(link.sampleQueueDrops()==0);CHECK(link.sampleSequenceGaps()==0);CHECK(link.acceptedSamples()==node.cycles*4);CHECK(node.cycles>13000);CHECK(radio.measurements>=node.cycles);
  for(unsigned seat=0;seat<4;++seat){CHECK(callbackCounts[seat]==node.cycles);CHECK(result.usb[seat].size()==3);CHECK(result.s3[seat].size()==3);for(unsigned i=0;i<3;++i){CHECK(result.usb[seat][i].crossingUs==result.usb[0][i].crossingUs);CHECK(result.usb[seat][i].peak==result.usb[0][i].peak);CHECK(result.s3[seat][i].crossingUs==result.s3[0][i].crossingUs);CHECK(result.s3[seat][i].levelUs==result.s3[0][i].levelUs);CHECK(result.s3[seat][i].peak==result.s3[0][i].peak);}}
  for(unsigned seat=4;seat<8;++seat){CHECK(callbackCounts[seat]==0);uint16_t v;uint32_t t;CHECK(!link.takeSample(seat,v,t));}
- for(unsigned i=0;i<3;++i){auto u=result.usb[0][i];auto s=result.s3[0][i];int64_t delta=static_cast<int64_t>(s.levelUs)-static_cast<int64_t>(u.crossingUs);int64_t rawDelta=static_cast<int64_t>(s.crossingUs)-static_cast<int64_t>(u.crossingUs);summary<<name<<','<<i+1<<','<<u.crossingUs<<','<<s.crossingUs<<','<<s.levelUs<<','<<rawDelta<<','<<delta<<','<<unsigned(u.peak)*4<<','<<s.peak<<'\n';std::cout<<name<<" pass "<<i+1<<": S3-USB full="<<rawDelta<<" us; level="<<delta<<" us\n";}
+ for(unsigned i=0;i<3;++i){auto u=result.usb[0][i];auto s=result.s3[0][i];int64_t delta=static_cast<int64_t>(s.levelUs)-static_cast<int64_t>(u.crossingUs);int64_t rawDelta=static_cast<int64_t>(s.crossingUs)-static_cast<int64_t>(u.crossingUs);
+#ifdef LOOP_HAVE_S3_TIMING
+#ifdef LOOP_EXPECT_AUTHORITATIVE
+ CHECK(link.timingCoreV1());CHECK(link.timingQueueDrops()==0);CHECK(link.timingSequenceGaps()==0);CHECK(link.timingBadRecords()==0);
+#else
+ CHECK(!link.timingCoreV1());CHECK(!link.timingCoreCapable());CHECK(link.timingSession()==0);
+#endif
+#endif
+#ifdef LOOP_EXPECT_AUTHORITATIVE
+ CHECK(rawDelta==0);CHECK(delta==0);
+#endif
+ summary<<name<<','<<i+1<<','<<u.crossingUs<<','<<s.crossingUs<<','<<s.levelUs<<','<<rawDelta<<','<<delta<<','<<unsigned(u.peak)*4<<','<<s.peak<<'\n';std::cout<<name<<" pass "<<i+1<<": S3-USB full="<<rawDelta<<" us; level="<<delta<<" us\n";}
  std::cout<<"PASS "<<name<<": 4 seats x3 USB and S3 passes, "<<node.cycles<<" cycles, no parser rejects/drops\n";callbackUsb=nullptr;return result;
 }
 int main(){try{std::ofstream passes("passes.csv"),peaks("peaks.csv"),summary("summary.csv");CHECK(passes&&peaks&&summary);passes<<"profile,route,seat,pass,crossing_us,level_us,peak_raw_or_usb_quantized,reported_us\n";peaks<<"profile,route,seat,poll_us,raw_peak,first_us,last_us,level,level_first_us,level_last_us\n";summary<<"profile,pass,usb_us,s3_full_us,s3_level_us,full_minus_usb_us,level_minus_usb_us,usb_peak_x4,s3_peak\n";const char* names[]={"triangle","gaussian","ripple","competing_tops"};for(unsigned p=0;p<4;++p)run(p,names[p],0,passes,peaks,summary);run(0,"triangle_micros_wrap",0x100000000ULL-3000000,passes,peaks,summary);std::cout<<"PASS baseline closed loop, "<<checks<<" checks; differences reported, no cross-route parity assertion\n";}catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

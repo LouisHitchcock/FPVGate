@@ -87,6 +87,17 @@ void C5MultiPilot::update(uint32_t nowMs) {
             if ((manual >> i) & 1) crossing(i, nowUs, true);
     }
 
+    const bool authoritative = link_->timingCoreCapable();
+    const uint32_t session = link_->timingSession();
+    if (authoritative != lastTimingCapable_ || session != lastTimingSession_) {
+        portENTER_CRITICAL(&lapMux_);
+        for (unsigned i = 0; i < 8; ++i) {
+            inside_[i] = false; belowUs_[i] = 0; peak_[i] = {};
+            rhPeak_[i] = timingCurrent_[i] = {}; filtered_[i] = 0;
+        }
+        portEXIT_CRITICAL(&lapMux_);
+        lastTimingCapable_ = authoritative; lastTimingSession_ = session;
+    }
     for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
         if (!config_->getC5Frequency(i)) {   // slot switched off
             filtered_[i] = 0;
@@ -99,6 +110,15 @@ void C5MultiPilot::update(uint32_t nowMs) {
         uint16_t value = 0;
         uint32_t sampleUs = 0;
         while (link_->takeSample(i, value, sampleUs)) {
+            if (authoritative) {
+#ifdef C5_TIMING_TRACE
+                portENTER_CRITICAL(&lapMux_);
+                traceSample(i, value, value, sampleUs); // full-rate C5 input; replay through core
+                portEXIT_CRITICAL(&lapMux_);
+#endif
+                continue; // no second filter, detector or raw-M history
+            }
+
 #ifdef C5_TIMING_DIAGNOSTIC_NO_S3_EMA
             // Bench-only isolation of the S3's additional smoothing stage.
             // Never enabled by a shipping target.
@@ -109,14 +129,7 @@ void C5MultiPilot::update(uint32_t nowMs) {
             if (filtered_[i] > peakHold_[i]) peakHold_[i] = filtered_[i];
             portENTER_CRITICAL(&lapMux_);
 #ifdef C5_TIMING_TRACE
-            if (traceActive_ && i == tracePilot_) {
-                if (!traceCount_) traceFirstUs_ = sampleUs;
-                const uint32_t elapsed = sampleUs - traceFirstUs_;
-                if (elapsed >= traceDurationUs_) traceActive_ = false;
-                else if (traceCount_ < TRACE_CAPACITY)
-                    trace_[traceCount_++] = {elapsed, filtered_[i], value};
-                else { traceFull_ = true; traceActive_ = false; }
-            }
+            traceSample(i, filtered_[i], value, sampleUs);
 #endif
             rhPeak_[i].add(filtered_[i], sampleUs);
             if (filtered_[i] > capturePeak_[i]) capturePeak_[i] = filtered_[i];
@@ -141,7 +154,45 @@ void C5MultiPilot::update(uint32_t nowMs) {
             if (f <= exitHi) belowUs_[i] = sampleUs | 1u;   // never 0, which means "above Exit"
         }
         // Samples stopped (slot retuned, link dropped): finish a pass that was waiting to end.
-        if (inside_[i] && belowUs_[i] && micros() - belowUs_[i] >= PASS_MERGE_MS * 1000u) endPass(i);
+        if (!authoritative && inside_[i] && belowUs_[i] && micros() - belowUs_[i] >= PASS_MERGE_MS * 1000u) endPass(i);
+    }
+    C5TimingRecord record;
+    while (link_->takeTimingRecord(record)) {
+        if (!link_->timingCoreV1() || record.pilot >= 8) continue;
+        const uint8_t i = record.pilot;
+        if (record.kind == 'L') {
+            portENTER_CRITICAL(&lapMux_);
+            filtered_[i] = record.current; lastSampleUs_[i] = record.currentUs;
+            // A raw current maximum must not seed an unaligned RH peak.
+            // During merge retain the core's history-safe level, not raw RSSI.
+            if (record.flags & 1) timingCurrent_[i].start(record.peak, record.lastUs);
+            else timingCurrent_[i].start(record.current, record.currentUs);
+            inside_[i] = (record.flags & 3) != 0;
+            auto& peak = rhPeak_[i];
+            if (record.peak > peak.value) {
+                peak.value = record.peak; peak.firstUs = record.firstUs; peak.lastUs = record.lastUs;
+            } else if (record.peak == peak.value) {
+                if ((int32_t)(record.firstUs - peak.firstUs) < 0) peak.firstUs = record.firstUs;
+                if ((int32_t)(record.lastUs - peak.lastUs) > 0) peak.lastUs = record.lastUs;
+            }
+            if (record.level > peak.level) {
+                peak.level = record.level; peak.levelFirstUs = record.firstUs; peak.levelLastUs = record.lastUs;
+            } else if (record.level == peak.level) {
+                if ((int32_t)(record.firstUs - peak.levelFirstUs) < 0) peak.levelFirstUs = record.firstUs;
+                if ((int32_t)(record.lastUs - peak.levelLastUs) > 0) peak.levelLastUs = record.lastUs;
+            }
+            if (record.peak > peakHold_[i]) peakHold_[i] = record.peak;
+            if (record.peak > capturePeak_[i]) capturePeak_[i] = record.peak;
+            portEXIT_CRITICAL(&lapMux_);
+        } else if (record.kind == 'D') {
+            if (passStream_) {
+                portENTER_CRITICAL(&lapMux_);
+                if (passCount_ < PASS_QUEUE) passes_[passCount_++] = {i, record.timeUs, record.timeUs, record.peak};
+                else ++timingPassDrops_;
+                portEXIT_CRITICAL(&lapMux_);
+            }
+            if (running_) crossing(i, record.timeUs);
+        }
     }
     xSemaphoreGive(updateMutex_);
 }
@@ -232,7 +283,8 @@ C5Peak C5MultiPilot::takeRhPeak(uint8_t pilot) {
     if (pilot >= C5Link::C5_MAX_PILOTS) return {};
     portENTER_CRITICAL(&lapMux_);
     const C5Peak p = rhPeak_[pilot];
-    rhPeak_[pilot].start(filtered_[pilot], lastSampleUs_[pilot]);
+    if (link_ && link_->timingCoreCapable()) rhPeak_[pilot] = timingCurrent_[pilot];
+    else rhPeak_[pilot].start(filtered_[pilot], lastSampleUs_[pilot]);
     portEXIT_CRITICAL(&lapMux_);
     return p;
 }
@@ -330,5 +382,17 @@ void C5MultiPilot::endTraceRead() {
     portENTER_CRITICAL(&lapMux_);
     traceReading_ = false;
     portEXIT_CRITICAL(&lapMux_);
+}
+#endif
+
+#ifdef C5_TIMING_TRACE
+// Caller holds lapMux_; the recorder performs no allocation or IO here.
+void C5MultiPilot::traceSample(uint8_t pilot, uint16_t filtered, uint16_t input, uint32_t us) {
+    if (!traceActive_ || pilot != tracePilot_) return;
+    if (!traceCount_) traceFirstUs_ = us;
+    const uint32_t elapsed = us - traceFirstUs_;
+    if (elapsed >= traceDurationUs_) traceActive_ = false;
+    else if (traceCount_ < TRACE_CAPACITY) trace_[traceCount_++] = {elapsed, filtered, input};
+    else { traceFull_ = true; traceActive_ = false; }
 }
 #endif

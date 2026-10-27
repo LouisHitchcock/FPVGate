@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=../../.pio/hosttest
 mkdir -p "$out"
-cp ../../lib/C5LINK/c5multipilot.h ../../lib/C5LINK/c5multipilot.cpp stubs/*.h "$out"/
+cp ../../lib/C5LINK/c5timing.h ../../lib/C5LINK/c5multipilot.h ../../lib/C5LINK/c5multipilot.cpp stubs/*.h "$out"/
 cp -r stubs/freertos "$out"/
 flags=()
 name=rh_timing_sim

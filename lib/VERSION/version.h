@@ -3,7 +3,9 @@
 
 // FPVGate Firmware Version
 #define FPVGATE_VERSION "1.9.0"
-#ifdef C5_TIMING_DIAGNOSTIC_NO_S3_EMA
+#if defined(C5_TIMING_CORE_V1)
+#define FPVGATE_VERSION_STAGE "alpha-5-diag-core1"
+#elif defined(C5_TIMING_DIAGNOSTIC_NO_S3_EMA)
 #define FPVGATE_VERSION_STAGE "alpha-5-ema-probe"
 #else
 #define FPVGATE_VERSION_STAGE "alpha-5"

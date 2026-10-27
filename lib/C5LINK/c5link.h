@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <FS.h>
 #include "config.h"
+#include "c5timing.h"
 
 // UART contract shared with the ESP32-C5 RF node. Lines are payload*XOR\n,
 // where XOR is the upper-case two-digit XOR of the payload bytes.
@@ -44,6 +45,13 @@ public:
     static constexpr uint32_t POLL_MAX_BYTES = 1024;
     static constexpr uint32_t SLOT_RESEND_MS = 250;
 
+    bool timingCoreCapable() const { return timingCapable_; }
+    bool timingCoreV1() const { return timingActive_; }
+    uint32_t timingSession() const { return timingActive_ ? timingToken_ : 0; }
+    uint32_t timingQueueDrops() const { return timingDrops_; }
+    uint32_t timingSequenceGaps() const { return timingGaps_; }
+    uint32_t timingBadRecords() const { return timingBad_; }
+    bool takeTimingRecord(C5TimingRecord& record);
     void begin(Config *config, HardwareSerial *port, int8_t rxPin, int8_t txPin);
     // True when it stopped at POLL_MAX_BYTES with more waiting.
     bool poll(uint32_t nowMs);
@@ -112,6 +120,20 @@ public:
     const char *updateError() const { return updateError_; }
 
 private:
+    volatile bool timingCapable_ = false, timingActive_ = false;
+    bool timingConfigured_ = false;
+    uint32_t timingToken_ = 0, timingGeneration_ = 0, timingSentMs_ = 0;
+    uint8_t timingEnter_[8] = {}, timingExit_[8] = {};
+    static constexpr uint8_t TIMING_QUEUE = 64;
+    C5TimingRecord timingQueue_[TIMING_QUEUE];
+    uint8_t timingHead_ = 0, timingTail_ = 0;
+    uint8_t timingPassSeq_[8] = {}, timingLevelSeq_[8] = {};
+    bool timingPassValid_[8] = {}, timingLevelValid_[8] = {};
+    uint32_t timingDrops_ = 0, timingGaps_ = 0, timingBad_ = 0;
+    void resetTiming();
+    void timingStatus(const char* line);
+    void serviceTiming(uint32_t nowMs);
+    void handleTimingRecord(uint32_t nowMs);
     Config *config_ = nullptr;
     HardwareSerial *port_ = nullptr;
     uint32_t lastSlotMs_ = 0;

@@ -15,7 +15,7 @@ import subprocess
 from unittest.mock import Mock, patch
 
 
-def run(args, anchor, delayed, quantization_case=False):
+def run(args, anchor, delayed, quantization_case=False, *, quant_phases=None, enter_at=140, exit_at=110, peak_level=200, capture=False, strict_counts=True):
     os.environ['RH_SOURCE'] = str(args.rh_root)
     spec = importlib.util.spec_from_file_location('c5_usb_tests', args.c5_root/'multipilot/test/test_rh_usb.py')
     fixture = importlib.util.module_from_spec(spec)
@@ -57,6 +57,7 @@ def run(args, anchor, delayed, quantization_case=False):
     helper = importlib.util.module_from_spec(helper_spec)
     helper_spec.loader.exec_module(helper)
     undo = None
+    pairs = []
     try:
         with patch.object(fixture.serial_node.serial, 'Serial', return_value=serial), \
              patch.object(fixture.serial_node.gevent, 'sleep'), \
@@ -70,11 +71,11 @@ def run(args, anchor, delayed, quantization_case=False):
             for node in interface.nodes:
                 node.firmware_proctype_str = 'c5zero'
                 node.firmware_version_str = '1.2.4-rc.1'
-            undo = helper.install(fixture.serial_node, anchor_first=anchor)
+            undo = helper.install(fixture.serial_node, anchor_first=anchor, on_pair=pairs.append)
             for seat in range(1,8):
                 interface.set_frequency(seat, 0)
-            interface.set_enter_at_level(0, 140)
-            interface.set_exit_at_level(0, 110)
+            interface.set_enter_at_level(0, enter_at)
+            interface.set_exit_at_level(0, exit_at)
             interface.pass_record_callback = Mock()
             interface.node_crossing_callback = Mock()
             interface.race_status = fixture.RHInterface.BaseHardwareInterface.RACE_STATUS_RACING
@@ -92,13 +93,13 @@ def run(args, anchor, delayed, quantization_case=False):
                     if ms < 1500:
                         level = 30
                     elif ms < 1900:
-                        level = 30+(ms-1500)*150/400
+                        level = 30+(ms-1500)*(peak_level-50)/400
                     elif ms < 2000:
-                        level = 180
+                        level = peak_level-20
                     elif ms <= 2003:
-                        level = 200
+                        level = peak_level
                     elif ms < 2100:
-                        level = 180
+                        level = peak_level-20
                     else:
                         level = 30
                 else:
@@ -107,20 +108,26 @@ def run(args, anchor, delayed, quantization_case=False):
                 poll = ms in (1500,1900,2050,2450) if quantization_case else ms % 100 == 0
                 if poll:
                     phase = (900 if ms == 2050 else 100 if ms == 2450 else 0) if quantization_case else ((ms*37)%1000 if delayed else 0)
+                    if quantization_case and quant_phases is not None:
+                        phase = quant_phases[(1500,1900,2050,2450).index(ms)]
                     serial.wall_us = ms*1000 + phase
                     interface.update()
             live = [call.args[1] for call in interface.pass_record_callback.call_args_list]
-            recalculated = fixture.marshal_recalc(node.history_values, node.history_times, 140, 110)
-            if len(live) != len(centres) or len(recalculated) != len(centres):
+            recalculated = fixture.marshal_recalc(node.history_values, node.history_times, enter_at, exit_at)
+            if strict_counts and (len(live) != len(centres) or len(recalculated) != len(centres)):
                 raise AssertionError((len(live), len(recalculated)))
             errors = [(r-l)*1000 for r,l in zip(recalculated,live)]
             truth_errors = [(l-(60+c/1000))*1000 for l,c in zip(live,centres)]
-            return {'anchor': 'first snapshot read' if anchor else 'stock RH second read',
+            result = {'anchor': 'first snapshot read' if anchor else 'stock RH second read',
                     'variable_io_delay': delayed, 'crossings':len(live),
                     'integer_age_quantization_case': quantization_case,
-                    'live_recalc_errors_ms': errors, 'worst_live_recalc_ms':max(map(abs,errors)),
+                    'live_recalc_errors_ms': errors, 'worst_live_recalc_ms':max(map(abs,errors), default=None),
                     'known_trace_live_errors_ms':truth_errors,
-                    'worst_known_trace_error_ms':max(map(abs,truth_errors))}
+                    'worst_known_trace_error_ms':max(map(abs,truth_errors), default=None)}
+            result['recalculated_crossings'] = len(recalculated)
+            if capture:
+                result.update({'live':live,'recalculated':recalculated,'history_values':list(node.history_values),'history_times':list(node.history_times),'pairs':pairs,'serial_accepts_255':node.is_valid_rssi(255),'max_rssi_value':node.max_rssi_value,'enter':enter_at,'exit':exit_at,'actual_peak':peak_level,'poll_phases_us':quant_phases})
+            return result
     finally:
         if undo is not None:
             undo()
