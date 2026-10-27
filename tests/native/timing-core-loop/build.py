@@ -9,6 +9,7 @@ out=here/'build';out.mkdir(exist_ok=True)
 manifest={}
 groups=[('c5',a.c5_root.resolve()/'multipilot/src',('node_core.h','node_core.cpp','meter.h','meter.cpp','rh_usb.h','rh_usb.cpp')),('s3',a.s3_root.resolve()/'lib/C5LINK',('c5link.h','c5link.cpp','c5multipilot.h','c5multipilot.cpp'))]
 for label,source,names in groups:
+ if label == 'c5':names=tuple(sorted(set(names) | {header.name for header in source.glob('*.h')}))
  for name in names:
   data=(source/name).read_bytes();(out/name).write_bytes(data)
   manifest[label+'/'+name]=hashlib.sha256(data).hexdigest()
