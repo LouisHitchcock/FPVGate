@@ -74,3 +74,17 @@ S3 C5Link::begin ends the driver and clears port_ when FIFO threshold setup fail
 GPIO11/12 have UART0 default IO-MUX functions. UART1 routes there using GPIO configuration. A ROM boot burst before application startup does not prove runtime contention. In the tracked pre-1 generated config the UART console is disabled; the tag lacks the referenced defaults override. A clean reproduction should record the SDK config used by both bootloader and app, then probe the pad from EN assertion through live status. ESP-IDF rollback state resides in otadata; erasing NVS does not correct a selected wrong-profile app.
 
 [ESP32-C5 technical reference manual](https://documentation.espressif.com/esp32-c5_technical_reference_manual_en.pdf) · [ESP-IDF 5.5.1 UART driver](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32c5/api-reference/peripherals/uart.html) · [ESP-IDF 5.5.1 rollback state transitions](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32c5/api-reference/system/ota.html)
+
+## Existing fault capture
+
+For a board already exhibiting the fault, use a fresh output directory and a bench JSON file containing s3_url and scope_host. Run from the S3 worktree:
+
+    python tools/uart_transition_repro.py --capture-only --bench bench.json --out first-fault-001
+
+This mode stops and reads the scope before taking two host snapshots. It does not open USB, stage firmware, change gain or reboot. With --no-scope only s3_url is required. Keep raw response bodies even for non-200 replies. A missing route, scope timeout or failed HTTP response makes the capture incomplete.
+
+## Software verification
+
+PlatformIO built FPVGateC5MKAIO (app SHA-256 8c136c33b5f9ac7ab2246aa5e73e8135111e5fb2c382e16e2c07088997fbc14c), c5mkaio (d0bc775ae2c5174b01612aa812b274bdca9cd2b9803d27424e9653b937e469a3) and legacy xiaoc5 (9f34e06fe388e2dabfe3eaa99d72c21c59e6486eaa01548f3343eb7db81b8940). Disassembly of the diagnostic C5 begin function showed the actual uart_set_pin arguments UART1/TX11/RX12 and UART1/TX24/RX23 respectively. The C5 portable suite passed, including 1263 node checks and 428 RH checks. S3 storage-pause and trial timeline tests, the C++ profile test, C5 trial entry-point checks and the simulated observe-only capture test passed. The latter tests do not exercise IDF bootloader state transitions on hardware.
+
+The published AIO S3 configuration fixes receiverRadio to 2, skips RX5808 initialization and starts UART after peripheral setup. Both the normal frequency-change path and web SPI test guard C5 mode. GPIO4/5 are shared with legacy SPI in source; the audited normal AIO paths do not establish a competing owner. No serial ports were enumerated during the investigation. There is no new hardware acceptance result.

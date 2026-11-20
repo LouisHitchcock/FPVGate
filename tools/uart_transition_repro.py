@@ -10,12 +10,13 @@ def main():
  ap.add_argument('--cycles',type=int,default=5)
  ap.add_argument('--use-staged-image',action='store_true')
  ap.add_argument('--s3-only',action='store_true')
+ ap.add_argument('--capture-only',action='store_true',help='Freeze the scope and read host diagnostics without opening USB or changing gate state')
  ap.add_argument('--no-scope',action='store_true')
  a=ap.parse_args()
  if not __debug__:ap.error('Assertions must be enabled for bench validation')
  bench=json.loads(a.bench.read_text())
  BASE=bench['s3_url'].rstrip('/')
- VERSION=bench['reported_version']
+ VERSION=bench.get('reported_version') if a.capture_only else bench['reported_version']
  scope_address=(bench['scope_host'],int(bench.get('scope_port',5555))) if not a.no_scope else None
  out=a.out.resolve();out.mkdir(parents=True,exist_ok=False);(out/'source.py').write_text(Path(__file__).read_text())
  stop=threading.Event();finished=threading.Event();lock=threading.RLock();latest={};ports={};threads=[]
@@ -114,6 +115,22 @@ def main():
        s.sendall((':WAV:STAR %d\n:WAV:STOP %d\n'%(start,min(int(pre[2]),start+249999))).encode());f.write(block(':WAV:DATA?'))
     s.sendall(b':WAV:MODE NORM\n')
   except Exception as e:state['scopeCaptureError']=repr(e)
+ if a.capture_only:
+  phase('capture-existing-fault')
+  capture_fault()
+  errors=[]
+  for sample in range(2):
+   for name,path in [('update','/api/c5/update'),('system','/api/system/info'),('log','/api/log/recent')]:
+    try:
+     response=requests.get(BASE+path,timeout=5)
+     (out/f'{sample}-{name}.bin').write_bytes(response.content)
+     response.raise_for_status()
+    except requests.RequestException as err:errors.append(str(err))
+   if sample==0:time.sleep(2)
+  if 'scopeCaptureError' in state:errors.append(state['scopeCaptureError'])
+  state.update(status='CAPTURE_INCOMPLETE' if errors else 'CAPTURED',captureErrors=errors,finishedUTC=now())
+  save()
+  return int(bool(errors))
  try:
   if not a.s3_only:assert {p.device:p.serial_number for p in serial.tools.list_ports.comports()}[bench['c5_port']]==bench['c5_serial_number'],'C5 serial identity changed'
   info=get('/api/system/info');assert info['board']=='FPVGateC5MKAIO',info
