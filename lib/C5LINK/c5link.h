@@ -60,6 +60,9 @@ public:
     uint8_t reportedGain() const { return reportedGain_; }
     uint32_t lastHeartbeatMs() const { return lastHeartbeatMs_; }
     uint32_t lastPollUs() const { return lastPollUs_; }
+    uint32_t txBytes() const { return commandBytesWritten_ + chunkBytesWritten_; }
+    uint32_t chunkWriteFailures() const { return chunkWriteFailures_; }
+    uint32_t maxPollGapUs() const { return maxPollGapUs_; }
     uint32_t lastRxMs() const { return lastRxMs_; }
     uint32_t lastValidMs() const { return lastLineMs_; }
     uint32_t rxBytes() const { return rxBytes_; }
@@ -209,6 +212,7 @@ private:
     bool clockValid_ = false;
     uint8_t clockLeak_ = 0;
     uint8_t clockLateRun_ = 0;
+    volatile uint32_t chunkBytesWritten_ = 0, chunkWriteFailures_ = 0, maxPollGapUs_ = 0;
     volatile uint32_t lastHeartbeatMs_ = 0;
     volatile uint32_t lastPollUs_ = 0;
     volatile uint32_t pollGapMaxUs_ = 0;

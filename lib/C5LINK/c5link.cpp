@@ -230,6 +230,7 @@ bool C5Link::poll(uint32_t nowMs) {
     if (lastPollUs_ && pollUs - lastPollUs_ > 20000) traceC5Tasks("poll_gap_us", pollUs - lastPollUs_);
 #endif
     if (lastPollUs_ && pollUs - lastPollUs_ > pollGapMaxUs_) pollGapMaxUs_ = pollUs - lastPollUs_;
+    if (lastPollUs_ && pollUs - lastPollUs_ > maxPollGapUs_) maxPollGapUs_ = pollUs - lastPollUs_;
     lastPollUs_ = pollUs;
     uint32_t bytes = 0;
     // Bulk reads: a driver call per byte cost ~20 us, most of a core at the
@@ -541,7 +542,9 @@ void C5Link::sendChunk(uint32_t nowMs) {
     const uint32_t offset = updateAcked_;
     memcpy(frame + 3, &offset, 4);   // little-endian on both chips
     frame[7 + n] = crc8(frame + 1, 6 + n);
-    port_->write(frame, 8 + n);
+    const size_t written = port_->write(frame, 8 + n);
+    chunkBytesWritten_ += written;
+    if (written != (size_t)(8 + n)) ++chunkWriteFailures_;
     updateSentMs_ = nowMs;
 }
 
