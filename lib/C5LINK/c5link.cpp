@@ -101,8 +101,8 @@ uint8_t C5Link::enabledCount() const {
 }
 
 bool C5Link::pauseForStorage(uint32_t timeoutMs) {
+    if (updating() || !__sync_bool_compare_and_swap(&storageOwner_, 0u, 1u)) return false;
     if (!port_ || !online(millis())) return true;
-    if (updating()) return false;
     storagePauseReady_ = false;
     __sync_synchronize();
     storagePauseRequested_ = true;
@@ -119,6 +119,7 @@ bool C5Link::pauseForStorage(uint32_t timeoutMs) {
 
 void C5Link::resumeAfterStorage() {
     storagePauseRequested_ = false;
+    __sync_lock_release(&storageOwner_);
 }
 
 void C5Link::tuneNext() {

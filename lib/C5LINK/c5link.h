@@ -142,6 +142,7 @@ private:
     volatile uint32_t commandsSent_ = 0;
     volatile uint32_t commandBytesWritten_ = 0;
     volatile uint32_t commandWriteFailures_ = 0;
+    uint32_t storageOwner_ = 0;
     volatile bool storagePauseRequested_ = false;
     bool storagePauseSent_ = false;
     volatile bool storagePauseReady_ = false;

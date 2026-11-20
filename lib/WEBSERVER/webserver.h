@@ -188,5 +188,8 @@ class Webserver : public TransportInterface {
         char error[48] = {};
     };
     C5Image c5Image_;
+#ifdef FPVGATE_C5MK_AIO
+    AsyncWebServerRequest *c5Upload_ = nullptr;
+#endif
     void c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t total);
 };

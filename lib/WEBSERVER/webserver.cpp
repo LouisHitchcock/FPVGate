@@ -1,3 +1,4 @@
+#include <esp_task_wdt.h>
 #include "c5profile.h"
 #include "driver/uart.h"
 #include "webserver.h"
@@ -1615,6 +1616,35 @@ EEPROM:\n";
     server.on("/api/c5/firmware", HTTP_POST,
         [this](AsyncWebServerRequest *request) {
             JsonDocument doc(&webJsonAllocator);
+#ifdef FPVGATE_C5MK_AIO
+            // Collect the HTTP body in request-owned PSRAM. Disconnecting before
+            // completion frees the buffer without touching flash or the receiver.
+            if (c5Upload_ != request) {
+                request->send(409, "text/plain", "Another upload is active or the body is missing");
+                return;
+            }
+            c5Upload_ = nullptr;
+            if (!request->_tempObject || !request->contentLength()) {
+                request->send(400, "text/plain", "Missing, oversized or unbuffered C5 firmware");
+                return;
+            }
+            if (!c5Link || !c5Link->online(millis()) || timer->isRaceRunning() ||
+                (c5RaceControl && c5RaceControl->status().busy) || !c5Link->pauseForStorage()) {
+                request->send(409, "text/plain", "C5 receiver busy or pause unacknowledged");
+                return;
+            }
+            const size_t total = request->contentLength();
+            const bool watched = esp_task_wdt_status(nullptr) == ESP_OK;
+            auto *body = static_cast<uint8_t *>(request->_tempObject);
+            for (size_t offset = 0; offset < total; offset += 4096) {
+                const size_t count = min(size_t(4096), total - offset);
+                c5ImageChunk(body + offset, count, offset, total);
+                if (c5Image_.error[0]) break;
+                if (watched) esp_task_wdt_reset();
+                vTaskDelay(1);
+            }
+            c5Link->resumeAfterStorage();
+#endif
             if (!c5Image_.ok) {
                 doc["error"] = c5Image_.error[0] ? c5Image_.error : "No file received";
             } else {
@@ -1628,7 +1658,20 @@ EEPROM:\n";
         },
         nullptr,
         [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+#ifdef FPVGATE_C5MK_AIO
+            if (!index && !c5Upload_) {
+                c5Upload_ = request;
+                request->onDisconnect([this, request]() {
+                    if (c5Upload_ == request) c5Upload_ = nullptr;
+                });
+                if (total >= 80 && total <= C5_IMAGE_MAX_BYTES)
+                    request->_tempObject = heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            }
+            if (c5Upload_ == request && request->_tempObject && index <= total && len <= total - index)
+                memcpy(static_cast<uint8_t *>(request->_tempObject) + index, data, len);
+#else
             c5ImageChunk(data, len, index, total);
+#endif
         });
 
     server.on("/api/c5/update", HTTP_POST, [this](AsyncWebServerRequest *request) {
