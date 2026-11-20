@@ -2,13 +2,21 @@
 import argparse,datetime,hashlib,json,os,subprocess,sys,threading,time,socket
 from pathlib import Path
 import requests,serial,serial.tools.list_ports
-BASE='http://192.168.7.1'
-ROOT=Path(__file__).resolve().parents[1]
-C5=ROOT.parent/'FPVGateC5MK-release-1.2.6'
-VERSION='1.2.6-d6d7'
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def main():
- ap=argparse.ArgumentParser();ap.add_argument('--out',required=True,type=Path);ap.add_argument('--cycles',type=int,default=5);ap.add_argument('--use-staged-image',action='store_true');ap.add_argument('--s3-only',action='store_true');ap.add_argument('--no-scope',action='store_true',help='Exclude scope capture for software-only restart checks');a=ap.parse_args()
+ ap=argparse.ArgumentParser()
+ ap.add_argument('--bench',required=True,type=Path,help='JSON bench configuration (see docs/C5_UART_INVESTIGATION.md)')
+ ap.add_argument('--out',required=True,type=Path)
+ ap.add_argument('--cycles',type=int,default=5)
+ ap.add_argument('--use-staged-image',action='store_true')
+ ap.add_argument('--s3-only',action='store_true')
+ ap.add_argument('--no-scope',action='store_true')
+ a=ap.parse_args()
+ if not __debug__:ap.error('Assertions must be enabled for bench validation')
+ bench=json.loads(a.bench.read_text())
+ BASE=bench['s3_url'].rstrip('/')
+ VERSION=bench['reported_version']
+ scope_address=(bench['scope_host'],int(bench.get('scope_port',5555))) if not a.no_scope else None
  out=a.out.resolve();out.mkdir(parents=True,exist_ok=False);(out/'source.py').write_text(Path(__file__).read_text())
  stop=threading.Event();finished=threading.Event();lock=threading.RLock();latest={};ports={};threads=[]
  state={'status':'PREFLIGHT','utc':now(),'phase':'preflight','cycle':0,'completed':[],'firstFailure':None,'usbCommandsSent':0}
@@ -23,7 +31,7 @@ def main():
   stop.set()
   try:
    if not a.no_scope:
-    with socket.create_connection(('192.168.0.20',5555),timeout=1) as scope:scope.sendall(b':STOP\n')
+    with socket.create_connection(scope_address,timeout=1) as scope:scope.sendall(b':STOP\n')
   except OSError:pass
  def check():
   if stop.is_set():raise RuntimeError(state['firstFailure']['reason'])
@@ -79,22 +87,25 @@ def main():
    # Require receiver to remain online and streaming after settings persistence.
    prior=latest.get('records',0);time.sleep(2);check();assert latest.get('on') and latest.get('records',0)>prior,'Receiver stopped after gain acknowledgment'
  def verify():
-  v=get('/api/c5/update');assert v['c5']['board']=='xiaoc5' and v['c5']['version']==VERSION and v['c5']['online'],v
+  v=get('/api/c5/update');assert v['c5']['board']==bench['reported_board'] and v['c5']['version']==VERSION and v['c5']['online'],v
   assert v['link']['writeFailures']==0,v;challenge(original_gain)
  def capture_fault():
   if a.no_scope:return
   try:
-   with socket.create_connection(('192.168.0.20',5555),timeout=3) as s:
+   with socket.create_connection(scope_address,timeout=3) as s:
     s.settimeout(5);s.sendall(b':STOP\n:DISP:DATA? ON,OFF,PNG\n')
     def read(n):
      b=b''
-     while len(b)<n:b+=s.recv(n-len(b))
+     while len(b)<n:
+      chunk=s.recv(n-len(b))
+      if not chunk:raise EOFError("Scope disconnected during capture")
+      b+=chunk
      return b
     def block(cmd):
      s.sendall((cmd+'\n').encode());assert read(1)==b'#';n=int(read(1));b=read(int(read(n)));read(1);return b
     # The screenshot query was already issued above.
     assert read(1)==b'#';n=int(read(1));(out/'first-fault-scope.png').write_bytes(read(int(read(n))));read(1)
-    for ch in [1,2]:
+    for ch in range(1,5):
      s.sendall((':WAV:SOUR CHAN%d\n:WAV:MODE RAW\n:WAV:FORM BYTE\n:WAV:PRE?\n'%ch).encode());line=b''
      while not line.endswith(b'\n'):line+=read(1)
      pre=[float(x) for x in line.decode().strip().split(',')];dump('first-fault-ch%d-preamble.json'%ch,pre)
@@ -104,15 +115,15 @@ def main():
     s.sendall(b':WAV:MODE NORM\n')
   except Exception as e:state['scopeCaptureError']=repr(e)
  try:
-  if not a.s3_only:assert {p.device:p.serial_number for p in serial.tools.list_ports.comports()}.get('COM24')=='10:BD:A3:CA:38:3C','COM24 identity changed'
+  if not a.s3_only:assert {p.device:p.serial_number for p in serial.tools.list_ports.comports()}[bench['c5_port']]==bench['c5_serial_number'],'C5 serial identity changed'
   info=get('/api/system/info');assert info['board']=='FPVGateC5MKAIO',info
   baseline={name:get(path) for name,path in [('config','/config'),('history','/races'),('event','/api/event'),('tracks','/tracks')]};dump('baseline.json',baseline);dump('system-before.json',info)
   race=get('/api/c5/race');assert not race['running'] and not race['busy'],race
-  original_gain=baseline['config']['c5Gain'];image=C5/'.dev/builds/C5MK-1.2.6-d6d7-xiaoc5/xiaoc5-d6d7-firmware.bin';raw=image.read_bytes();assert hashlib.sha256(raw).hexdigest()=='3d58c4f27f06593f5cc94bf3a4b4cef66b6d3b33ad90cabf1661a940ae443589'
+  original_gain=baseline['config']['c5Gain'];image=Path(bench['image_path']);raw=image.read_bytes();assert hashlib.sha256(raw).hexdigest()==bench['image_sha256']
   state.update(status='RUNNING',c5AppSHA256=hashlib.sha256(raw).hexdigest(),baselineGain=original_gain);save()
   if not a.no_scope:
-   with socket.create_connection(('192.168.0.20',5555),timeout=3) as s:s.sendall(b':STOP\n:TIM:SCAL 0.001\n:TIM:OFFS 0\n:TRIG:MODE EDGE\n:TRIG:EDG:SOUR CHAN1\n:TRIG:EDG:SLOP NEG\n:TRIG:EDG:LEV 1.65\n:TRIG:SWE NORM\n:RUN\n')
-  serial_targets=[('s3','COM23')] + ([] if a.s3_only else [('c5','COM24')])
+   with socket.create_connection(scope_address,timeout=3) as s:s.sendall(b':STOP\n:TIM:SCAL 0.001\n:TIM:OFFS 0\n:TRIG:MODE EDGE\n:TRIG:EDG:SOUR CHAN1\n:TRIG:EDG:SLOP NEG\n:TRIG:EDG:LEV 1.65\n:TRIG:SWE NORM\n:RUN\n')
+  serial_targets=[('s3',bench['s3_port'])] + ([] if a.s3_only else [('c5',bench['c5_port'])])
   for label,port in serial_targets:
    t=threading.Thread(target=passive,args=(label,port),daemon=True);t.start();threads.append(t)
   t=threading.Thread(target=events,daemon=True);t.start();threads.append(t)
@@ -121,7 +132,7 @@ def main():
   if a.s3_only:
    state['scope']='S3 software restart and C5 UART recovery only; C5 OTA/staging/native USB excluded';save()
   elif a.use_staged_image:
-   staged=get('/api/c5/update')['image'];assert staged=={'version':VERSION,'board':'xiaoc5','size':len(raw)},staged
+   staged=get('/api/c5/update')['image'];assert staged=={'version':VERSION,'board':bench['image_board'],'size':len(raw)},staged
    state['scope']='Startup-only isolation using exact image staged in run-02; staging UART loss remains an open failure';save()
   else:
    phase('c5-image-staging');r=request('/api/c5/firmware',method='POST',data=raw,headers={'Content-Type':'application/octet-stream'},timeout=40);dump('staged-image.json',r.json());check();time.sleep(2);check()
@@ -155,13 +166,16 @@ def main():
   state.update(status='COMPLETED',finishedUTC=now(),baselineRestored=True);save()
  except BaseException as e:
   fail(repr(e));capture_fault();state.update(status='FAILED',finishedUTC=now(),preservedFailureState=True,wedgedConfirmed=False,settingsMayDiffer=state['phase']!='preflight');save();print('STOPPED:',repr(e),flush=True)
+  for path,name in [('/api/c5/update','first-fault-update'),('/api/system/info','first-fault-system')]:
+   try:dump(name,requests.get(BASE+path,timeout=5).json())
+   except (requests.RequestException,ValueError) as err:dump(name,{'captureError':str(err)})
   # Preserve the fault: no reboot, USB console query or automatic setting write.
   try:
    r=requests.get(BASE+'/api/log/recent',timeout=5);(out/'first-fault-log-response.bin').write_bytes(r.content)
   except Exception:pass
  finally:
   finished.set()
-  for p in ports.values():
+  for p in list(ports.values()):
    try:p.close()
    except Exception:pass
  return 0 if state['status']=='COMPLETED' else 1
