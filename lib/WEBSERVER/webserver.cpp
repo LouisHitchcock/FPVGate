@@ -1686,6 +1686,10 @@ EEPROM:\n";
             image["version"] = c5Image_.version;
             image["board"] = c5Image_.board;
             image["size"] = c5Image_.size;
+            char digest[65];
+            for (size_t i = 0; i < sizeof(c5Image_.sha256); ++i)
+                snprintf(digest + 2 * i, 3, "%02x", c5Image_.sha256[i]);
+            image["sha256"] = digest;
         }
         if (c5Link) {
             doc["state"] = states[(uint8_t)c5Link->updateState()];

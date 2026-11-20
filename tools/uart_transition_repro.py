@@ -132,8 +132,9 @@ def main():
   if a.s3_only:
    state['scope']='S3 software restart and C5 UART recovery only; C5 OTA/staging/native USB excluded';save()
   elif a.use_staged_image:
-   staged=get('/api/c5/update')['image'];assert staged=={'version':VERSION,'board':bench['image_board'],'size':len(raw)},staged
-   state['scope']='Startup-only isolation using exact image staged in run-02; staging UART loss remains an open failure';save()
+   staged=get('/api/c5/update')['image']
+   assert staged['sha256']==bench['image_sha256'] and staged['board']==bench['image_board'] and staged['size']==len(raw),staged
+   state['scope']='Startup-only isolation using digest-verified staged image';save()
   else:
    phase('c5-image-staging');r=request('/api/c5/firmware',method='POST',data=raw,headers={'Content-Type':'application/octet-stream'},timeout=40);dump('staged-image.json',r.json());check();time.sleep(2);check()
   for cycle in range(1,1 if a.s3_only else a.cycles+1):
