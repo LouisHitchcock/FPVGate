@@ -1,3 +1,4 @@
+#include "c5profile.h"
 #include "c5link.h"
 #include <LittleFS.h>
 #include "debug.h"
@@ -142,6 +143,7 @@ void C5Link::sendPayload(const char *payload) {
     snprintf(checksum, sizeof(checksum), "%02X", xorChecksum(payload));
     written += port_->print(checksum);
     written += port_->print('\n');
+    if (!strcmp(payload, "Q") && written == 5) lastHeartbeatMs_ = millis();
     ++commandsSent_;
     commandBytesWritten_ += written;
     if (written != strlen(payload) + 4) ++commandWriteFailures_;
@@ -246,6 +248,8 @@ bool C5Link::poll(uint32_t nowMs) {
             got = port_->read(chunk, (size_t)avail < sizeof(chunk) ? (size_t)avail : sizeof(chunk));
             at = 0;
             if (!got) break;
+            lastRxMs_ = nowMs;
+            rxBytes_ += got;
         }
         const uint8_t b = chunk[at++];
         ++bytes;
@@ -384,16 +388,7 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
             strlcpy(state_, status, sizeof(state_));
             firmware_ = fields >= 4 ? (uint8_t)firmware : 1;
             strlcpy(version_, fields >= 6 ? version : "", sizeof(version_));
-            strlcpy(board_, fields >= 6 ? board : "", sizeof(board_));
-            // C5MK 1.3.0 pre-releases for the C5MK AIO's D6/D7 (UART1) wiring
-            // ("...-d6d7") still said "xiaoc5", the legacy D4/D5 wiring. Report
-            // them as the AIO board so an update over the link fetches the
-            // c5mkaio image, not the legacy one. Checked on the full version:
-            // version_ keeps only 15 characters.
-            const size_t versionLength = strlen(version);
-            if (fields >= 6 && strcmp(board, "xiaoc5") == 0 && versionLength >= 5 &&
-                strcmp(version + versionLength - 5, "-d6d7") == 0)
-                strlcpy(board_, "c5mkaio", sizeof(board_));
+            strlcpy(board_, fields >= 6 ? c5HardwareProfile(version, board) : "", sizeof(board_));
             if (storagePauseSent_) {
                 storagePauseReady_ = freq == 0 && strcmp(status, "ERR_FREQ") == 0;
                 tuningReady_ = false;

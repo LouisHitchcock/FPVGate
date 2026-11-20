@@ -58,6 +58,11 @@ public:
     bool tuningReady() const { return tuningReady_; }
     uint16_t requestedFrequency() const { return requestedFrequency_; }
     uint8_t reportedGain() const { return reportedGain_; }
+    uint32_t lastHeartbeatMs() const { return lastHeartbeatMs_; }
+    uint32_t lastPollUs() const { return lastPollUs_; }
+    uint32_t lastRxMs() const { return lastRxMs_; }
+    uint32_t lastValidMs() const { return lastLineMs_; }
+    uint32_t rxBytes() const { return rxBytes_; }
     bool started() const { return port_ != nullptr; }
     uint8_t currentPilot() const { return activePilot_; }
     uint16_t rssi(uint8_t pilot) const { return pilot < C5_MAX_PILOTS ? rssi_[pilot] : 0; }
@@ -164,6 +169,7 @@ private:
     uint32_t readyToFirstSampleUs_ = 0;
     uint32_t tuneToFirstSampleUs_ = 0;
     uint8_t activePilot_ = 0;
+    volatile uint32_t lastRxMs_ = 0, rxBytes_ = 0;
     volatile uint32_t lastLineMs_ = 0;   // read by the web task on the other core
     volatile bool heardAny_ = false;
     uint16_t requestedFrequency_ = 0;
@@ -203,12 +209,13 @@ private:
     bool clockValid_ = false;
     uint8_t clockLeak_ = 0;
     uint8_t clockLateRun_ = 0;
-    uint32_t lastPollUs_ = 0;
+    volatile uint32_t lastHeartbeatMs_ = 0;
+    volatile uint32_t lastPollUs_ = 0;
     volatile uint32_t pollGapMaxUs_ = 0;
     volatile uint32_t pollBytesMax_ = 0;
 
     uint8_t firmware_ = 0;
-    char version_[16] = "";
+    char version_[32] = "";
     char board_[12] = "";
 
     // Update.
@@ -216,7 +223,7 @@ private:
     volatile bool updateRequested_ = false;
     volatile UpdateState updateState_ = UpdateState::Idle;
     char updatePath_[32] = {};
-    char updateVersion_[16] = {};
+    char updateVersion_[32] = {};
     uint8_t updateSha_[32] = {};
     volatile uint32_t updateSize_ = 0;
     volatile uint32_t updateAcked_ = 0;   // bytes the C5 has written

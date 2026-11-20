@@ -1,3 +1,5 @@
+#include "c5profile.h"
+#include "driver/uart.h"
 #include "webserver.h"
 #include "elrs_backpack.h"
 #include <esp_ota_ops.h>
@@ -588,9 +590,10 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
     if (head[0] != 0xE9 || chip != 23 || magic != 0xABCD5432) return fail("That isn't ESP32-C5 firmware");
     if (!plus || !plus[1]) return fail("That firmware doesn't say which C5 board it is for");
     *plus++ = 0;
+    if (strlen(plus) >= sizeof(c5Image_.board)) return fail("C5 board name too long");
     if (!LittleFS.rename(C5_IMAGE_TMP_PATH, C5_IMAGE_PATH)) return fail("Couldn't store the file");
     strlcpy(c5Image_.version, version, sizeof(c5Image_.version));
-    strlcpy(c5Image_.board, plus, sizeof(c5Image_.board));
+    strlcpy(c5Image_.board, c5HardwareProfile(version, plus), sizeof(c5Image_.board));
     c5Image_.size = (uint32_t)total;
     c5Image_.ok = true;
 }
@@ -1657,6 +1660,13 @@ EEPROM:\n";
             link["commandsSent"] = c5Link->commandsSent();
             link["bytesWritten"] = c5Link->commandBytesWritten();
             link["writeFailures"] = c5Link->commandWriteFailures();
+            link["lastHeartbeatMs"] = c5Link->lastHeartbeatMs();
+            link["lastPollUs"] = c5Link->lastPollUs();
+            link["lastRxMs"] = c5Link->lastRxMs();
+            link["lastValidMs"] = c5Link->lastValidMs();
+            link["rxBytes"] = c5Link->rxBytes();
+            link["driverInstalled"] = uart_is_driver_installed(UART_NUM_1);
+            link["portAssigned"] = c5Link->started();
             link["txPin"] = C5_UART_TX_PIN;
             link["rxPin"] = C5_UART_RX_PIN;
             link["txSignal"] = REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * C5_UART_TX_PIN) & GPIO_FUNC0_OUT_SEL;

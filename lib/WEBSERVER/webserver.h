@@ -183,7 +183,7 @@ class Webserver : public TransportInterface {
         bool ok = false;
         uint32_t size = 0;
         uint8_t sha256[32] = {};
-        char version[16] = {};   // "1.0.0"
+        char version[32] = {};   // C5 app descriptor
         char board[12] = {};     // "c5zero"
         char error[48] = {};
     };
