@@ -441,7 +441,7 @@ const C5UI = (() => {
   function onRssi(d) {
     const t = now();
     const rssi = (d.rssi || []).map(v => Number(v) / RSSI_SCALE);
-    live = { on: !!d.on, started: d.started !== false, st: d.st || "", mhz: d.mhz || 0, gain: d.gain,
+    live = { on: !!d.on, hears: d.hears !== false, started: d.started !== false, st: d.st || "", mhz: d.mhz || 0, gain: d.gain,
              race: !!d.race, inside: d.in || [], at: t, scan: !!d.scan,
              racers: +d.racers || 0, multi: !!d.multi };
     recordLink(t, d);
@@ -540,6 +540,11 @@ const C5UI = (() => {
       cls = "c5p-bad";
     } else if (!live.on) {
       msg = "No reply from the C5. Check the wiring (S3 D3 → C5 GPIO4, S3 D4 ← C5 GPIO5, GND) and that the C5 is powered.";
+      cls = "c5p-bad";
+    } else if (!live.hears) {
+      // Its status arrives, but it isn't receiving the gate's commands.
+      msg = "The C5 is sending but can't hear the gate, so it gets no pilot settings. Power the gate off and on. " +
+            "If it stays, check the S3 TX → C5 RX wire, or reflash the C5 with the firmware for this board.";
       cls = "c5p-bad";
     } else if (!enabled) {
       msg = "C5 online. No pilots set: pick a band and press Fill, or choose a frequency on a card.";

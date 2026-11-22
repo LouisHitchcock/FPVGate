@@ -8,6 +8,15 @@
 #include <esp_timer.h>
 #include <soc/gpio_reg.h>
 #include <soc/gpio_sig_map.h>
+#include <soc/gpio_periph.h>
+#include <soc/io_mux_reg.h>
+#include <soc/uart_reg.h>
+#include <soc/rtc_io_reg.h>
+#include <soc/rtc_cntl_reg.h>
+#include <soc/sens_reg.h>
+#include <soc/apb_saradc_reg.h>
+#include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include <esp_core_dump.h>
 #include "logring.h"
 #ifdef FPVGATE_ETH_W5500
@@ -634,6 +643,10 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             inside.add(c5MultiPilot->inside(i) ? 1 : 0);
         }
         rssiDoc["on"] = c5Link->online(currentTimeMs);
+        // Online but not receiving the S3's commands (one-way link).
+        rssiDoc["hears"] = c5Link->hearsS3();
+        rssiDoc["deafEvents"] = c5Link->deafEvents();
+        rssiDoc["echoLines"] = c5Link->echoLines();
         rssiDoc["started"] = c5Link->started();
         rssiDoc["st"] = c5Link->state();
         rssiDoc["mhz"] = c5Link->tunedFrequency();
@@ -803,6 +816,14 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     if (changeMode != wifiMode && changeMode != WIFI_OFF && (currentTimeMs - changeTimeMs) > WIFI_RECONNECT_TIMEOUT_MS) {
         switch (changeMode) {
             case WIFI_AP:
+#ifdef BENCH_NO_WIFI
+                // Bench only: leave the radio off to test its effect on the C5 link.
+                WiFi.mode(WIFI_OFF);
+                wifiMode = WIFI_AP;
+                changeTimeMs = currentTimeMs;
+                DEBUG("BENCH: WiFi AP skipped, radio off\n");
+                break;
+#endif
                 DEBUG("Changing to WiFi AP mode\n");
 
                 elrsBackpack.stop();
@@ -1698,6 +1719,19 @@ EEPROM:\n";
     server.on("/api/c5/update", HTTP_GET, [this](AsyncWebServerRequest *request) {
         static const char *const states[] = {"idle", "starting", "sending", "finishing", "restarting", "done", "failed"};
         JsonDocument doc(&webJsonAllocator);
+        // Bench: ?releaseRx=1 drops any pad hold and the RTC pull-down on the
+        // C5 RX pin, ?releaseRx=2 also detaches it from the UART (pure input).
+        if (request->hasParam("releaseRx")) {
+            const int how = request->getParam("releaseRx")->value().toInt();
+            gpio_hold_dis((gpio_num_t)C5_UART_RX_PIN);
+            rtc_gpio_hold_dis((gpio_num_t)C5_UART_RX_PIN);
+            rtc_gpio_pulldown_dis((gpio_num_t)C5_UART_RX_PIN);
+            if (how >= 2) {
+                gpio_reset_pin((gpio_num_t)C5_UART_RX_PIN);
+                gpio_set_direction((gpio_num_t)C5_UART_RX_PIN, GPIO_MODE_INPUT);
+            }
+            doc["releasedRx"] = how;
+        }
         if (c5Link) {
             JsonObject link = doc["link"].to<JsonObject>();
             link["commandsSent"] = c5Link->commandsSent();
@@ -1725,9 +1759,78 @@ EEPROM:\n";
                 link["taskPriority"] = (unsigned)uxTaskPriorityGet(task);
             link["sampleQueueBytes"] = c5Link->sampleQueueBytes();
             link["sampleQueueExternal"] = c5Link->sampleQueueExternal();
+            // Commands the C5 reports hearing; absent for firmware without it.
+            if (c5Link->hearingKnown()) link["c5Heard"] = c5Link->c5Heard();
+            link["deafEvents"] = c5Link->deafEvents();
+            link["echoLines"] = c5Link->echoLines();
+            // Read-only pad and UART routing, to see what the RX pin really
+            // listens to. A software restart keeps the GPIO matrix, so this
+            // also shows state left by the image before.
+            JsonObject pads = link["pads"].to<JsonObject>();
+            auto outSel = [](int pin) { return REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * pin); };
+            const uint32_t rxOut = outSel(C5_UART_RX_PIN);
+            const uint32_t enable = REG_READ(GPIO_ENABLE_REG), level = REG_READ(GPIO_IN_REG);
+            pads["rxOutSignal"] = rxOut & GPIO_FUNC0_OUT_SEL;                  // 256 = plain GPIO
+            pads["rxOenBySoftware"] = (rxOut & GPIO_FUNC0_OEN_SEL) != 0;
+            pads["rxOutputEnabled"] = (enable >> C5_UART_RX_PIN) & 1;
+            pads["txOutputEnabled"] = (enable >> C5_UART_TX_PIN) & 1;
+            pads["rxLevel"] = (level >> C5_UART_RX_PIN) & 1;
+            pads["txLevel"] = (level >> C5_UART_TX_PIN) & 1;
+            const uint32_t rxMux = REG_READ(GPIO_PIN_MUX_REG[C5_UART_RX_PIN]);
+            pads["rxMuxFunc"] = (rxMux >> MCU_SEL_S) & MCU_SEL;                // 1 = GPIO matrix
+            pads["rxInputEnabled"] = (rxMux & FUN_IE) != 0;
+            pads["rxPullUp"] = (rxMux & FUN_PU) != 0;
+            const uint32_t inSel = REG_READ(GPIO_FUNC0_IN_SEL_CFG_REG + 4 * U1RXD_IN_IDX);
+            pads["u1rxFromPin"] = inSel & GPIO_FUNC0_IN_SEL;                   // expect C5_UART_RX_PIN
+            pads["u1rxViaMatrix"] = (inSel & GPIO_SIG0_IN_SEL) != 0;
+            const uint32_t conf0 = REG_READ(UART_CONF0_REG(1));
+            pads["uartLoopback"] = (conf0 & UART_LOOPBACK) != 0;
+            pads["uartRxInverted"] = (conf0 & UART_RXD_INV) != 0;
+            pads["uartTxInverted"] = (conf0 & UART_TXD_INV) != 0;
+            // Every pad whose matrix output is UART1 TX (GPIO 0-48).
+            uint64_t u1tx = 0;
+            for (int pin = 0; pin < SOC_GPIO_PIN_COUNT; ++pin)
+                if (GPIO_IS_VALID_OUTPUT_GPIO(pin) && (outSel(pin) & GPIO_FUNC0_OUT_SEL) == U1TXD_OUT_IDX) u1tx |= 1ULL << pin;
+            char mask[19];
+            snprintf(mask, sizeof(mask), "0x%012llx", (unsigned long long)u1tx);
+            pads["u1txPads"] = mask;
+            // Raw registers that can join or drive pads outside the digital
+            // matrix: RTC IO (touch/analog mux), touch scan, SAR ADC, IO_MUX
+            // and pad driver for TX and RX. Decoded by hand.
+            JsonObject raw = pads["raw"].to<JsonObject>();
+            auto hex = [&](const char *name, uint32_t v) {
+                char b[11];
+                snprintf(b, sizeof(b), "0x%08lx", (unsigned long)v);
+                raw[name] = b;
+            };
+            hex("rtcTouchPad4", REG_READ(RTC_IO_TOUCH_PAD4_REG));
+            hex("rtcTouchPad5", REG_READ(RTC_IO_TOUCH_PAD5_REG));
+            hex("rtcGpioEnable", REG_READ(RTC_GPIO_ENABLE_REG));
+            hex("rtcGpioOut", REG_READ(RTC_GPIO_OUT_REG));
+            hex("rtcGpioIn", REG_READ(RTC_GPIO_IN_REG));
+            hex("touchCtrl2", REG_READ(RTC_CNTL_TOUCH_CTRL2_REG));
+            hex("touchScanCtrl", REG_READ(RTC_CNTL_TOUCH_SCAN_CTRL_REG));
+            hex("sensTouchConf", REG_READ(SENS_SAR_TOUCH_CONF_REG));
+            hex("sensMeas1Ctrl1", REG_READ(SENS_SAR_MEAS1_CTRL1_REG));
+            hex("sensMeas1Ctrl2", REG_READ(SENS_SAR_MEAS1_CTRL2_REG));
+            hex("sensMeas1Mux", REG_READ(SENS_SAR_MEAS1_MUX_REG));
+            hex("sensPeriClkGate", REG_READ(SENS_SAR_PERI_CLK_GATE_CONF_REG));
+            hex("saradcCtrl", REG_READ(APB_SARADC_CTRL_REG));
+            hex("saradcCtrl2", REG_READ(APB_SARADC_CTRL2_REG));
+            hex("ioMux4", REG_READ(GPIO_PIN_MUX_REG[C5_UART_TX_PIN]));
+            hex("ioMux5", REG_READ(GPIO_PIN_MUX_REG[C5_UART_RX_PIN]));
+            hex("gpioPin4", REG_READ(GPIO_PIN0_REG + 4 * C5_UART_TX_PIN));
+            hex("gpioPin5", REG_READ(GPIO_PIN0_REG + 4 * C5_UART_RX_PIN));
+            hex("outSel4", outSel(C5_UART_TX_PIN));
+            hex("outSel5", outSel(C5_UART_RX_PIN));
+            // Pad hold latches a pad's output regardless of its registers.
+            hex("rtcPadHold", REG_READ(RTC_CNTL_PAD_HOLD_REG));
+            hex("digPadHold", REG_READ(RTC_CNTL_DIG_PAD_HOLD_REG));
+            hex("digIso", REG_READ(RTC_CNTL_DIG_ISO_REG));
         }
         JsonObject c5 = doc["c5"].to<JsonObject>();
         c5["online"] = c5Link && c5Link->online(millis());
+        c5["hearsS3"] = !c5Link || c5Link->hearsS3();
         c5["firmware"] = c5Link ? c5Link->firmware() : 0;
         c5["version"] = c5Link ? c5Link->version() : "";
         c5["board"] = c5Link ? c5Link->board() : "";

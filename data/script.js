@@ -11312,6 +11312,12 @@ function evaluateC5Checks(frames, update, pilots, seconds) {
   }
   add("connected", last.on && last.started ? "pass" : "fail",
     last.on ? "The receiver is sending status" : "No status from the receiver: check its connection");
+  // Older gate firmware doesn't send "hears"; only an explicit false fails.
+  if (last.on && last.hears === false) {
+    add("hears", "fail", "The receiver is sending but not hearing the gate's commands: power-cycle the gate, then check the S3 TX → C5 RX wire or the C5 firmware for this board");
+  } else if (last.on && last.hears === true) {
+    add("hears", "pass", "The receiver is hearing the gate's commands");
+  }
   const c5 = (update && update.c5) || {};
   const version = c5.version || "";
   if (!version) add("version", "fail", "The receiver did not report a version");

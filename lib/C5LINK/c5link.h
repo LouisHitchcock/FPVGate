@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <FS.h>
+#include "c5hearing.h"
 #include "config.h"
 
 // UART contract shared with the ESP32-C5 RF node. Lines are payload*XOR\n,
@@ -47,6 +48,9 @@ public:
     void begin(Config *config, HardwareSerial *port, int8_t rxPin, int8_t txPin);
     // True when it stopped at POLL_MAX_BYTES with more waiting.
     bool poll(uint32_t nowMs);
+#ifdef BENCH_UART_RECOVERY
+    void recoverUartIfStalled(uint32_t nowMs, int8_t rxPin, int8_t txPin, bool raceRunning);
+#endif
     // A valid line from the C5 within the last ONLINE_TIMEOUT_MS. Signed
     // difference: the web task (other core) passes a "now" taken a moment
     // before poll() may have stamped a newer line.
@@ -54,6 +58,17 @@ public:
         return heardAny_ && (int32_t)(nowMs - lastLineMs_) < (int32_t)ONLINE_TIMEOUT_MS;
     }
     bool online() const { return online_; }
+    // False while the C5 is online but its status shows it isn't receiving
+    // what this side sends (one-way link, C5MK after 1.3.0). True when the
+    // C5 doesn't report that (older firmware) or is offline.
+    bool hearsS3() const { return !deaf_; }
+    bool hearingKnown() const { return hearingKnown_; }
+    uint32_t c5Heard() const { return c5Heard_; }
+    uint32_t deafEvents() const { return deafEvents_; }
+    // Valid lines that were this side's own commands: the RX pin hearing
+    // the S3's TX (loopback) instead of the C5.
+    uint32_t echoLines() const { return echoLines_; }
+    static bool isOwnCommand(const char *line);
     uint8_t enabledCount() const;
     bool tuningReady() const { return tuningReady_; }
     uint16_t requestedFrequency() const { return requestedFrequency_; }
@@ -143,6 +158,10 @@ private:
     volatile uint32_t commandBytesWritten_ = 0;
     volatile uint32_t commandWriteFailures_ = 0;
     uint32_t storageOwner_ = 0;
+#ifdef BENCH_UART_RECOVERY
+    uint32_t recoveryOwner_ = 0;
+    uint32_t recoveryStatusCount_ = 0;
+#endif
     volatile bool storagePauseRequested_ = false;
     bool storagePauseSent_ = false;
     volatile bool storagePauseReady_ = false;
@@ -183,6 +202,11 @@ private:
     uint8_t gain_ = 40;          // last gain sent
     uint8_t reportedGain_ = 0;   // gain in the C5's last status
     bool online_ = false;
+    // Written by the C5 task, read by the web task.
+    C5Hearing hearing_;
+    volatile bool deaf_ = false, hearingKnown_ = false;
+    volatile uint32_t c5Heard_ = 0, deafEvents_ = 0, echoLines_ = 0;
+    uint32_t lastHeardStatusMs_ = 0;
     char state_[12] = "OFFLINE";
     char line_[96] = {};
     uint8_t lineLen_ = 0;
@@ -246,6 +270,7 @@ private:
     void sendSlots(uint32_t nowMs);
     bool slotsChanged() const;
     void handleRecord(uint32_t nowMs);
+    void checkHearing(uint32_t nowMs);
     void serviceUpdate(uint32_t nowMs);
     void updateReply(const char *reply, uint32_t nowMs);
     void sendChunk(uint32_t nowMs);

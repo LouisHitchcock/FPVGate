@@ -983,6 +983,7 @@
             "c5_running": "Checking the receiver...",
             "c5_checks": {
                 "connected": "Receiver connected",
+                "hears": "Receiver hears the gate",
                 "race": "Race in progress",
                 "version": "Receiver firmware",
                 "tuning": "Tuning",

@@ -184,6 +184,74 @@ static void parallelTask(void *pvArgs) {
     }
 }
 
+
+// ---- Bench-only experiment switches for the C5 link (none set in normal builds).
+#ifdef BENCH_C5_UART2
+#define C5_BENCH_SERIAL Serial2
+#else
+#define C5_BENCH_SERIAL Serial1
+#endif
+#ifdef BENCH_TX_DRV0
+#include "driver/gpio.h"
+#define BENCH_AFTER_C5_BEGIN() gpio_set_drive_capability((gpio_num_t)C5_UART_TX_PIN, GPIO_DRIVE_CAP_0)
+#else
+#define BENCH_AFTER_C5_BEGIN() ((void)0)
+#endif
+
+#ifdef BENCH_TX_HIZ
+#include "driver/gpio.h"
+#include "soc/gpio_reg.h"
+
+static void benchToggleC5Tx(uint32_t nowMs) {
+    static uint32_t startedAt = nowMs;
+    static bool released = false;
+    static uint32_t savedRoute;
+    const uint32_t elapsed = nowMs - startedAt;
+    const bool release = (elapsed >= 15000 && elapsed < 23000) ||
+                         (elapsed >= 38000 && elapsed < 46000);
+    if (release == released) return;
+
+    constexpr auto pin = static_cast<gpio_num_t>(C5_UART_TX_PIN);
+    constexpr uint32_t route = GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * C5_UART_TX_PIN;
+    if (release) {
+        savedRoute = REG_READ(route);
+        gpio_set_direction(pin, GPIO_MODE_DISABLE);
+        // Select the GPIO enable bit so the UART cannot keep driving the pad.
+        REG_SET_BIT(route, GPIO_FUNC0_OEN_SEL);
+    } else {
+        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+        REG_WRITE(route, savedRoute);
+    }
+    released = release;
+    DEBUG("[TXHIZ] t=%lu released=%d route=%08lx rx=%lu records=%lu\n",
+          (unsigned long)nowMs, (int)released, (unsigned long)REG_READ(route),
+          (unsigned long)c5Link.rxBytes(), (unsigned long)c5Link.scanRecords());
+}
+#endif
+
+#ifdef BENCH_TX_DRIVE_SWEEP
+#include "driver/gpio.h"
+static void benchSweepC5Tx(uint32_t nowMs) {
+    static uint32_t startedAt = nowMs;
+    static size_t currentPhase = 0;
+    static constexpr gpio_drive_cap_t settings[] = {
+        GPIO_DRIVE_CAP_2, GPIO_DRIVE_CAP_0, GPIO_DRIVE_CAP_1,
+        GPIO_DRIVE_CAP_3, GPIO_DRIVE_CAP_0, GPIO_DRIVE_CAP_2,
+    };
+    const size_t phase = min(static_cast<size_t>((nowMs - startedAt) / 14000),
+                             sizeof(settings) / sizeof(settings[0]) - 1);
+    if (phase == currentPhase) return;
+    const auto pin = static_cast<gpio_num_t>(C5_UART_TX_PIN);
+    const esp_err_t result = gpio_set_drive_capability(pin, settings[phase]);
+    currentPhase = phase;
+    gpio_drive_cap_t readback = GPIO_DRIVE_CAP_2;
+    gpio_get_drive_capability(pin, &readback);
+    DEBUG("[TXDRIVE] t=%lu phase=%u requested=%d current=%d result=%d\n",
+          (unsigned long)nowMs, (unsigned)phase, (int)settings[phase],
+          (int)readback, (int)result);
+}
+#endif
+
 static void initParallelTask() {
     disableCore0WDT();
     xTaskCreatePinnedToCore(parallelTask, "parallelTask", 8192, NULL, 0, &xTimerTask, 0);
@@ -199,7 +267,8 @@ static void c5Task(void *) {
         if (config.getReceiverRadio() == 2) {
             const uint32_t nowMs = millis();
             if (!c5Link.started()) {
-                c5Link.begin(&config, &Serial1, C5_UART_RX_PIN, C5_UART_TX_PIN);
+                c5Link.begin(&config, &C5_BENCH_SERIAL, C5_UART_RX_PIN, C5_UART_TX_PIN);
+        BENCH_AFTER_C5_BEGIN();
                 c5MultiPilot.begin(&config, &c5Link);
             }
             // A backlog after a stall is read a piece at a time, with lap
@@ -209,6 +278,25 @@ static void c5Task(void *) {
                 more = c5Link.poll(nowMs);
                 c5MultiPilot.update(nowMs);
             } while (more);
+#ifdef BENCH_UART_RECOVERY
+            c5Link.recoverUartIfStalled(nowMs, C5_UART_RX_PIN, C5_UART_TX_PIN, timer.isRaceRunning());
+#endif
+#ifdef BENCH_TX_HIZ
+            benchToggleC5Tx(nowMs);
+#endif
+#ifdef BENCH_TX_DRIVE_SWEEP
+            benchSweepC5Tx(nowMs);
+#endif
+#ifdef BENCH_LINK_LOG
+            static uint32_t lastLinkLog = 0;
+            if (nowMs - lastLinkLog >= 1000) {
+                lastLinkLog = nowMs;
+                DEBUG("[LINK] t=%lu rx=%lu tx=%lu echo=%lu heard=%lu online=%d records=%lu\n", (unsigned long)nowMs,
+                      (unsigned long)c5Link.rxBytes(), (unsigned long)c5Link.commandBytesWritten(),
+                      (unsigned long)c5Link.echoLines(), (unsigned long)c5Link.c5Heard(), (int)c5Link.online(nowMs),
+                      (unsigned long)c5Link.scanRecords());
+            }
+#endif
         }
         vTaskDelay(1);
     }
@@ -508,7 +596,11 @@ void setup() {
 #ifdef FPVGATE_USB_NET
     usbnet_boot_mark(USBNET_BOOT_TRANSPORT_READY);
     usbnet_boot_mark(USBNET_BOOT_USBNET_CALLING);
+#ifdef BENCH_NO_USBNET
+    esp_err_t usbNetResult = ESP_ERR_NOT_SUPPORTED;   // bench only: no USB network
+#else
     esp_err_t usbNetResult = usbnet_begin();
+#endif
     usbnet_boot_mark(USBNET_BOOT_USBNET_RETURNED);
     DEBUG("USB networking: %s (http://192.168.7.1/)\n", esp_err_to_name(usbNetResult));
 #endif
@@ -570,7 +662,8 @@ void setup() {
     // Start the C5 UART last so no later peripheral initialization can reclaim
     // its pins. XIAO D3/D4 are also the legacy RX5808 clock/data pins.
     if (config.getReceiverRadio() == 2) {
-        c5Link.begin(&config, &Serial1, C5_UART_RX_PIN, C5_UART_TX_PIN);
+        c5Link.begin(&config, &C5_BENCH_SERIAL, C5_UART_RX_PIN, C5_UART_TX_PIN);
+        BENCH_AFTER_C5_BEGIN();
         c5MultiPilot.begin(&config, &c5Link);
         startC5Task();
         config.setWriteHooks([]() -> bool {

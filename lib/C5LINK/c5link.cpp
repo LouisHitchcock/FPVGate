@@ -100,6 +100,49 @@ uint8_t C5Link::enabledCount() const {
     return n;
 }
 
+#ifdef BENCH_UART_RECOVERY
+void C5Link::recoverUartIfStalled(uint32_t nowMs, int8_t rxPin, int8_t txPin, bool raceRunning) {
+    static constexpr uint32_t timeoutMs = 10000;
+    static const uint32_t startedAt = nowMs;
+    static bool attempted = false;
+    static bool verifying = false;
+    static uint32_t attemptAt = 0, startSamples = 0, startStatus = 0;
+    if (verifying) {
+        const bool freshStatus = recoveryStatusCount_ != startStatus && online(nowMs);
+        if (freshStatus && (!enabledCount() || acceptedSamples_ != startSamples)) {
+            DEBUG("[UARTRECOVERY] S3 recovered rx=%lu samples=%lu\n",
+                  (unsigned long)rxBytes_, (unsigned long)acceptedSamples_);
+            attempted = verifying = false;
+        } else if (nowMs - attemptAt >= timeoutMs) {
+            DEBUG("[UARTRECOVERY] S3 still stalled rx=%lu echoes=%lu\n",
+                  (unsigned long)rxBytes_, (unsigned long)echoLines_);
+            verifying = false;
+        }
+    }
+    const uint32_t lastValid = heardAny_ ? lastLineMs_ : startedAt;
+    if (attempted || raceRunning || !port_ || updating() || nowMs - lastValid < timeoutMs) return;
+    if (!__sync_bool_compare_and_swap(&recoveryOwner_, 0u, 1u)) return;
+    if (updating() || !__sync_bool_compare_and_swap(&storageOwner_, 0u, 1u)) {
+        __sync_lock_release(&recoveryOwner_);
+        return;
+    }
+    attempted = verifying = true;
+    attemptAt = nowMs;
+    startSamples = acceptedSamples_;
+    startStatus = recoveryStatusCount_;
+    DEBUG("[UARTRECOVERY] S3 reset t=%lu rx=%lu tx=%lu echoes=%lu frames=%lu\n",
+          (unsigned long)nowMs, (unsigned long)rxBytes_, (unsigned long)txBytes(),
+          (unsigned long)echoLines_, (unsigned long)uartFrameErrors_);
+    HardwareSerial *port = port_;
+    port->end();
+    lineLen_ = recState_ = 0;
+    slotsSent_ = cycleSeqValid_ = sampleSeqValid_ = tuningReady_ = false;
+    begin(config_, port, rxPin, txPin);
+    __sync_lock_release(&storageOwner_);
+    __sync_lock_release(&recoveryOwner_);
+}
+#endif
+
 bool C5Link::pauseForStorage(uint32_t timeoutMs) {
     if (updating() || !__sync_bool_compare_and_swap(&storageOwner_, 0u, 1u)) return false;
     if (!port_ || !online(millis())) return true;
@@ -296,6 +339,7 @@ bool C5Link::poll(uint32_t nowMs) {
         }
     }
     if (bytes > pollBytesMax_) pollBytesMax_ = bytes;
+    checkHearing(nowMs);
     if (updateRequested_ || updateState_ != UpdateState::Idle) {
         // The transfer and the C5's restart aren't link faults: hold the
         // error counts where they were when the update started.
@@ -334,6 +378,29 @@ bool C5Link::poll(uint32_t nowMs) {
     return more;
 }
 
+bool C5Link::isOwnCommand(const char *line) {
+    if (!strcmp(line, "Q") || !strcmp(line, "E") || !strcmp(line, "A")) return true;
+    return (line[0] == 'F' || line[0] == 'G' || line[0] == 'P' || line[0] == 'U') && line[1] == ',';
+}
+
+// Only reported, never acted on: recovering the link (power-cycling the C5,
+// reflashing it) can't be done from here, and during an update trial the
+// update logic already refuses an image that doesn't scan what it's sent.
+void C5Link::checkHearing(uint32_t nowMs) {
+    // Only while its counted status keeps arriving: a still count from a
+    // status that stopped coming says nothing about what the C5 hears.
+    const bool fresh = (int32_t)(nowMs - lastHeardStatusMs_) < (int32_t)ONLINE_TIMEOUT_MS;
+    const bool deaf = online(nowMs) && fresh && hearing_.deaf(commandsSent_, nowMs);
+    if (deaf && !deaf_) {
+        ++deafEvents_;
+        DEBUG("[C5] the C5 isn't hearing the S3: its count stayed at %lu while commands went out\n",
+              (unsigned long)hearing_.heard());
+    } else if (!deaf && deaf_ && online(nowMs)) {
+        DEBUG("[C5] the C5 hears the S3 again\n");
+    }
+    deaf_ = deaf;
+}
+
 void C5Link::parseLine(char *line, uint32_t nowMs) {
     char *star = strrchr(line, '*');
     if (!star || strlen(star + 1) != 2) return;
@@ -341,6 +408,13 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
     char *end = nullptr;
     unsigned long supplied = strtoul(star + 1, &end, 16);
     if (!end || *end || supplied != xorChecksum(line)) return;
+    // The C5 only sends S, R and u lines. One of this side's own commands
+    // means the RX pin is hearing the S3's TX, not the C5: count it, and
+    // don't let it pass for the C5 being online.
+    if (isOwnCommand(line)) {
+        ++echoLines_;
+        return;
+    }
     lastLineMs_ = nowMs;
     heardAny_ = true;
 
@@ -378,13 +452,26 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
         updateReply(line + 2, nowMs);
     } else if (line[0] == 'S' && line[1] == ',') {
         unsigned freq = 0, gain = 0, firmware = 0;
+        unsigned long heard = 0;
         char status[12] = {};
         char version[32] = {};
         char board[12] = {};
-        // Firmware 3 adds ,<version>,<board>.
-        const int fields =
-            sscanf(line, "S,%u,%u,%11[^,],%u,%31[^,],%11[^,]", &freq, &gain, status, &firmware, version, board);
+        // Firmware 3 adds ,<version>,<board>; C5MK after 1.3.0 then adds
+        // ,<lines it has heard from us>.
+        const int fields = sscanf(line, "S,%u,%u,%11[^,],%u,%31[^,],%11[^,],%lu", &freq, &gain, status, &firmware,
+                                  version, board, &heard);
+        if (fields >= 7) {
+            hearing_.status((uint32_t)heard, commandsSent_, nowMs);
+            c5Heard_ = (uint32_t)heard;
+            lastHeardStatusMs_ = nowMs;
+        } else {
+            hearing_.forget();
+        }
+        hearingKnown_ = hearing_.known();
         if (fields >= 3) {
+#ifdef BENCH_UART_RECOVERY
+            ++recoveryStatusCount_;
+#endif
             reportedFrequency_ = (uint16_t)freq;
             reportedGain_ = (uint8_t)gain;
             strlcpy(state_, status, sizeof(state_));
@@ -506,7 +593,15 @@ bool C5Link::takeSample(uint8_t pilot, uint16_t &value, uint32_t &timestampUs) {
 }
 
 bool C5Link::requestUpdate(const char *path, uint32_t size, const uint8_t sha256[32], const char *version) {
-    if (!port_ || updating()) return false;
+#ifdef BENCH_UART_RECOVERY
+    if (!__sync_bool_compare_and_swap(&recoveryOwner_, 0u, 1u)) return false;
+#endif
+    if (!port_ || updating()) {
+#ifdef BENCH_UART_RECOVERY
+        __sync_lock_release(&recoveryOwner_);
+#endif
+        return false;
+    }
     strlcpy(updatePath_, path, sizeof(updatePath_));
     strlcpy(updateVersion_, version, sizeof(updateVersion_));
     memcpy(updateSha_, sha256, sizeof(updateSha_));
@@ -517,6 +612,9 @@ bool C5Link::requestUpdate(const char *path, uint32_t size, const uint8_t sha256
     updateState_ = UpdateState::Idle;
     __sync_synchronize();   // the fields above before the flag the C5 task reads
     updateRequested_ = true;
+#ifdef BENCH_UART_RECOVERY
+    __sync_lock_release(&recoveryOwner_);
+#endif
     return true;
 }
 
