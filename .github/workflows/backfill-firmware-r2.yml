@@ -1,0 +1,30 @@
+name: Backfill published v1.9.0 to R2
+
+on:
+  push:
+    branches: [ci/backfill-firmware-r2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backfill-firmware-v1.9.0
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    if: ${{ github.server_url == 'https://github.com' && github.repository == 'LouisHitchcock/FPVGate' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Copy the pinned release
+        run: python3 tools/backfill_r2_release.py
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FPVGATE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FPVGATE_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
