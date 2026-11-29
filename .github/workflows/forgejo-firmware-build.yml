@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   build:
+    if: ${{ github.server_url == 'https://git.louishitchcock.xyz' }}
     runs-on: heavy
     timeout-minutes: 120
     env:
