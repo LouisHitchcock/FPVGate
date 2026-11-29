@@ -1,0 +1,28 @@
+name: Read-only R2 access check
+
+on:
+  push:
+    branches: [ci/github-r2-access-check]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: ${{ github.server_url == 'https://github.com' && github.repository == 'LouisHitchcock/FPVGate' && github.ref == 'refs/heads/ci/github-r2-access-check' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify access to the download bucket
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.FPVGATE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.FPVGATE_R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          [[ -n "$AWS_ACCESS_KEY_ID" && -n "$AWS_SECRET_ACCESS_KEY" ]]
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          aws --no-cli-pager --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            s3api list-objects-v2 --bucket fpvgate-downloads --max-keys 1 --no-paginate --query KeyCount
+          aws s3api put-object --generate-cli-skeleton input | python3 -c 'import json,sys; assert "IfNoneMatch" in json.load(sys.stdin)'
+          echo 'R2 read access and the local conditional-upload CLI option are available.'
