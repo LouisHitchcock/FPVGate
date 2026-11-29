@@ -1,0 +1,55 @@
+name: Firmware build
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: Board to build
+        type: choice
+        default: FPVGateAIO
+        options:
+          - FPVGateAIO
+          - ESP32S3
+          - FPVGateC5MKAIO
+          - FPVGateSolo
+          - SeeedXIAOESP32S3
+          - WaveshareS3ETH
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: heavy
+    timeout-minutes: 120
+    env:
+      FPVGATE_BOARD: ${{ inputs.board }}
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: https://data.forgejo.org/actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Install PlatformIO
+        run: python -m pip install platformio==6.1.18
+      - name: Build firmware and filesystems
+        shell: bash
+        run: |
+          version="v0.0.0-ci.${FORGEJO_RUN_ID}.${FORGEJO_RUN_ATTEMPT}"
+          case "$FPVGATE_BOARD" in
+            all) python tools/package_release.py --version "$version" ;;
+            ESP32S3|FPVGateAIO|FPVGateC5MKAIO|FPVGateSolo|SeeedXIAOESP32S3|WaveshareS3ETH)
+              python tools/package_release.py --version "$version" --only "$FPVGATE_BOARD"
+              ;;
+            *) echo "Unsupported board"; exit 1 ;;
+          esac
+          (cd "release/$version" && sha256sum --check SHA256SUMS)
+          echo "FPVGATE_BUILD_DIR=release/$version" >> "$GITHUB_ENV"
+      - uses: https://data.forgejo.org/actions/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5 # v3
+        with:
+          name: FPVGate-${{ inputs.board }}
+          path: ${{ env.FPVGATE_BUILD_DIR }}
+          if-no-files-found: error
+          retention-days: 14
