@@ -1,0 +1,20 @@
+name: GitHub hosted runner smoke test
+
+on:
+  push:
+    branches: [ci/github-hosted-smoke]
+
+permissions: {}
+
+jobs:
+  smoke:
+    if: ${{ github.server_url == 'https://github.com' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm hosted runner
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/ci/github-hosted-smoke
+          printf 'GitHub-hosted runner verified for %s\n' "$GITHUB_SHA"
