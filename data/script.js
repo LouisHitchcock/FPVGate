@@ -8199,6 +8199,9 @@ function setOtaSource(source) {
 function otaBuildUrls(release) {
   const board = otaDeviceInfo && otaDeviceInfo.board;
   if (!board || board === "unknown") return null;
+  // The archive also lists older images for wired flashing. Keep the existing
+  // gate OTA version floor when reading the archive.
+  if (!otaVersionAtLeast(release.tag, OTA_MODERN_LAYOUT_FROM)) return null;
   if (!release.prerelease) {
     const parts = release.boards?.[board]?.parts || [];
     const firmware = parts.find((part) => part.file === "firmware.bin");
@@ -8208,12 +8211,6 @@ function otaBuildUrls(release) {
       firmware: firmware.url + "?src=gate-ota",
       filesystem: filesystem.url + "?src=gate-ota",
     };
-  }
-  const modern = otaVersionAtLeast(release.tag, OTA_MODERN_LAYOUT_FROM);
-  if (!modern) {
-    // Older releases used per-board directory names and prefixed filenames that
-    // do not follow from the board id, so they cannot be addressed from here.
-    return null;
   }
   const base = `${OTA_SITE}/preRelease/${release.tag}/${board}/`;
   return { firmware: base + "firmware.bin", filesystem: base + "littlefs.bin" };
