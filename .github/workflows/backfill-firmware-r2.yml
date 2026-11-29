@@ -1,4 +1,4 @@
-name: Backfill published v1.9.0 to R2
+name: Backfill published firmware to R2
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: backfill-firmware-v1.9.0
+  group: backfill-published-firmware
   cancel-in-progress: false
 
 jobs:
@@ -20,8 +20,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Copy the pinned release
-        run: python3 tools/backfill_r2_release.py
+      - name: Copy the pinned historical releases
+        shell: bash
+        run: |
+          python3 tools/backfill_r2_release.py v1.8.4
+          python3 tools/backfill_r2_release.py v1.8.3
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.FPVGATE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.FPVGATE_R2_SECRET_ACCESS_KEY }}
