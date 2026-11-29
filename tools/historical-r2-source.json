@@ -1,0 +1,1105 @@
+{
+  "v1.5.0": {
+    "commit": "36ddb4078ab4f1875c2a9c073a88c7290facd3b4",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "f715f512118161ee748f0bb2161cf18889dd8f2d",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "c827d6663fca681d7a1bc7d5c5ee2aeb14a0f600",
+        "size": 1235968
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "Release_Notes.txt": {
+        "blob": "b1b610dac4ece491d784c4252e6211faaecd446b",
+        "size": 4576
+      }
+    }
+  },
+  "v1.5.1": {
+    "commit": "4ebc15ae1e70e26e1b18d6833aa2c22d633f7c7f",
+    "files": {
+      "ESP32C3/ESP32C3_bootloader.bin": {
+        "blob": "054071a6db597574b8bf941c1e00f0fc99c5168f",
+        "size": 13248
+      },
+      "ESP32C3/ESP32C3_filesystem.bin": {
+        "blob": "d66db44aefd407b69983ba9e3295ab09a675e974",
+        "size": 1441792
+      },
+      "ESP32C3/ESP32C3_firmware.bin": {
+        "blob": "c1a85df88f0dfdee3e8eba09f4c73b317a5035dd",
+        "size": 1316320
+      },
+      "ESP32C3/ESP32C3_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "de3063b25adcf462a9ce098debbeda6edfe7c1e1",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "635ccdf74b8518bc24fdb554e6e08eaf33a672a9",
+        "size": 1236400
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-Supermini/S3_Supermini_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Supermini/S3_Supermini_filesystem.bin": {
+        "blob": "de3063b25adcf462a9ce098debbeda6edfe7c1e1",
+        "size": 1048576
+      },
+      "ESP32S3-Supermini/S3_Supermini_firmware.bin": {
+        "blob": "635ccdf74b8518bc24fdb554e6e08eaf33a672a9",
+        "size": 1236400
+      },
+      "ESP32S3-Supermini/S3_Supermini_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "LilyGO-T-Energy-S3/LilyGO_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGO-T-Energy-S3/LilyGO_filesystem.bin": {
+        "blob": "8598b88c06c5a649b6bf38482bd983c115d83217",
+        "size": 1048576
+      },
+      "LilyGO-T-Energy-S3/LilyGO_firmware.bin": {
+        "blob": "eba2644391846d6662ecb07ba38cac9a1fc66928",
+        "size": 1224480
+      },
+      "LilyGO-T-Energy-S3/LilyGO_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "Release_Notes.txt": {
+        "blob": "27fa780a68c219a1850d58adce125a19a0f9fdd3",
+        "size": 6074
+      }
+    }
+  },
+  "v1.5.2": {
+    "commit": "ee87093a288d37d2ac2401fef5ebcd1901ea6978",
+    "files": {
+      "ESP32C3/ESP32C3_bootloader.bin": {
+        "blob": "054071a6db597574b8bf941c1e00f0fc99c5168f",
+        "size": 13248
+      },
+      "ESP32C3/ESP32C3_filesystem.bin": {
+        "blob": "9131c15d9426f6ddb47d34b30b6bb478fc779b36",
+        "size": 1441792
+      },
+      "ESP32C3/ESP32C3_firmware.bin": {
+        "blob": "567690f4f7bbf61e23c157e9756f7e821d5e6355",
+        "size": 1316816
+      },
+      "ESP32C3/ESP32C3_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "fd1588e087587344337e89ace5a472de16ac5564",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "17498ad4e63e75c25823ca48701d405d48407521",
+        "size": 1236864
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-Supermini/S3_Supermini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-Supermini/S3_Supermini_filesystem.bin": {
+        "blob": "670c50aa58db0996473ade3abc40e6fe952b4723",
+        "size": 1441792
+      },
+      "ESP32S3-Supermini/S3_Supermini_firmware.bin": {
+        "blob": "3a5b0315dcc4032221558e5a2fe5686e47a26071",
+        "size": 1236528
+      },
+      "ESP32S3-Supermini/S3_Supermini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "LilyGO-T-Energy-S3/LilyGO_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGO-T-Energy-S3/LilyGO_filesystem.bin": {
+        "blob": "e749dabb179855abf067234fe9d42b05876e9fc2",
+        "size": 1048576
+      },
+      "LilyGO-T-Energy-S3/LilyGO_firmware.bin": {
+        "blob": "e309b47c58d0878a8921dec3f3e3ab39c52a193a",
+        "size": 1224944
+      },
+      "LilyGO-T-Energy-S3/LilyGO_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.5.3": {
+    "commit": "71d008ffaebde4303a334dc974f272ba49398069",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "3ccb6fc0de06d3e2798a57837ae9abd1880da46c",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "bbdf25eeca100fc6b81e1f1ae6f2b33f4a3c018b",
+        "size": 1236864
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-Supermini/S3_Supermini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-Supermini/S3_Supermini_filesystem.bin": {
+        "blob": "5555e9dabe0654809c71ebd3459c6151f2703819",
+        "size": 1441792
+      },
+      "ESP32S3-Supermini/S3_Supermini_firmware.bin": {
+        "blob": "87bfaed40d29d2abc2d3ddde52cc4e0fef626ffd",
+        "size": 1236528
+      },
+      "ESP32S3-Supermini/S3_Supermini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "Release_Notes.txt": {
+        "blob": "0c90471021a3921cab4e02ed3a07d8a640f6a7a6",
+        "size": 2554
+      }
+    }
+  },
+  "v1.5.4": {
+    "commit": "22b7a2bfdd774405183a015bf00d4371ad1eb9e4",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "cffa600df80d61f88cc5694909cfa30d3b3a4e7f",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "d8a8e998e99e47647faa1346b34305309408e5d6",
+        "size": 1236816
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-Supermini/S3_Supermini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-Supermini/S3_Supermini_filesystem.bin": {
+        "blob": "4f309b7705ce727b903c2ff027e0d4e9f6545b6f",
+        "size": 1441792
+      },
+      "ESP32S3-Supermini/S3_Supermini_firmware.bin": {
+        "blob": "3e049af9c2955ffe77042d66e4d39cf96d752a8f",
+        "size": 1236480
+      },
+      "ESP32S3-Supermini/S3_Supermini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "Release_Notes.txt": {
+        "blob": "2ec45db1a1ec4d01f0a41abf76fb3bc9ca81658e",
+        "size": 2172
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "7f9c6e3be4750355d00bb75cc1017a1f6bfed83a",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "014035251a9e58e21782fe914f7fc9d771857b2a",
+        "size": 1225008
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.5.5": {
+    "commit": "742a6916852f2725a0654f72e6bcdc8e488924ea",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "0798b8c5a4beba59de55488dbd15a7e559f929aa",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "67946b8e06a319206f414eebdca557480dabcf3c",
+        "size": 1239248
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-Supermini/S3_Supermini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-Supermini/S3_Supermini_filesystem.bin": {
+        "blob": "ad5785f206dc329c42a6b51af450860c3494ca23",
+        "size": 1441792
+      },
+      "ESP32S3-Supermini/S3_Supermini_firmware.bin": {
+        "blob": "9ce5da4a9506bc593f948ca924de0048c1baf1c5",
+        "size": 1238896
+      },
+      "ESP32S3-Supermini/S3_Supermini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "edba57f1589c0bab2d3f4eea9d0da1d32d70fa13",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "4674350d9253183eb5e83d85ecc84109011a2f57",
+        "size": 1230064
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.5.6": {
+    "commit": "f5720baca531aba53566d1b5e2e5c2ee61473123",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "e1158af900949d30060385836ebe1fbc04f95fe0",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "7a614f1047dde155434e1c2b61e852125942b379",
+        "size": 1240128
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-Supermini/S3_Supermini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-Supermini/S3_Supermini_filesystem.bin": {
+        "blob": "97c18f7cc769be52f0c4456f3c66714109c92efc",
+        "size": 1441792
+      },
+      "ESP32S3-Supermini/S3_Supermini_firmware.bin": {
+        "blob": "a19f3c1ed070ce961673ad817b46489814229f00",
+        "size": 1239776
+      },
+      "ESP32S3-Supermini/S3_Supermini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "c96c4bda702084c99b59f3121e1e26afdb81b298",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "f4b99ee7d353cf791e73ccf38e60b9e495c3f196",
+        "size": 1230928
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.5.7": {
+    "commit": "f00d2b695dbbffd5d1dd2b3e9c397c9fca437172",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "b0b40b844f2580b2b3387083a03eaeec13c45504",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "ddfb4de1c50d631e90745261c2bea242c5ce158c",
+        "size": 1240672
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-Supermini/S3_Supermini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-Supermini/S3_Supermini_filesystem.bin": {
+        "blob": "30ca45d821e8eda2c238305f4710120886cc4e99",
+        "size": 1441792
+      },
+      "ESP32S3-Supermini/S3_Supermini_firmware.bin": {
+        "blob": "3f5fa9c096b811fb6b5da8d385c6f024093b0fcc",
+        "size": 1240320
+      },
+      "ESP32S3-Supermini/S3_Supermini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "LilyGo-T-Energy-S3/LilyGo_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGo-T-Energy-S3/LilyGo_filesystem.bin": {
+        "blob": "377bad57c8fa78b5efdfa0f681ba8988370cd4a3",
+        "size": 1048576
+      },
+      "LilyGo-T-Energy-S3/LilyGo_firmware.bin": {
+        "blob": "1e2d6b5fca712f2b2302a98eacadd260a78d482e",
+        "size": 1237264
+      },
+      "LilyGo-T-Energy-S3/LilyGo_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "2da5347d7149158172300b94822dfb5ebb043cf8",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "b16f55c4e83317b7f4b57120f782e6e0d826e4d6",
+        "size": 1237408
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.6.0": {
+    "commit": "fb88082c0dbe5ccfd1835005854b8fc1158de7e8",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "6701ba5e2c72c5a69dff4b9e750b8c75fd3d6b52",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "540fcf1fed751a935e26a8f4fe515dec98871eb1",
+        "size": 1252416
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_filesystem.bin": {
+        "blob": "9e0bbb4b34fdc8c9c8fd230143479fa4f6e90c7a",
+        "size": 1441792
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_firmware.bin": {
+        "blob": "d03b9efdb171a463d1fecb6a661d6446fe4e3f24",
+        "size": 1252048
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_filesystem.bin": {
+        "blob": "082754cd057a0751fb6e2304dad2d1ad2ceb8ae4",
+        "size": 1048576
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_firmware.bin": {
+        "blob": "d5d8a289f268be58c7625e115bc6b46bad6eb159",
+        "size": 1248960
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "deed75af697307626007cdd407cf1229d2d8bb39",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "9f7a195f94942f047485a50bb5d6fb290fd76a68",
+        "size": 1249120
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.6.1": {
+    "commit": "393e0832252912156d103df8703ca3e2b9520e9b",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "33c3eaaedccde68f930dd6a2445cadd8630e75f2",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "d9f6bf361094211a8408bd833eb1a90a4ae0812e",
+        "size": 1261968
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_filesystem.bin": {
+        "blob": "93777b5b1d403b03a197ba91e2cd9db0909e55d3",
+        "size": 1441792
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_firmware.bin": {
+        "blob": "53e78d7f5085f76ae73d92852c3b596bd26b1a6c",
+        "size": 1261600
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_filesystem.bin": {
+        "blob": "48f8cca38173e8c62a0f1b256c5d85c16dc2488f",
+        "size": 1048576
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_firmware.bin": {
+        "blob": "c225d377a08f975c06c0f6d8d09f0b75c82a0331",
+        "size": 1258592
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "5a3d0def23917c87f1eb0b7bf2ee51757f65010d",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "77a20a54b3b79c6fbd16df92fdc7ac6ba19b0d01",
+        "size": 1258704
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.6.2": {
+    "commit": "9bf8e9364b8b02edc6947d5e4fbd1bcb9f5f7b09",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "f98a391c16b31d2585dbaaa7ec049748c33dacb0",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "5719662e9a92ea8fded075b54d2d34ed85e84438",
+        "size": 1264656
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_filesystem.bin": {
+        "blob": "7dc07b443fa24900212650456955d2598feb5dcd",
+        "size": 1441792
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_firmware.bin": {
+        "blob": "aa725fd5a1f60608d95065a624b220288be53a4b",
+        "size": 1264288
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_filesystem.bin": {
+        "blob": "a6a3004695330881b74c3311d39249693d733f16",
+        "size": 1048576
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_firmware.bin": {
+        "blob": "bbf898ccb12da807586ebc871869403a0d18d1f5",
+        "size": 1261232
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "Waveshare-ESP32-S3-LCD-2/Waveshare_LCD2_bootloader.bin": {
+        "blob": "247411eac562ce7ae02ad053841d2f9836204a8b",
+        "size": 15104
+      },
+      "Waveshare-ESP32-S3-LCD-2/Waveshare_LCD2_filesystem.bin": {
+        "blob": "191586b086f07936087b7b257439976b34771db4",
+        "size": 1048576
+      },
+      "Waveshare-ESP32-S3-LCD-2/Waveshare_LCD2_firmware.bin": {
+        "blob": "6f7ded6d69726a2bff95a99971848469230501fd",
+        "size": 1261248
+      },
+      "Waveshare-ESP32-S3-LCD-2/Waveshare_LCD2_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_bootloader.bin": {
+        "blob": "247411eac562ce7ae02ad053841d2f9836204a8b",
+        "size": 15104
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_filesystem.bin": {
+        "blob": "d02bab585320a13bc41d224f228c49dc6dd132dd",
+        "size": 2097152
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_firmware.bin": {
+        "blob": "b74e55dca90fee7b13ad813245086b06e7c1a399",
+        "size": 1261616
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_partitions.bin": {
+        "blob": "2442399b9649f8460962a4d62ad0fca22200ff5d",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "21fc3d86f522941516de99600de639a6c5dee6b4",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "9f15cf2eaa8c640054dad394d0cacdeb2feb70a9",
+        "size": 1261360
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.7.0": {
+    "commit": "97cbcd78aea51274cae07e67999a01462f4b9464",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "9cf799b10a6ee3290055d9d44150fad4d1abde11",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "ff703d05f6fef2d8245336a927d0526e08277b35",
+        "size": 1399584
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_filesystem.bin": {
+        "blob": "7ce212b066a53b4bd2f57c1ef908319fa4a8ed65",
+        "size": 1441792
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_firmware.bin": {
+        "blob": "b75f347ede931a80835b012cf50dd8e693293888",
+        "size": 1271360
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_filesystem.bin": {
+        "blob": "6f3747cfd71ee0c3be584019db7e5d8ef8ab2146",
+        "size": 1048576
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_firmware.bin": {
+        "blob": "37bbc3c93ed3e9762050c51dd2f8dd42b9ddfcff",
+        "size": 1268576
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_filesystem.bin": {
+        "blob": "c26b20a89ca9a2daf5495228beb9bc4561935795",
+        "size": 1048576
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_firmware.bin": {
+        "blob": "1be3512b480ed6d4879b369361b383bf422593b8",
+        "size": 1268336
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_bootloader.bin": {
+        "blob": "247411eac562ce7ae02ad053841d2f9836204a8b",
+        "size": 15104
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_filesystem.bin": {
+        "blob": "05e11a1992a362548b87afaea5248a037a0afaf8",
+        "size": 1048576
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_firmware.bin": {
+        "blob": "097163d48a1e94f9fcc5bfb327fcdc49716f272c",
+        "size": 1268720
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "11e5b007e3898f3fa9c7dd3ae40a07bc0eb04377",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "6075d04eccd5bcb0a2e5ee6e2590b1e82f8cff50",
+        "size": 1268512
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.7.1": {
+    "commit": "54731084e2f369fd665f44bace8e69840d441158",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "8b45b37a1e37045b5a64f117724f367e9cefdaec",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "2ebb604651918b4ae293e28b28131522ca667cba",
+        "size": 1403440
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_filesystem.bin": {
+        "blob": "817b548eb96fbe4293b1a45d5674a93dc6ba1f1c",
+        "size": 1441792
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_firmware.bin": {
+        "blob": "11a0c144fbf5c92e9b270bc5dae2478e25c062b2",
+        "size": 1275216
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_filesystem.bin": {
+        "blob": "ea1402eca0e18642286be26495fb0fb2f899b126",
+        "size": 1048576
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_firmware.bin": {
+        "blob": "9247a933fc18d350966f9292f096efe2eb33fa0f",
+        "size": 1272432
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_filesystem.bin": {
+        "blob": "436b7c08789edfc5de7757b7a35430103bfeac1e",
+        "size": 1048576
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_firmware.bin": {
+        "blob": "b0abcb083207226df6b4b71ebf2104d0fdb7b6ee",
+        "size": 1272224
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_bootloader.bin": {
+        "blob": "247411eac562ce7ae02ad053841d2f9836204a8b",
+        "size": 15104
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_filesystem.bin": {
+        "blob": "c8dd847e0cd9908c87724ed91cace17fbbb0a00c",
+        "size": 1048576
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_firmware.bin": {
+        "blob": "aa5a375090ae701036ff6bcc8916a0ce44827889",
+        "size": 1272592
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "7ce6387579ba2f0b077337c83137a3eb990dc472",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "d990c8d1af570e9961e45ea8db17271bc8d6f8ee",
+        "size": 1272352
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.7.2": {
+    "commit": "6cc4c1df332f61f649b4ca97d25bf3a3b6052b11",
+    "files": {
+      "ESP32S3-Devkit-C1/S3_Devkit_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_filesystem.bin": {
+        "blob": "520b5e1b97ddae0245d3c59f18676a1b744a7e38",
+        "size": 1048576
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_firmware.bin": {
+        "blob": "5370a8f33bfeb17f24c5784fba3d9ab1244660e4",
+        "size": 1414288
+      },
+      "ESP32S3-Devkit-C1/S3_Devkit_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_filesystem.bin": {
+        "blob": "4048bd3cfdf040aa1acc1b0c12923c6ef78205ee",
+        "size": 1441792
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_firmware.bin": {
+        "blob": "5690e2abc796c79e5b35619e4497c323530e5af2",
+        "size": 1285936
+      },
+      "ESP32S3-SuperMini/S3_SuperMini_partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_filesystem.bin": {
+        "blob": "9939ef2b1f1f49d28bd99788fb142cbb8745efa6",
+        "size": 1048576
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_firmware.bin": {
+        "blob": "f79942cf7283ddda2c8a2db7e3056b12e3c700f5",
+        "size": 1284800
+      },
+      "FPVGate-AIO-V3/FPVGate_AIO_V3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_filesystem.bin": {
+        "blob": "342fc8c6927ba89942c3eb395c0955c4132dace4",
+        "size": 1048576
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_firmware.bin": {
+        "blob": "7cd917e0edbb9f0780d8b38ae406cb650a01798c",
+        "size": 1284960
+      },
+      "LilyGo-T-Energy-S3/LilyGo_T_Energy_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_bootloader.bin": {
+        "blob": "247411eac562ce7ae02ad053841d2f9836204a8b",
+        "size": 15104
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_filesystem.bin": {
+        "blob": "5ee1299c1b9d1034eefb73becbdf7739c1c435c0",
+        "size": 2097152
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_firmware.bin": {
+        "blob": "d6820f93437a6b8e0e76f0b98b2a63abc7ce2f7b",
+        "size": 1285344
+      },
+      "XIAO-S3-Plus/XIAO_S3_Plus_partitions.bin": {
+        "blob": "2442399b9649f8460962a4d62ad0fca22200ff5d",
+        "size": 3072
+      },
+      "XIAO-S3/XIAO_S3_bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "XIAO-S3/XIAO_S3_filesystem.bin": {
+        "blob": "74f2730b2d65a0072145b2ed73bf2e2cc503a680",
+        "size": 1048576
+      },
+      "XIAO-S3/XIAO_S3_firmware.bin": {
+        "blob": "6666a2c7fd2e3f525f0384a18b157da83f6afe7b",
+        "size": 1285424
+      },
+      "XIAO-S3/XIAO_S3_partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      }
+    }
+  },
+  "v1.7.3": {
+    "commit": "944b8e144e394ed26edf54816296e12045c45ebf",
+    "files": {
+      "ESP32S3/bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "ESP32S3/firmware.bin": {
+        "blob": "359d8ddd41293c29d6ea57b83328604ce0085842",
+        "size": 1413936
+      },
+      "ESP32S3/littlefs.bin": {
+        "blob": "e76d682db29f669fc28b781d9f7f98906ea18ef6",
+        "size": 1048576
+      },
+      "ESP32S3/partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "ESP32S3SuperMini/bootloader.bin": {
+        "blob": "f0633e8d8eaed4817ae77c7959904e4d2663b572",
+        "size": 15104
+      },
+      "ESP32S3SuperMini/firmware.bin": {
+        "blob": "cf794ecc601c1f7e8132236dcad31c069101779d",
+        "size": 1285008
+      },
+      "ESP32S3SuperMini/littlefs.bin": {
+        "blob": "d1acbc7b9c52a6f69d2006818d9b04d34489e27b",
+        "size": 1441792
+      },
+      "ESP32S3SuperMini/partitions.bin": {
+        "blob": "2108af95027991013a6102b0f11b62794cd18306",
+        "size": 3072
+      },
+      "FPVGateAIO/bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "FPVGateAIO/firmware.bin": {
+        "blob": "548c5889826fbe64bd407e2ca382e138a332d8ca",
+        "size": 1284032
+      },
+      "FPVGateAIO/littlefs.bin": {
+        "blob": "691535eabe9347661ddc892583ff922b09249d41",
+        "size": 1048576
+      },
+      "FPVGateAIO/partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "FPVGateSolo/bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "FPVGateSolo/firmware.bin": {
+        "blob": "5a169722f0af1564217a54da287db4dbb2ab25f4",
+        "size": 1284880
+      },
+      "FPVGateSolo/littlefs.bin": {
+        "blob": "565785307bb76c72e08834fda67a742c78250076",
+        "size": 1048576
+      },
+      "FPVGateSolo/partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "LilyGOTEnergyS3/bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "LilyGOTEnergyS3/firmware.bin": {
+        "blob": "65c99699521e37555c941a5fd707f9b277f50ead",
+        "size": 1284032
+      },
+      "LilyGOTEnergyS3/littlefs.bin": {
+        "blob": "3573cf7d351afd724393d4cbe60ffd000054c5ff",
+        "size": 1048576
+      },
+      "LilyGOTEnergyS3/partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "RELEASE_NOTES.md": {
+        "blob": "5b9e9df9a7b7a36324fea9f2d8a96ecc93271445",
+        "size": 4257
+      },
+      "SeeedXIAOESP32S3/bootloader.bin": {
+        "blob": "204061acdcb98efc3ab980979b28fbbd486d9115",
+        "size": 15104
+      },
+      "SeeedXIAOESP32S3/firmware.bin": {
+        "blob": "f0790eab33eeb61722d861c7f1ef157f699d8b20",
+        "size": 1284480
+      },
+      "SeeedXIAOESP32S3/littlefs.bin": {
+        "blob": "8ccdf3c67e04a23647cf8e268a766d5576c0cfc3",
+        "size": 1048576
+      },
+      "SeeedXIAOESP32S3/partitions.bin": {
+        "blob": "9af093839c6c1c56f93d2a453a7ac4a543d3229f",
+        "size": 3072
+      },
+      "XIAOS3Plus/bootloader.bin": {
+        "blob": "247411eac562ce7ae02ad053841d2f9836204a8b",
+        "size": 15104
+      },
+      "XIAOS3Plus/firmware.bin": {
+        "blob": "389b3a2deb3abf47751cef797d457b7b60dabd63",
+        "size": 1284416
+      },
+      "XIAOS3Plus/littlefs.bin": {
+        "blob": "6a8292f31aae03652378849a03d0f825a49d37ec",
+        "size": 2097152
+      },
+      "XIAOS3Plus/partitions.bin": {
+        "blob": "2442399b9649f8460962a4d62ad0fca22200ff5d",
+        "size": 3072
+      }
+    }
+  }
+}
