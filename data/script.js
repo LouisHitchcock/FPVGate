@@ -8139,7 +8139,7 @@ let otaReleases = [];
 // WiFi access point it has no upstream, and over USB it is given no default
 // route deliberately.
 const OTA_SITE = "https://fpvgate.xyz";
-const OTA_RELEASES_API = "https://api.github.com/repos/LouisHitchcock/FPVGate/releases";
+const OTA_RELEASES_API = "https://api.fpvgate.xyz/firmware";
 
 // Releases from this version on use the standardised per-board layout:
 // <board>/firmware.bin rather than <Board-Dir>/<Prefix>_firmware.bin. This
@@ -8199,14 +8199,23 @@ function setOtaSource(source) {
 function otaBuildUrls(release) {
   const board = otaDeviceInfo && otaDeviceInfo.board;
   if (!board || board === "unknown") return null;
-  const folder = release.prerelease ? "preRelease" : "firmware";
+  if (!release.prerelease) {
+    const parts = release.boards?.[board]?.parts || [];
+    const firmware = parts.find((part) => part.file === "firmware.bin");
+    const filesystem = parts.find((part) => part.file === "littlefs.bin");
+    if (!firmware?.url || !filesystem?.url) return null;
+    return {
+      firmware: firmware.url + "?src=gate-ota",
+      filesystem: filesystem.url + "?src=gate-ota",
+    };
+  }
   const modern = otaVersionAtLeast(release.tag, OTA_MODERN_LAYOUT_FROM);
   if (!modern) {
     // Older releases used per-board directory names and prefixed filenames that
     // do not follow from the board id, so they cannot be addressed from here.
     return null;
   }
-  const base = `${OTA_SITE}/${folder}/${release.tag}/${board}/`;
+  const base = `${OTA_SITE}/preRelease/${release.tag}/${board}/`;
   return { firmware: base + "firmware.bin", filesystem: base + "littlefs.bin" };
 }
 
@@ -8219,12 +8228,19 @@ function loadOtaVersions() {
   const wantPre = includePre && includePre.checked;
   const jobs = [
     fetch(OTA_RELEASES_API)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((list) =>
-        (list || [])
-          .filter((r) => !r.draft && !r.prerelease)
-          .map((r) => ({ tag: r.tag_name, name: r.name || r.tag_name, prerelease: false, notes: r.body || "" }))
-      )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((index) => {
+        if (index?.schema !== 1) return [];
+        return Object.entries(index.versions || {})
+          .sort(([a], [b]) => b.localeCompare(a, undefined, { numeric: true }))
+          .map(([tag, version]) => ({
+            tag,
+            name: tag,
+            prerelease: false,
+            boards: version.boards,
+            notesUrl: version.release_notes,
+          }));
+      })
       .catch(() => []),
   ];
   if (wantPre) {
@@ -8272,6 +8288,19 @@ function onOtaVersionChange() {
     notesWrap.open = false;
   } else {
     notesWrap.style.display = "none";
+    if (release?.notesUrl) {
+      fetch(release.notesUrl)
+        .then((r) => (r.ok ? r.text() : ""))
+        .then((text) => {
+          release.notes = text.trim();
+          if (release.notes && otaReleases.includes(release) && select.value === release.tag) {
+            notes.textContent = release.notes;
+            notesWrap.style.display = "block";
+            notesWrap.open = false;
+          }
+        })
+        .catch(() => {});
+    }
   }
   if (release && otaDeviceInfo && release.tag.replace(/^v/, "") === (otaDeviceInfo.version || "")) {
     showOtaWarning(i18n.t("settings.firmware.warn_same_version"));
