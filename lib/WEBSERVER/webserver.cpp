@@ -966,6 +966,11 @@ static void handleRoot(AsyncWebServerRequest *request) {
 }
 
 static void handleNotFound(AsyncWebServerRequest *request) {
+    if (request->method() == HTTP_OPTIONS) {
+        request->send(204);
+        return;
+    }
+
     if (captivePortal(request)) {  // If captive portal redirect instead of displaying the error page.
         return;
     }
@@ -1062,6 +1067,7 @@ void Webserver::startServices() {
     DefaultHeaders::Instance().addHeader("Access-Control-Max-Age", "600");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "POST,GET,OPTIONS");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "*");
+    DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");
     DEBUG("CORS headers configured\n");
 
     startLittleFS();
@@ -1081,7 +1087,7 @@ void Webserver::startServices() {
         // Only file downloads are refused: they hold the heap, while API
         // calls (RotorHazard's clock polls, status checks) cost next to
         // nothing and failing them would break the things using them.
-        const bool fileRequest = !request->url().startsWith("/api/") && !request->url().endsWith("/events");
+        const bool fileRequest = request->method() != HTTP_OPTIONS && !request->url().startsWith("/api/") && !request->url().endsWith("/events");
         if (fileRequest && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < WEB_LOW_HEAP_BYTES) {
             ++busyRefusals;
             AsyncWebServerResponse *busy = request->beginResponse(503, "text/plain", "Busy, try again");
