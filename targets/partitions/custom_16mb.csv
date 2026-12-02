@@ -1,7 +1,25 @@
-# Name,   Type, SubType, Offset,  Size, Flags
-# 16MB flash - optimized for SD card storage
-nvs,      data, nvs,     0x9000,  0x5000,
-otadata,  data, ota,     0xe000,  0x2000,
-app0,     app,  ota_0,   0x10000, 0x300000,
-app1,     app,  ota_1,   0x310000,0x300000,
-spiffs,   data, spiffs,  0x610000,0x200000,
+# Name,   Type, SubType,   Offset,   Size,     Flags
+# 16MB layout with dedicated persistent userdata partition and bundled voice
+# pack space in spiffs.
+#
+# nvs/otadata/app0/app1 offsets and sizes are unchanged, and spiffs stays at
+# 0x610000 so flash commands and web-flasher manifests keep the same address.
+#
+# - spiffs   (5.000 MB at 0x610000): gzipped Web UI (~450 KB) + default English
+#   voice pack (~3.6 MB) + headroom. Replaced cleanly on filesystem OTAs.
+# - userdata (4.875 MB at 0xB10000, subtype undefined): persistent LittleFS
+#   partition for saved races, RSSI traces, tracks, Event Director, and C5
+#   firmware staging. Untouched by app or filesystem OTAs and ignored by
+#   PlatformIO's buildfs/uploadfs target selection.
+# - coredump (64 KB at 0xFF0000): crash diagnostics, matching 8MB/4MB layouts.
+#
+# NOTE: Devices running the older 2MB 16MB table need one full wired flash
+# (bootloader + partitions + boot_app0 + firmware + littlefs) before taking a
+# 5MB filesystem image or mounting userdata.
+nvs,      data, nvs,       0x9000,   0x5000,
+otadata,  data, ota,       0xe000,   0x2000,
+app0,     app,  ota_0,     0x10000,  0x300000,
+app1,     app,  ota_1,     0x310000, 0x300000,
+spiffs,   data, spiffs,    0x610000, 0x500000,
+userdata, data, undefined, 0xB10000, 0x4E0000,
+coredump, data, coredump,  0xFF0000, 0x10000,

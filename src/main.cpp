@@ -262,13 +262,6 @@ static void onSdCardReady() {
         DEBUG("Recommend: delete /sounds from LittleFS to reclaim space\n");
     }
     
-    // Reload race history from SD card
-    if (raceHistory.loadRaces()) {
-        DEBUG("Race history reloaded from SD card, %d races available\n", raceHistory.getRaceCount());
-    } else {
-        DEBUG("Race history reload from SD card failed\n");
-    }
-    
     // Reload tracks from SD card
     if (trackManager.loadTracks()) {
         DEBUG("Tracks reloaded from SD card, %d tracks available\n", trackManager.getTrackCount());
@@ -459,10 +452,15 @@ void setup() {
         DEBUG("Race history initialization failed\n");
     }
 
-    // Marshal RSSI capture (SD-backed staging; no large RAM buffer)
+    // Marshal RSSI capture (SD-backed streaming, or PSRAM-buffered flush on internal flash)
     raceRssiRecorder.init(&storage);
     raceHistory.setRssiRecorder(&raceRssiRecorder);
     timer.setRssiRecorder(&raceRssiRecorder);
+    raceRssiRecorder.cleanupOrphans();
+    if (raceHistory.loadRaces()) {
+        DEBUG("Race history loaded from %s (%u races)\n",
+              storage.getStorageType().c_str(), (unsigned)raceHistory.getRaceCount());
+    }
     
     // Initialize track manager
     if (trackManager.init(&storage)) {
