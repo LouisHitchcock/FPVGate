@@ -102,7 +102,18 @@ class CorsPreflightTests(unittest.TestCase):
         self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "POST,GET,OPTIONS");', source)
         self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "*");', source)
         self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");', source)
-        self.assertIn('request->method() != HTTP_OPTIONS', source)
+        self.assertIn('if (request->method() == HTTP_OPTIONS) {', source)
+
+        # Verify middleware handles OPTIONS / with 204 before calling next(), even under low heap.
+        mw_match = re.search(
+            r'if\s*\(request->method\(\)\s*==\s*HTTP_OPTIONS\)\s*\{\s*request->send\(204\);\s*return;\s*\}',
+            source,
+        )
+        self.assertIsNotNone(mw_match, 'Early HTTP_OPTIONS 204 response missing from webserver.cpp')
+        self.assertLess(
+            source.index('if (request->method() == HTTP_OPTIONS)', source.index('server.addMiddleware')),
+            source.index('const bool fileRequest =', source.index('server.addMiddleware')),
+        )
 
     def test_handle_not_found_answers_options_preflight_with_204(self):
         source = (ROOT / 'lib/WEBSERVER/webserver.cpp').read_text(encoding='utf-8')
