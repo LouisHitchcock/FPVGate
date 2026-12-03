@@ -104,16 +104,22 @@ class CorsPreflightTests(unittest.TestCase):
         self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");', source)
         self.assertIn('if (request->method() == HTTP_OPTIONS) {', source)
 
-        # Verify middleware handles OPTIONS / with 204 before calling next(), even under low heap.
-        mw_match = re.search(
-            r'if\s*\(request->method\(\)\s*==\s*HTTP_OPTIONS\)\s*\{\s*request->send\(204\);\s*return;\s*\}',
+        # Verify middleware handles OPTIONS / with 204 before fileRequest checks and next().
+        mw_block_match = re.search(
+            r'server\.addMiddleware\(\[[^\]]*\]\([^{]*\)\s*\{(.*?)\n    \}\);',
             source,
+            flags=re.DOTALL,
         )
-        self.assertIsNotNone(mw_match, 'Early HTTP_OPTIONS 204 response missing from webserver.cpp')
-        self.assertLess(
-            source.index('if (request->method() == HTTP_OPTIONS)', source.index('server.addMiddleware')),
-            source.index('const bool fileRequest =', source.index('server.addMiddleware')),
+        self.assertIsNotNone(mw_block_match, 'server.addMiddleware block not found in webserver.cpp')
+        mw_body = mw_block_match.group(1)
+
+        mw_options_match = re.search(
+            r'if\s*\(request->method\(\)\s*==\s*HTTP_OPTIONS\)\s*\{\s*request->send\(204\);\s*return;\s*\}',
+            mw_body,
         )
+        self.assertIsNotNone(mw_options_match, 'Early HTTP_OPTIONS 204-and-return block missing from middleware')
+        self.assertLess(mw_options_match.end(), mw_body.index('const bool fileRequest ='))
+        self.assertLess(mw_options_match.end(), mw_body.index('next();'))
 
     def test_handle_not_found_answers_options_preflight_with_204(self):
         source = (ROOT / 'lib/WEBSERVER/webserver.cpp').read_text(encoding='utf-8')
