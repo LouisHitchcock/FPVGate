@@ -517,10 +517,10 @@ const RaceEvent = (() => {
 
   // The heats in order, as group ids: "each" runs every chosen group N times
   // in a row, "rotate" cycles through them N times.
-  function sequence() {
+  function sequence(blocks = doc.schedule.blocks, event = doc) {
     const seq = [];
-    for (const b of doc.schedule.blocks) {
-      const groups = b.groupIds.filter(id => byId(doc.groups, id));
+    for (const b of blocks) {
+      const groups = b.groupIds.filter(id => byId(event.groups, id));
       const times = Math.max(1, Math.min(50, b.times || 1));
       if (b.kind === "each") groups.forEach(id => { for (let t = 0; t < times; t++) seq.push(id); });
       else for (let t = 0; t < times; t++) groups.forEach(id => seq.push(id));
@@ -1100,7 +1100,51 @@ const RaceEvent = (() => {
   }
 
   let orderOpen = false;
+  let openingGraph = false;
   let drag = null;   // { kind: "group" | "rotate" | "block", id, el, ghost, startX, startY, moved }
+
+  function graphLock() {
+    if (conflict) return "Reload the event from the gate before editing.";
+    if (raceRunning || doc.active || doc.schedule.pos > 0 || pendingReview() ||
+        doc.schedule.skipped?.length || doc.races.some(race => race.step != null)) {
+      return "The heat order is locked in this prototype after a heat is prepared, skipped or raced.";
+    }
+    return "";
+  }
+
+  async function editOrder() {
+    if (typeof EventDirectorUI === "undefined" || !EventDirectorUI.nodeEditor?.() ||
+        typeof HTMLDialogElement === "undefined" || !HTMLDialogElement.prototype.showModal) {
+      openOrder();
+      return;
+    }
+    if (openingGraph || document.querySelector(".ev-graph[open]")) return;
+    openingGraph = true;
+    try {
+      const { openHeatGraph } = await import("./event-graph.js");
+      if (!enabled || !doc || document.getElementById("raceEvent")?.style.display === "none") return;
+      const event = doc;
+      const scheduleVersion = () => JSON.stringify([doc.schedule.blocks, doc.groups.map(g => g.id)]);
+      const base = scheduleVersion();
+      openHeatGraph({
+        groups: event.groups, blocks: event.schedule.blocks, sequence: blocks => sequence(blocks, event), locked: graphLock(),
+        apply(draft) {
+          if (!enabled || doc !== event || base !== scheduleVersion()) return "The event changed. Close and reopen the editor.";
+          const lock = graphLock();
+          if (lock) return lock;
+          doc.schedule.blocks = draft.map(block => ({ ...block, id: block.id ?? newId() }));
+          save();
+          render();
+          return "";
+        },
+      });
+    } catch (error) {
+      console.warn("[Event] node editor could not open", error);
+      if (enabled && doc && document.getElementById("raceEvent")?.style.display !== "none") openOrder();
+    } finally {
+      openingGraph = false;
+    }
+  }
 
   function openOrder() {
     orderOpen = true;
@@ -1688,7 +1732,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
         note = "";
         break;
       case "edit-order":
-        openOrder();
+        editOrder();
         return;
       case "sort":
         leaderSort = btn.dataset.key;
