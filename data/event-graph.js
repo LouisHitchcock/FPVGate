@@ -171,11 +171,14 @@ export function mountEventGraph(root, api) {
     document.head.append(css);
   }
 
+  const MAX_HISTORY = 60;
+  const undoStack = [], redoStack = [];
   let baseline, draft, version;
-  function reset(keep) {
+  function reset(keep, clearHistory = true) {
     baseline = clone(api.event);
     version = api.version;
     draft = keep && keep.version === version ? clone(keep.draft) : clone(baseline);
+    if (clearHistory) { undoStack.length = 0; redoStack.length = 0; }
   }
   reset(api.kept);
 
@@ -1312,11 +1315,41 @@ export function mountEventGraph(root, api) {
     if (narrow()) libraryOpen = false;
     refresh();
   }
+  function recordHistory(beforeJson, beforeSel) {
+    const afterJson = JSON.stringify(draft);
+    if (afterJson === beforeJson) return;
+    undoStack.push({ draft: beforeJson, selected: beforeSel });
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+  }
+  function applyHistory(from, to, label) {
+    if (pending || layoutSaving || !from.length) return false;
+    const next = from[from.length - 1];
+    const nextDraft = JSON.parse(next.draft);
+    const nextStructural = !same(stripLayout(nextDraft), stripLayout(draft));
+    if (nextStructural && !canEdit()) return false;
+    if (!nextStructural && !canArrange()) return false;
+    from.pop();
+    to.push({ draft: JSON.stringify(draft), selected });
+    if (to.length > MAX_HISTORY) to.shift();
+    draft = nextDraft;
+    selected = next.selected || "schedule";
+    dropMenu = null;
+    message = label;
+    if (!nextStructural && !structuralDirty()) void persistLayout();
+    refresh();
+    return true;
+  }
+  function undo() { return applyHistory(undoStack, redoStack, "Undid last change."); }
+  function redo() { return applyHistory(redoStack, undoStack, "Redid change."); }
+
   function edit(fn) {
     if (!canEdit()) return false;
+    const before = JSON.stringify(draft), beforeSel = selected;
     message = "";
     dropMenu = null;
     fn();
+    recordHistory(before, beforeSel);
     return true;
   }
 
@@ -1675,9 +1708,12 @@ export function mountEventGraph(root, api) {
       return;
     }
     if (g.type === "move" && canArrange()) {
+      const before = JSON.stringify(draft), beforeSel = selected;
       (draft.graphLayout ||= {})[g.card.dataset.ngNode] = { x: g.card.offsetLeft, y: g.card.offsetTop };
+      recordHistory(before, beforeSel);
       if (!structuralDirty()) void persistLayout();
     } else if (g.type === "wire" && canEdit()) {
+      const before = JSON.stringify(draft), beforeSel = selected;
       const dest = portAt(e.clientX, e.clientY);
       const input = dest?.dataset.ngIn ? dest : null;
       if (g.detach) {
@@ -1704,6 +1740,7 @@ export function mountEventGraph(root, api) {
           dropMenu = { source: g.source, x, y, world: toWorld(e.clientX, e.clientY), items };
         }
       }
+      recordHistory(before, beforeSel);
     }
     refresh();
   }
@@ -1711,6 +1748,8 @@ export function mountEventGraph(root, api) {
   // ---- commands -----------------------------------------------------------------------------
 
   async function command(action, el) {
+    if (action === "undo") { undo(); return; }
+    if (action === "redo") { redo(); return; }
     if (action === "close-sheets") { libraryOpen = false; inspectorOpen = false; refresh(); return; }
     if (action === "library") { libraryOpen = !libraryOpen; if (libraryOpen && narrow()) inspectorOpen = false; refresh(); return; }
     if (action === "inspector") { inspectorOpen = !inspectorOpen; if (inspectorOpen && narrow()) libraryOpen = false; refresh(); return; }
@@ -1720,8 +1759,10 @@ export function mountEventGraph(root, api) {
     if (action === "pick-heat" || action === "results") { step = action === "pick-heat" ? null : focusStep(); inspectorOpen = true; pick("heat"); if (action === "results") inspector.querySelector(".ng-results")?.scrollIntoView({ block: "nearest" }); return; }
     if (action === "arrange") {
       if (!canArrange()) return;
+      const before = JSON.stringify(draft), beforeSel = selected;
       draft.graphLayout = {};
-      requestAnimationFrame(fit);
+      recordHistory(before, beforeSel);
+      requestAnimationFrame(() => fit(true));
       if (!structuralDirty()) void persistLayout();
       refresh();
       return;
@@ -1736,7 +1777,7 @@ export function mountEventGraph(root, api) {
       try {
         const error = action === "apply" ? await api.apply(clone(draft), version) : action === "prepare" ? await api.prepare(s, version) : await api.reload();
         if (error) throw new Error(error);
-        reset(null);
+        reset(null, action !== "apply");
         if (action === "prepare") { step = s; selected = "heat"; }
         message = action === "apply" ? "Plan applied to the gate." : action === "prepare" ? `Heat ${s + 1} prepared. Start it from the Race tab.` : "Event reloaded from the gate.";
       } catch (error) { message = error.message; }
@@ -1774,7 +1815,8 @@ export function mountEventGraph(root, api) {
     if (action === "add-pilots-node") { pick("roster"); inspectorOpen = true; refresh(); find("[data-ng-names]")?.focus(); return; }
     if (action === "import") {
       if (!canEdit()) return;
-      try { await api.importPilots(draft); message = ""; } catch (error) { message = "Couldn't read that file: " + error.message; }
+      const before = JSON.stringify(draft), beforeSel = selected;
+      try { await api.importPilots(draft); message = ""; recordHistory(before, beforeSel); } catch (error) { message = "Couldn't read that file: " + error.message; }
       selected = "roster";
     } else ok = edit(() => {
       if (action === "add-pilots") {
@@ -1957,14 +1999,30 @@ export function mountEventGraph(root, api) {
     if (ok) refresh();
   });
 
-  root.addEventListener("keydown", e => {
+  function onKeyDown(e) {
+    if (!root.isConnected || root.offsetParent === null) return;
+    const modal = document.getElementById("settingsModal");
+    if (modal && getComputedStyle(modal).display !== "none" && modal.getAttribute("aria-hidden") !== "true") return;
+    const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+    const key = (e.key || "").toLowerCase();
+    const editingField = Boolean(e.target?.closest?.("input, textarea, select, [contenteditable]"));
+    const typingText = Boolean(e.target?.closest?.("input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, [contenteditable]"));
+    if (mod && !typingText) {
+      if (key === "z" && !e.shiftKey) { undo(); e.preventDefault(); return; }
+      if (key === "y" || (key === "z" && e.shiftKey)) { redo(); e.preventDefault(); return; }
+    }
+    if (!root.contains(e.target)) return;
     if (e.key === "Escape" && dropMenu) { dropMenu = null; renderDropMenu(); e.preventDefault(); return; }
-    if (e.target.closest("input, textarea, select")) return;
+    if (editingField) return;
     if (e.key === "f" || e.key === "F") { fit(); e.preventDefault(); }
-    else if ((e.key === "Delete" || e.key === "Backspace") && /^(group|format|block|seeder|cutline)-/.test(selected) && canEdit()) { removeNode(selected); refresh(); e.preventDefault(); }
+    else if ((e.key === "Delete" || e.key === "Backspace") && /^(group|format|block|seeder|cutline)-/.test(selected) && canEdit()) {
+      if (edit(() => removeNode(selected))) refresh();
+      e.preventDefault();
+    }
     else if (e.key === "+" || e.key === "=") void command("in");
     else if (e.key === "-") void command("out");
-  });
+  }
+  window.addEventListener("keydown", onKeyDown);
 
   view.addEventListener("pointerdown", onDown);
   view.addEventListener("pointermove", onMove);
@@ -1996,6 +2054,7 @@ export function mountEventGraph(root, api) {
       keep();
       observer.disconnect();
       themeObserver.disconnect();
+      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", sizeToTab);
       window.visualViewport?.removeEventListener("resize", sizeToTab);
       cancelAnimationFrame(frame);

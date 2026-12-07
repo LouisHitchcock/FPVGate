@@ -201,6 +201,30 @@ async function run() {
     assert.equal(writes.length, 0, "Editing the draft wrote to the gate");
     await shot(page, "node-editor-desktop-swapped.png");
 
+    // ---- 3b. Ctrl+Z undo & Ctrl+Y / Ctrl+Shift+Z redo (adds, deletes, drags) --------------------
+    const beforeAddCount = await g.work.locator(".ng-card.ng-group").count();
+    await g.act("add-group").click();
+    assert.equal(await g.work.locator(".ng-card.ng-group").count(), beforeAddCount + 1, "Add group did not create node");
+    await page.keyboard.press("Control+z");
+    assert.equal(await g.work.locator(".ng-card.ng-group").count(), beforeAddCount, "Ctrl+Z did not undo added group");
+    await page.keyboard.press("Control+y");
+    assert.equal(await g.work.locator(".ng-card.ng-group").count(), beforeAddCount + 1, "Ctrl+Y did not redo added group");
+    await page.keyboard.press("Delete");
+    assert.equal(await g.work.locator(".ng-card.ng-group").count(), beforeAddCount, "Delete key did not remove added group");
+    await page.keyboard.press("Control+z");
+    assert.equal(await g.work.locator(".ng-card.ng-group").count(), beforeAddCount + 1, "Ctrl+Z did not undo Delete key");
+    await page.keyboard.press("Control+z");
+    assert.equal(await g.work.locator(".ng-card.ng-group").count(), beforeAddCount, "Second Ctrl+Z did not restore group count");
+    const movedBefore = await g.node(groupB).evaluate(el => ({ x: el.offsetLeft, y: el.offsetTop }));
+    await dragBy(page, g.node(groupB).locator(".ng-title"), 40, 20);
+    const movedAfter = await g.node(groupB).evaluate(el => ({ x: el.offsetLeft, y: el.offsetTop }));
+    assert(movedAfter.x !== movedBefore.x || movedAfter.y !== movedBefore.y, "Node drag did not move node");
+    await page.keyboard.press("Control+z");
+    assert.deepEqual(await g.node(groupB).evaluate(el => ({ x: el.offsetLeft, y: el.offsetTop })), movedBefore, "Ctrl+Z did not undo node move");
+    await page.keyboard.press("Control+Shift+Z");
+    assert.deepEqual(await g.node(groupB).evaluate(el => ({ x: el.offsetLeft, y: el.offsetTop })), movedAfter, "Ctrl+Shift+Z did not redo node move");
+    await page.keyboard.press("Control+z");
+
     // ---- 4. Apply, reload, verify, prepare the first heat and inspect results -------------------
     await g.act("apply").click();
     await page.waitForFunction(() => /Plan applied/.test(document.querySelector("#eventPanel .ng-status")?.textContent || ""));
