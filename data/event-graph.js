@@ -107,6 +107,61 @@ function compareWin(win) {
   }
 }
 
+
+function parseRgb(val) {
+  const c = document.createElement("canvas").getContext("2d");
+  if (!c) return [38, 50, 56];
+  c.fillStyle = "#263238";
+  c.fillStyle = val || "#263238";
+  const s = c.fillStyle;
+  if (s[0] === "#") return s.slice(1).match(/../g).map(h => parseInt(h, 16));
+  return (s.match(/[\d.]+/g) || [38, 50, 56]).slice(0, 3).map(Number);
+}
+function relLum(rgb) {
+  const f = rgb.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  return f[0] * .2126 + f[1] * .7152 + f[2] * .0722;
+}
+function contrastRatio(a, b) {
+  const x = relLum(a), y = relLum(b);
+  return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
+}
+function readableColor(fg, bg, min = 4.5) {
+  if (typeof SettingsUI !== "undefined" && typeof SettingsUI.accessible === "function") return SettingsUI.accessible(fg, bg, min);
+  const f = parseRgb(fg), b = parseRgb(bg), t = contrastRatio([0, 0, 0], b) > contrastRatio([255, 255, 255], b) ? [0, 0, 0] : [255, 255, 255];
+  for (let i = 0; i <= 100; i += 5) {
+    const rgb = f.map((v, k) => Math.round(v + (t[k] - v) * i / 100));
+    if (contrastRatio(rgb, b) >= min) return `rgb(${rgb.join(",")})`;
+  }
+  return `rgb(${t.join(",")})`;
+}
+function applyGraphTheme(root) {
+  const css = getComputedStyle(document.documentElement);
+  const get = (k, fb) => css.getPropertyValue(k).trim() || fb;
+  const card = get("--background-color", "#263238");
+  const cardRgb = parseRgb(card);
+  const dark = relLum(cardRgb) < .35;
+  let panel = get("--bg-secondary", dark ? "#37474f" : "#f1f1f1");
+  // Guard against legacy themes where --bg-secondary stays light on a dark background.
+  if (dark && relLum(parseRgb(panel)) >= .5) {
+    panel = `rgb(${cardRgb.map(v => Math.round(v * .88 + 255 * .12)).join(",")})`;
+  }
+  let accent = get("--primary-color", "#009688");
+  let accentDark = get("--primary-color-dark", accent);
+  // Default :root uses #FAFAFA as --primary-color on #FFFFFF; fall back to FPVGate Lighter teal.
+  if (contrastRatio(parseRgb(accent), cardRgb) < 1.8) { accent = "#00897b"; accentDark = "#00695c"; }
+  const accRgb = parseRgb(accent);
+  const accentInk = contrastRatio([255, 255, 255], accRgb) >= contrastRatio([23, 35, 41], accRgb) ? "#ffffff" : "#172329";
+  const text = readableColor(readableColor(get("--text-color", dark ? "#eceff1" : "#212121"), card, 4.5), panel, 4.5);
+  const dim = `color-mix(in srgb, ${text} ${dark ? "72%" : "68%"}, ${panel})`;
+  const bg = dark ? `color-mix(in srgb, ${card} 82%, #000)` : `color-mix(in srgb, ${panel} 62%, ${card})`;
+  const line = `color-mix(in srgb, ${text} ${dark ? "18%" : "16%"}, ${panel})`;
+  const lineSoft = `color-mix(in srgb, ${text} ${dark ? "10%" : "11%"}, ${card})`;
+  const dot = `color-mix(in srgb, ${text} ${dark ? "16%" : "18%"}, transparent)`;
+  root.dataset.ngTone = dark ? "dark" : "light";
+  const vars = { bg, panel, card, btn: card, field: card, text, dim, line, "line-soft": lineSoft, dot, accent, "accent-dark": accentDark, "accent-ink": accentInk };
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty("--ng-" + k, v);
+}
+
 export function mountEventGraph(root, api) {
   if (!document.querySelector("link[data-node-graph]")) {
     const css = document.createElement("link");
@@ -132,6 +187,9 @@ export function mountEventGraph(root, api) {
   let libraryOpen = root.clientWidth > NARROW, inspectorOpen = root.clientWidth > NARROW;
 
   root.classList.add("ng-root");
+  applyGraphTheme(root);
+  const themeObserver = new MutationObserver(() => applyGraphTheme(root));
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
   root.innerHTML = `<section class="ng-work" aria-label="Node Editor">
     <div class="ng-toolbar" role="toolbar" aria-label="Node Editor">
       ${button("library", "Library", ' aria-controls="ngLibrary"')}
@@ -1812,6 +1870,7 @@ export function mountEventGraph(root, api) {
     destroy() {
       keep();
       observer.disconnect();
+      themeObserver.disconnect();
       window.removeEventListener("resize", sizeToTab);
       cancelAnimationFrame(frame);
       root.replaceChildren();
