@@ -956,7 +956,9 @@ function c5RaceResync() {
       if (c5Race !== targetRace || !c5ReceiverSelected()) return d;
       c5GateManaged = d.gateManaged === true;
       c5EventManaged = d.eventManaged === true;
-      if (!c5Race.active) c5RaceReset(true);
+      const hasSession = !!(d.running || d.timestamp || d.racers);
+      if (hasSession && !c5Race.active) c5RaceReset(true);
+      else if (!hasSession && !c5HasRaceLaps()) c5RaceReset(false);
       if (d.timestamp && (d.pilots || []).some((p) => typeof p.name === "string")) {
         // The device may already have loaded the next heat into config. The
         // current race still belongs to its frozen roster, including on reload.
@@ -3033,6 +3035,7 @@ async function refreshConfigFromDevice() {
     loadEventMode(configData.eventMode);
     if (configData.c5Pilots && typeof C5UI !== "undefined" && !/^(pending|saving)$/.test(C5UI.saveState())) {
       loadC5Profiles(configData.c5Pilots, configData.c5Gain);
+      if (!raceRunning && !c5Race.active) renderUnifiedRaceView();
     }
     if (configData.raceCountdownMode !== undefined) {
       raceCountdownMode = parseInt(configData.raceCountdownMode) === 0 ? 0 : 1;

@@ -232,7 +232,7 @@ export function mountEventGraph(root, api) {
       <aside class="ng-inspector" id="ngInspector" aria-label="Inspector"></aside>
     </div>
     <div class="ng-foot">
-      <div class="ng-preview-head"><h3>Schedule preview</h3><span class="ng-count"></span></div>
+      <div class="ng-preview-head"><h3>Schedule preview</h3><span class="ng-count"></span><span class="ng-live-now" aria-live="polite"></span></div>
       <div class="ng-preview" aria-live="polite"></div>
       <p class="ng-status" role="status"></p>
     </div>
@@ -331,13 +331,15 @@ export function mountEventGraph(root, api) {
     return out;
   }
   const raceOf = i => draft.races.filter(r => r.step === i).pop() || null;
+  let lastLiveStep = null;
   function heatState(i) {
+    if (api.running && draft.active?.step === i) return "live";
     if (raceOf(i)) return "recorded";
     if (draft.active?.step === i) return "prepared";
     if (draft.schedule.skipped?.includes(i)) return "skipped";
     return i === draft.schedule.pos ? "next" : "scheduled";
   }
-  const STATE = { recorded: "Results recorded", prepared: "Prepared", skipped: "Skipped", next: "Next", scheduled: "Scheduled" };
+  const STATE = { live: "Racing live", recorded: "Results recorded", prepared: "Prepared", skipped: "Skipped", next: "Next", scheduled: "Scheduled" };
   function focusStep() {
     const n = heats().length;
     if (step != null && step < n) return step;
@@ -1192,11 +1194,48 @@ export function mountEventGraph(root, api) {
     if (!canEdit() && !canProgress()) root.querySelectorAll('[data-ng-act="run-cutline"], [data-ng-act="bump-ladder"], [data-ng-act="add-ace-heat"], [data-ng-act="queue-heat"]').forEach(el => { el.disabled = true; });
     if (focused) inspector.querySelector(`[data-ng-field="${focused}"]`)?.focus();
     const seq = heats(), s = focusStep();
+    const activeIdx = draft.active?.step != null && draft.active.step < seq.length ? draft.active.step : null;
+    const nextIdx = activeIdx != null ? activeIdx : (seq.length && (draft.schedule.pos || 0) < seq.length ? (draft.schedule.pos || 0) : null);
+    const doneCount = seq.reduce((n, _, i) => n + (raceOf(i) ? 1 : 0), 0);
     find(".ng-name").textContent = draft.name || "Event";
-    find(".ng-count").textContent = `${seq.length} heat${seq.length === 1 ? "" : "s"}`;
-    find(".ng-preview").innerHTML = seq.slice(0, MAX_HEATS).map((gid, i) =>
-      `<button type="button" class="ng-chip ng-${heatState(i)}" data-ng-heat="${i}" aria-pressed="${selected === "heat" && s === i}" title="Heat ${i + 1}: ${esc(group(gid)?.name)} · ${STATE[heatState(i)]}"><small>${i + 1}</small>${esc(group(gid)?.name)}</button>`
-    ).join('<span class="ng-arrow" aria-hidden="true">→</span>') || "<p>No heats yet. Wire groups into a stage or pick a template from the library.</p>";
+    find(".ng-count").textContent = doneCount ? `${doneCount} / ${seq.length} raced` : `${seq.length} heat${seq.length === 1 ? "" : "s"}`;
+    const liveEl = find(".ng-live-now");
+    if (liveEl) {
+      if (!seq.length) {
+        liveEl.className = "ng-live-now";
+        liveEl.innerHTML = "";
+      } else if (activeIdx != null && api.running) {
+        liveEl.className = "ng-live-now ng-live-racing";
+        liveEl.innerHTML = `<span class="ng-live-dot" aria-hidden="true"></span>LIVE · Heat ${activeIdx + 1} · ${esc(group(seq[activeIdx])?.name || "?")}`;
+      } else if (activeIdx != null) {
+        liveEl.className = "ng-live-now ng-live-loaded";
+        liveEl.innerHTML = `<span class="ng-live-dot" aria-hidden="true"></span>ON DECK · Heat ${activeIdx + 1} · ${esc(group(seq[activeIdx])?.name || "?")}`;
+      } else if (nextIdx != null) {
+        liveEl.className = "ng-live-now ng-live-next";
+        liveEl.innerHTML = `<span class="ng-live-dot" aria-hidden="true"></span>NEXT · Heat ${nextIdx + 1} · ${esc(group(seq[nextIdx])?.name || "?")}`;
+      } else {
+        liveEl.className = "ng-live-now ng-live-done";
+        liveEl.textContent = `COMPLETE · ${doneCount} / ${seq.length} heats`;
+      }
+    }
+    const previewEl = find(".ng-preview");
+    const visible = seq.slice(0, MAX_HEATS);
+    previewEl.innerHTML = visible.map((gid, i) => {
+      const st = heatState(i);
+      const isCurr = nextIdx === i;
+      const chip = `<button type="button" class="ng-chip ng-${st}${isCurr ? " ng-current" : ""}" data-ng-heat="${i}" aria-pressed="${selected === "heat" && s === i}"${isCurr ? ' aria-current="step"' : ""} title="Heat ${i + 1}: ${esc(group(gid)?.name)} · ${STATE[st]}">${isCurr ? '<span class="ng-chip-dot" aria-hidden="true"></span>' : ""}<small>${i + 1}</small>${esc(group(gid)?.name)}</button>`;
+      const arrow = i + 1 < visible.length ? `<span class="ng-arrow${nextIdx != null && i < nextIdx ? " ng-arrow-done" : ""}" aria-hidden="true">→</span>` : "";
+      return chip + arrow;
+    }).join("") || "<p>No heats yet. Wire groups into a stage or pick a template from the library.</p>";
+    if (nextIdx != null && nextIdx !== lastLiveStep) {
+      lastLiveStep = nextIdx;
+      const currChip = previewEl.querySelector(".ng-chip.ng-current");
+      if (currChip && typeof currChip.scrollIntoView === "function") {
+        try { currChip.scrollIntoView({ inline: "nearest", block: "nearest" }); } catch (_) {}
+      }
+    } else if (nextIdx == null) {
+      lastLiveStep = null;
+    }
     const badge = find(".ng-badge");
     badge.textContent = stale() ? "Out of date" : api.running ? "Race running" : api.locked ? "Read only" : layoutSaving ? "Saving…" : dirty() ? "Draft" : "Saved";
     badge.className = "ng-badge ng-" + (stale() ? "stale" : api.running || api.locked ? "locked" : layoutSaving ? "saved" : dirty() ? "draft" : "saved");

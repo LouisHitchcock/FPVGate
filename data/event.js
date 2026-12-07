@@ -132,7 +132,14 @@ const RaceEvent = (() => {
         }
       }
       if (!force && version !== editVersion) return false;
+      const prevActive = doc?.active ? JSON.stringify(doc.active) : "";
       doc = loaded;
+      const nextActive = doc?.active ? JSON.stringify(doc.active) : "";
+      if (nextActive && nextActive !== prevActive && !raceRunning && !doc.schedule?.reviewRaceId) {
+        if (typeof c5RaceReset === "function") c5RaceReset(false);
+        if (typeof c5RaceReset === "function") c5RaceReset(false);
+    if (typeof renderUnifiedRaceView === "function") renderUnifiedRaceView();
+      }
       revision = +doc.gateRevision || 0;
       conflict = false;
       savedVersion = editVersion;
@@ -1916,5 +1923,5 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
     host.addEventListener("click", onClick);
   }
 
-  return { show, setEnabled, raceLabel, recordRace, nextHeat, flush, pendingReview, confirmResults, refreshReviewRace, refreshRaceTab: renderRaceTab, reload: load };
+  return { show, setEnabled, raceLabel, recordRace, nextHeat, flush, pendingReview, confirmResults, refreshReviewRace, refreshRaceTab: () => { renderRaceTab(); if (graphController && doc) graphController.update(graphApi()); }, reload: load };
 })();

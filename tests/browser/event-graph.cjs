@@ -234,6 +234,8 @@ async function run() {
     await page.waitForFunction(() => /Heat 1 prepared/.test(document.querySelector("#eventPanel .ng-status")?.textContent || ""));
     assert.deepEqual(event.active, { groupId: idOf(groupB), seats: [...saved.groups[1].pilotIds, null, null, null, null], step: 0 });
     assert.match(await g.node("heat").textContent(), /Prepared/);
+    assert.match(await g.work.locator(".ng-live-now").textContent(), /ON DECK · Heat 1 · Group B/, "Schedule preview live indicator missing ON DECK");
+    assert.equal(await g.work.locator('.ng-chip[data-ng-heat="0"]').getAttribute("aria-current"), "step", "Prepared chip missing aria-current");
     assert.equal(await g.work.locator(".ng-badge").textContent(), "Read only");
     assert.equal(await g.act("apply").isDisabled(), true);
     // The prepared heat locks the plan: dragging a wire changes nothing.
@@ -252,6 +254,23 @@ async function run() {
     await g.node("heat").locator('[data-ng-act="results"]').click();
     assert.equal(await g.work.locator(".ng-inspector .ng-results table tr").count(), 5);
     assert.match(await g.work.locator('.ng-chip[data-ng-heat="0"]').getAttribute("class"), /ng-recorded/);
+    assert.match(await g.work.locator(".ng-live-now").textContent(), /NEXT · Heat 2 · Group A/, "Schedule preview live indicator did not advance to Heat 2");
+    assert.equal(await g.work.locator('.ng-chip[data-ng-heat="1"]').getAttribute("aria-current"), "step", "Next chip missing aria-current");
+    assert(await g.work.locator(".ng-arrow.ng-arrow-done").count() >= 1, "Completed arrow trail missing");
+
+    // Pressing Next Heat on the Race tab immediately populates Heat 2 pilots on the Race screen.
+    await page.locator("#nav-link-race").click();
+    await page.locator("#nextHeatButton").waitFor({ state: "visible" });
+    await page.locator("#nextHeatButton").click();
+    await page.waitForFunction(() => {
+      const txt = document.getElementById("multiPilotRaceSummary")?.textContent || "";
+      return txt.includes("Alex") && txt.includes("Jamie") && txt.includes("Sam") && txt.includes("Taylor");
+    });
+    const headTxt = await page.locator("#lapTableHead").textContent();
+    assert(headTxt.includes("Alex") && headTxt.includes("Jamie"), "Lap table header did not populate Next Heat pilots");
+    await openEvent(page);
+    await g.work.waitFor();
+    assert.match(await g.work.locator(".ng-live-now").textContent(), /ON DECK · Heat 2 · Group A/, "Live indicator did not update after Next Heat");
     await shot(page, "node-editor-results.png");
 
     // ---- 5. Guided and Club see the same event --------------------------------------------------
