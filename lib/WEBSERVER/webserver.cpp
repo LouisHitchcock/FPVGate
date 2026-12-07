@@ -966,6 +966,11 @@ static void handleRoot(AsyncWebServerRequest *request) {
 }
 
 static void handleNotFound(AsyncWebServerRequest *request) {
+    if (request->method() == HTTP_OPTIONS) {
+        request->send(204);
+        return;
+    }
+
     if (captivePortal(request)) {  // If captive portal redirect instead of displaying the error page.
         return;
     }
@@ -1062,6 +1067,7 @@ void Webserver::startServices() {
     DefaultHeaders::Instance().addHeader("Access-Control-Max-Age", "600");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "POST,GET,OPTIONS");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "*");
+    DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");
     DEBUG("CORS headers configured\n");
 
     startLittleFS();
@@ -1078,6 +1084,13 @@ void Webserver::startServices() {
     // capSendBuffer). Lap timing doesn't use this heap: the C5 and the pass
     // detector run on the other core from buffers set aside at startup.
     server.addMiddleware([](AsyncWebServerRequest *request, ArMiddlewareNext next) {
+        // Answer CORS/PNA preflights immediately with 204 before any file-opening
+        // or low-heap checks: preflights never need LittleFS/SD and must not reach
+        // method-agnostic file handlers like handleRoot().
+        if (request->method() == HTTP_OPTIONS) {
+            request->send(204);
+            return;
+        }
         // Only file downloads are refused: they hold the heap, while API
         // calls (RotorHazard's clock polls, status checks) cost next to
         // nothing and failing them would break the things using them.
