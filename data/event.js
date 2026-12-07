@@ -89,7 +89,7 @@ const RaceEvent = (() => {
 
   const newId = () => doc.nextId++;
   // Group A, B, C… unless the event already numbers its groups.
-  const groupName = i => doc.groups.some(g => /^Group \d+$/.test(g.name)) ? `Group ${i + 1}` : `Group ${letter(i)}`;
+  const groupName = (i, event = doc) => event.groups.some(g => /^Group \d+$/.test(g.name)) ? `Group ${i + 1}` : `Group ${letter(i)}`;
   const shortName = g => {
     if (!g) return "?";
     const m = /^group\s+(.+)$/i.exec(g.name || "");
@@ -431,19 +431,19 @@ const RaceEvent = (() => {
   // pilot in two groups keeps their first group's channel; where it clashes
   // in a later group that group gets an override. Returns the groups too big
   // for the band.
-  function assignChannels() {
+  function assignChannels(event = doc) {
     const assigned = new Map(), tooBig = [];
-    for (const group of doc.groups) {
+    for (const group of event.groups) {
       const ids = group.pilotIds.slice(0, SLOTS);
       if (!ids.length) continue;
-      const set = bandSet(doc.band, ids.length);
+      const set = bandSet(event.band, ids.length);
       if (!set) {
         tooBig.push(group);
         continue;
       }
       const used = new Set(), pick = new Map();
       for (const pid of ids) {
-        const f = assigned.get(pid) ?? byId(doc.pilots, pid)?.freq;
+        const f = assigned.get(pid) ?? byId(event.pilots, pid)?.freq;
         if (set.includes(f) && !used.has(f)) { pick.set(pid, f); used.add(f); }
       }
       for (const pid of ids) {
@@ -459,7 +459,7 @@ const RaceEvent = (() => {
         else if (assigned.get(pid) !== f) group.overrides[pid] = f;
       }
     }
-    assigned.forEach((f, pid) => { const p = byId(doc.pilots, pid); if (p) p.freq = f; });
+    assigned.forEach((f, pid) => { const p = byId(event.pilots, pid); if (p) p.freq = f; });
     return tooBig;
   }
 
@@ -476,40 +476,41 @@ const RaceEvent = (() => {
   // Put the pilots into groups of about `size`, seeded by doc.seed: tiers of
   // similar skill race together when seeding by a rating. Existing groups
   // are reused (their races stay with them); surplus groups with no races go.
-  function buildGroups() {
-    const size = Math.min(SLOTS, Math.max(1, doc.groupSize || 4));
-    if (!doc.pilots.length) {
+  function buildGroups(event = doc, seedBlocks = true) {
+    const size = Math.min(SLOTS, Math.max(1, event.groupSize || 4));
+    if (!event.pilots.length) {
       note = "Add pilots first.";
       return;
     }
-    if (doc.races.length && !confirm("Rebuild the groups? Pilots move between groups; results so far are kept.")) return false;
+    if (event.races.length && !confirm("Rebuild the groups? Pilots move between groups; results so far are kept.")) return false;
     const stats = pilotStats();
-    const order = doc.pilots.slice();
-    if (doc.seed === "random") {
+    const score = id => stats.get(id) || { elo: ELO_START, best: null, best3: null };
+    const order = event.pilots.slice();
+    if (event.seed === "random") {
       for (let i = order.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
-    } else if (doc.seed === "elo") {
-      order.sort((a, b) => stats.get(b.id).elo - stats.get(a.id).elo);
-    } else if (doc.seed === "best3" || doc.seed === "best") {
-      order.sort((a, b) => asc(stats.get(a.id)[doc.seed], stats.get(b.id)[doc.seed]));
+    } else if (event.seed === "elo") {
+      order.sort((a, b) => score(b.id).elo - score(a.id).elo);
+    } else if (event.seed === "best3" || event.seed === "best") {
+      order.sort((a, b) => asc(score(a.id)[event.seed], score(b.id)[event.seed]));
     }
     const count = Math.ceil(order.length / size);
     const per = Math.ceil(order.length / count);   // even groups, not one short group at the end
     for (let i = 0; i < count; i++) {
       const pilotIds = order.slice(i * per, (i + 1) * per).map(p => p.id);
-      if (doc.groups[i]) doc.groups[i].pilotIds = pilotIds;
-      else doc.groups.push({ id: newId(), name: groupName(i), formatId: doc.formats[0].id, pilotIds, overrides: {} });
+      if (event.groups[i]) event.groups[i].pilotIds = pilotIds;
+      else event.groups.push({ id: event.nextId++, name: groupName(i, event), formatId: event.formats[0].id, pilotIds, overrides: {} });
     }
-    doc.groups = doc.groups.filter((g, i) => i < count || racesOf(g).length);
-    doc.groups.slice(count).forEach(g => { g.pilotIds = []; });
-    const tooBig = doc.schedule.autoChannels === false ? [] : assignChannels();
-    if (!doc.schedule.blocks.length) {
-      doc.schedule.blocks.push({ id: newId(), kind: "rotate", groupIds: doc.groups.slice(0, count).map(g => g.id), times: 3 });
-      doc.schedule.pos = 0;
+    event.groups = event.groups.filter((g, i) => i < count || racesOf(g).length);
+    event.groups.slice(count).forEach(g => { g.pilotIds = []; });
+    const tooBig = event.schedule.autoChannels === false ? [] : assignChannels(event);
+    if (seedBlocks && !event.schedule.blocks.length) {
+      event.schedule.blocks.push({ id: event.nextId++, kind: "rotate", groupIds: event.groups.slice(0, count).map(g => g.id), times: 3 });
+      event.schedule.pos = 0;
     }
-    note = `${count} group${count > 1 ? "s" : ""} of up to ${per} pilots, seeded by ${SEEDS[doc.seed].toLowerCase()}. ${doc.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig)}`;
+    if (event === doc) note = `${count} group${count > 1 ? "s" : ""} of up to ${per} pilots, seeded by ${SEEDS[event.seed].toLowerCase()}. ${event.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig)}`;
     return true;
   }
 
@@ -818,6 +819,7 @@ const RaceEvent = (() => {
     const host = document.getElementById("eventPanel");
     if (!host) return;
     if (!doc) {
+      closeGraph();
       host.innerHTML = `<div class="calib-card"><p>${esc(loadError || "Loading the event…")}</p>
         <div class="ev-actions"><button class="c5p-btn c5p-small" id="evRetry">Retry</button>
         ${damaged ? `<a class="c5p-btn c5p-small" href="/api/event" download="event-damaged.json">Download</a>
@@ -834,6 +836,11 @@ const RaceEvent = (() => {
       };
       return;
     }
+    if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.nodeEditor()) {
+      renderGraph(host);
+      return;
+    }
+    closeGraph();
     const st = statusLine();
     const seedOpts = Object.entries(SEEDS).map(([k, v]) => `<option value="${k}"${k === doc.seed ? " selected" : ""}>${v}</option>`).join("");
     const sizeOpts = [2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}"${n === doc.groupSize ? " selected" : ""}>${n} per group</option>`).join("");
@@ -1100,49 +1107,107 @@ const RaceEvent = (() => {
   }
 
   let orderOpen = false;
-  let openingGraph = false;
+  let graphController = null, graphHost = null;
+  // An unapplied Node Editor draft, kept in this tab across Experience switches.
+  let graphDraft = null;
   let drag = null;   // { kind: "group" | "rotate" | "block", id, el, ghost, startX, startY, moved }
 
   function graphLock() {
     if (conflict) return "Reload the event from the gate before editing.";
     if (raceRunning || doc.active || doc.schedule.pos > 0 || pendingReview() ||
         doc.schedule.skipped?.length || doc.races.some(race => race.step != null)) {
-      return "The heat order is locked in this prototype after a heat is prepared, skipped or raced.";
+      return "The heat order is locked after a heat is prepared, skipped or raced.";
     }
     return "";
   }
 
-  async function editOrder() {
-    if (typeof EventDirectorUI === "undefined" || !EventDirectorUI.nodeEditor?.() ||
-        typeof HTMLDialogElement === "undefined" || !HTMLDialogElement.prototype.showModal) {
-      openOrder();
-      return;
-    }
-    if (openingGraph || document.querySelector(".ev-graph[open]")) return;
-    openingGraph = true;
-    try {
-      const { openHeatGraph } = await import("./event-graph.js");
-      if (!enabled || !doc || document.getElementById("raceEvent")?.style.display === "none") return;
-      const event = doc;
-      const scheduleVersion = () => JSON.stringify([doc.schedule.blocks, doc.groups.map(g => g.id)]);
-      const base = scheduleVersion();
-      openHeatGraph({
-        groups: event.groups, blocks: event.schedule.blocks, sequence: blocks => sequence(blocks, event), locked: graphLock(),
-        apply(draft) {
-          if (!enabled || doc !== event || base !== scheduleVersion()) return "The event changed. Close and reopen the editor.";
-          const lock = graphLock();
-          if (lock) return lock;
-          doc.schedule.blocks = draft.map(block => ({ ...block, id: block.id ?? newId() }));
-          save();
+  const graphVersion = () => revision + "/" + editVersion;
+  const copyEvent = value => JSON.parse(JSON.stringify(value));
+
+  function closeGraph() {
+    graphController?.destroy?.();
+    graphController = graphHost = null;
+  }
+
+  function graphApi() {
+    return {
+      event: copyEvent(doc), version: graphVersion(), locked: graphLock(), running: raceRunning ? "Stop and save the race before editing the event." : "",
+      kept: graphDraft, keep: value => { graphDraft = value; },
+      channelOptions, sequence, importPilots, channelName: freq => freq ? chName(freq) : "",
+      hasRaces: groupId => doc.races.some(race => race.groupId === groupId),
+      podium: race => raceStandings(race).slice(0, 3).map(row => pilotName(row.pilotId)),
+      addPilots(event, names) {
+        for (const value of names) {
+          const name = value.trim().slice(0, 20);
+          if (name) event.pilots.push({ id: event.nextId++, name, phonetic: "", color: COLORS[event.pilots.length % COLORS.length], freq: 0, enter: 0, exit: 0 });
+        }
+      },
+      buildGroups: event => buildGroups(event, false),
+      resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
+      reload: async () => (await load({ force: true })) ? "" : (loadError || "Could not reload the event from the gate."),
+      async apply(draft, version) {
+        if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate to discard the draft and review the latest plan.";
+        const lock = graphLock();
+        if (lock) return lock;
+        if (saving || loading) return "The event is syncing. Apply again after it finishes.";
+        const original = doc;
+        const updated = { ...doc, schedule: { ...doc.schedule, blocks: draft.schedule.blocks } };
+        for (const key of ["pilots", "groups", "formats", "nextId", "graphLayout", "name", "groupSize", "band", "seed"]) {
+          if (key in draft) updated[key] = draft[key];
+        }
+        doc = copyEvent(updated);
+        const applied = doc, originalVersion = editVersion;
+        save();
+        try { await flush(); }
+        catch (error) {
+          if (doc === applied && editVersion === originalVersion + 1) {
+            doc = original;
+            editVersion = originalVersion;
+          }
           render();
-          return "";
-        },
-      });
+          return conflict ? "Another browser changed the event. Reload from gate to discard the draft and inspect its plan." : error.message;
+        }
+        render();
+        return "";
+      },
+      async prepare(step, version) {
+        if (!enabled || !doc || version !== graphVersion() || conflict || saving || loading) return "The event changed or is syncing. Reload the gate before preparing.";
+        if (editVersion !== savedVersion) return "Wait for the event to save before preparing.";
+        // Read the authoritative revision before sending any settings to the slots.
+        const gate = await fetch("/api/event", { cache: "no-store" });
+        if (!gate.ok || +(await gate.json()).gateRevision !== revision || graphVersion() !== version || !enabled || !EventDirectorUI.nodeEditor()) {
+          return "The event changed. Reload the gate before preparing.";
+        }
+        const group = byId(doc.groups, sequence()[step]);
+        if (!group || group.pilotIds.length > SLOTS || group.pilotIds.some(id => !byId(doc.pilots, id)?.name.trim() || !inRange(seatFreq(group, id))) || clashes(group).size) return "Review the pilots and channels in this group before preparing.";
+        if (raceOfStep(step) && !confirm("Prepare this completed race again? Its saved results will be kept.")) return "Preparation cancelled.";
+        if (!loadStep(step)) return "This heat could not be prepared.";
+        await flush();
+        render();
+        return "";
+      },
+    };
+  }
+
+  async function renderGraph(host) {
+    if (graphController) { graphController.update(graphApi()); return; }
+    if (graphHost) return;
+    const root = document.createElement("section");
+    root.textContent = "Opening Node Editor?";
+    host.replaceChildren(root);
+    graphHost = root;
+    try {
+      const { mountEventGraph } = await import("./event-graph.js");
+      if (graphHost === root) graphController = mountEventGraph(root, graphApi());
     } catch (error) {
-      console.warn("[Event] node editor could not open", error);
-      if (enabled && doc && document.getElementById("raceEvent")?.style.display !== "none") openOrder();
-    } finally {
-      openingGraph = false;
+      if (graphHost !== root) return;
+      graphHost = null;
+      root.textContent = "Could not load Node Editor. ";
+      const retry = document.createElement("button");
+      retry.textContent = "Retry";
+      retry.onclick = render;
+      root.append(retry);
+      console.warn("[Event] Node Editor", error);
     }
   }
 
@@ -1406,6 +1471,7 @@ const RaceEvent = (() => {
         if (!file) return resolve(null);
         file.text().then(text => resolve({ name: file.name, text }), () => resolve(null));
       };
+      input.oncancel = () => resolve(null);
       input.click();
     });
   }
@@ -1459,9 +1525,10 @@ const RaceEvent = (() => {
 
   // New pilots are added; a pilot already in the event (same name) is
   // updated from the file's non-empty fields.
-  async function importPilots() {
+  async function importPilots(draft) {
     const file = await pickFile(".csv,.json,text/csv,application/json");
     if (!file) return;
+    const event = draft || doc;
     let incoming = [];
     try {
       if (/^\s*[[{]/.test(file.text)) {
@@ -1481,6 +1548,7 @@ const RaceEvent = (() => {
           enter: iEnter >= 0 ? +r[iEnter] || 0 : 0, exit: iExit >= 0 ? +r[iExit] || 0 : 0 }));
       }
     } catch (e) {
+      if (draft) throw e;
       note = `Couldn't read ${file.name}: ${e.message}. Use a CSV with a Name column (as exported here) or a pilots JSON file.`;
       render();
       return;
@@ -1490,7 +1558,7 @@ const RaceEvent = (() => {
       const name = String(x.name || "").trim().slice(0, 20);
       if (!name) continue;
       const color = /^#[0-9a-f]{6}$/i.test(String(x.color || "").trim()) ? x.color.trim() : null;
-      const p = doc.pilots.find(q => q.name.toLowerCase() === name.toLowerCase());
+      const p = event.pilots.find(q => q.name.toLowerCase() === name.toLowerCase());
       if (p) {
         if (x.phonetic) p.phonetic = String(x.phonetic).trim().slice(0, 20);
         if (color) p.color = color;
@@ -1498,12 +1566,13 @@ const RaceEvent = (() => {
         if (x.enter > 0) { p.enter = x.enter; p.exit = x.exit; }
         updated++;
       } else {
-        doc.pilots.push({ id: newId(), name, phonetic: String(x.phonetic || "").trim().slice(0, 20),
-                          color: color || COLORS[doc.pilots.length % COLORS.length], freq: x.freq || 0,
+        event.pilots.push({ id: event.nextId++, name, phonetic: String(x.phonetic || "").trim().slice(0, 20),
+                          color: color || COLORS[event.pilots.length % COLORS.length], freq: x.freq || 0,
                           enter: x.enter > 0 ? x.enter : 0, exit: x.enter > 0 ? x.exit : 0 });
         added++;
       }
     }
+    if (draft) return;
     note = `${file.name}: ${added} pilot${added === 1 ? "" : "s"} added, ${updated} updated.`;
     save();
     render();
@@ -1626,7 +1695,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
   }
 
   function onChange(e) {
-    if (!doc) return;
+    if (!doc || graphHost?.contains(e.target)) return;
     const t = e.target;
     if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.handleChange(t)) return;
     if (raceRunning) { note = "Stop and save the race before editing the event."; render(); return; }
@@ -1672,7 +1741,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
   }
 
   function onClick(e) {
-    if (!doc) return;
+    if (!doc || graphHost?.contains(e.target)) return;
     const uiButton = e.target.closest("[data-ui-act]");
     if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.handleClick(uiButton)) return;
     const btn = e.target.closest("[data-act]");
@@ -1732,7 +1801,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
         note = "";
         break;
       case "edit-order":
-        editOrder();
+        openOrder();
         return;
       case "sort":
         leaderSort = btn.dataset.key;

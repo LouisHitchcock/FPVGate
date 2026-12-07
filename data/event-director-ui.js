@@ -8,15 +8,12 @@ const EventDirectorUI = (() => {
   };
   const LABELS = { wizard: "Guided event setup", checklist: "Pre-race timing checklist", prompts: "Explanations and next-step prompts", upcoming: "Upcoming pilots and channels", schedule: "Full schedule", standings: "Standings", statistics: "Detailed race statistics", advanced: "Advanced grouping and schedule tools" };
   let prefs = { preset: "guided", ...PRESETS.guided };
-  // A prototype opt-in stays independent of the Event Director presets.
-  let nodeEditor = false;
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
     if (saved && typeof saved === "object") {
-      if (["guided", "club", "custom"].includes(saved.preset)) prefs.preset = saved.preset;
+      if (["guided", "club", "node", "custom"].includes(saved.preset)) prefs.preset = saved.preset;
       if (["auto", "dashboard", "focused", "full-page"].includes(saved.layout)) prefs.layout = saved.layout;
       for (const key of Object.keys(LABELS)) if (typeof saved[key] === "boolean") prefs[key] = saved[key];
-      nodeEditor = saved.nodeEditor === true;
     }
   } catch (_) { /* Storage may be unavailable; keep usable defaults. */ }
   let current = null, view = "run", wizardStep = 0, selectedStep = null;
@@ -28,9 +25,9 @@ const EventDirectorUI = (() => {
   const hint = text => prefs.prompts ? `<p class="c5p-hint">${text}</p>` : "";
 
   function persist() {
-    try { localStorage.setItem(KEY, JSON.stringify({ ...prefs, nodeEditor })); } catch (_) {}
+    try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch (_) {}
     syncSettings();
-    if (current) current.render();
+    if (typeof RaceEvent !== "undefined") RaceEvent.show();
   }
 
   function syncSettings() {
@@ -38,26 +35,20 @@ const EventDirectorUI = (() => {
     if (!host) return;
     host.innerHTML = `<h3>Event Director</h3><p class="c5p-hint">Display preferences apply to this browser. Race workflow is shared under Event → Pilots &amp; setup.</p>
       <div class="ev-preference-grid"><label>Experience<select data-ev-pref="preset" aria-label="Event director experience">
-      ${["guided", "club", "custom"].map(p => `<option value="${p}"${prefs.preset === p ? " selected" : ""}>${p[0].toUpperCase() + p.slice(1)}</option>`).join("")}</select></label>
-      <label>Layout<select data-ev-pref="layout" aria-label="Event director layout">${Object.entries({ auto: "Auto: dashboard on desktop, focused on mobile", dashboard: "Schedule dashboard", focused: "One race at a time", "full-page": "Full page (original layout)" }).map(([k, v]) => `<option value="${k}"${prefs.layout === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
+      ${["guided", "club", "node", "custom"].map(p => `<option value="${p}"${prefs.preset === p ? " selected" : ""}>${p === "node" ? "Node Editor" : p[0].toUpperCase() + p.slice(1)}</option>`).join("")}</select></label>
+      ${prefs.preset === "node" ? '</div><p class="c5p-hint">Node Editor turns the Event tab into a node workspace: wire groups into rounds and watch the heat order change. It edits the same event as Guided and Club, so you can switch back at any time.</p>' : `<label>Layout<select data-ev-pref="layout" aria-label="Event director layout">${Object.entries({ auto: "Auto: dashboard on desktop, focused on mobile", dashboard: "Schedule dashboard", focused: "One race at a time", "full-page": "Full page (original layout)" }).map(([k, v]) => `<option value="${k}"${prefs.layout === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
       ${prefs.layout === "full-page" ? '<p class="c5p-hint">Full page shows pilots, groups, heats and race rules together. Switch layouts to return to guided setup or the race dashboard.</p>' : ""}
       <div class="ev-preference-grid">${Object.entries(LABELS).map(([key, label]) => `<label class="c5p-check"><input type="checkbox" data-ev-pref="${key}"${prefs[key] ? " checked" : ""}> ${label}</label>`).join("")}
-      <label class="c5p-check"><input type="checkbox" role="switch" data-ev-pref="nodeEditor"${nodeEditor ? " checked" : ""}> Node editor for heat order (prototype)</label></div>
-      ${button("reset-preferences", "Reset to preset")}<p class="c5p-hint" role="status" id="eventPreferenceStatus"></p>`;
+      </div>
+      ${button("reset-preferences", "Reset to preset")}`}<p class="c5p-hint" role="status" id="eventPreferenceStatus"></p>`;
   }
 
   function changePreference(t) {
     const key = t.dataset.evPref;
     if (!key) return false;
-    if (key === "nodeEditor") {
-      nodeEditor = t.checked;
-      persist();
-      document.querySelector('[data-ev-pref="nodeEditor"]')?.focus();
-      return true;
-    }
     if (key === "preset") {
       if (PRESETS[t.value]) prefs = { preset: t.value, ...PRESETS[t.value] };
-      else prefs.preset = "custom";
+      else prefs.preset = t.value === "node" ? "node" : "custom";
     } else if (key === "layout") {
       if (!["auto", "dashboard", "focused", "full-page"].includes(t.value)) return true;
       prefs.layout = t.value; prefs.preset = "custom";
@@ -165,7 +156,6 @@ const EventDirectorUI = (() => {
       <label>Channel band<select data-f="band">${c.bands().map(b => `<option value="${esc(b.value)}"${d.band === b.value ? " selected" : ""}>${esc(b.label)}</option>`).join("")}</select></label></div>
       ${hint("A round gives every group one race. The preview shows the actual race order before you use it.")}
       ${button("build-schedule", d.groups.length ? "Rebuild groups and schedule…" : "Create groups and schedule", c.running ? "disabled" : "")}
-      ${nodeEditor && d.groups.length ? '<button type="button" class="c5p-btn" data-act="edit-order">Edit heat order</button>' : ""}
       ${c.renderGroups()}`;
     const pilots = `<label class="ev-bulk-label">Add several pilots (one name per line)<textarea id="evBulkPilots" rows="4" placeholder="Alex&#10;Jamie&#10;Sam"></textarea></label>${button("bulk-pilots", "Add these pilots")}${c.renderPilots()}`;
     const review = `<section class="ev-director-card"><h3>Review your event</h3><p>${d.pilots.length} pilots · ${d.groups.length} groups · ${c.sequence().length} races</p>
@@ -252,6 +242,6 @@ const EventDirectorUI = (() => {
     });
     syncSettings();
   }
-  return { render, handleChange, handleClick, statistics: () => prefs.statistics, advanced: () => prefs.advanced, fullPage: () => prefs.layout === "full-page", nodeEditor: () => nodeEditor,
+  return { render, handleChange, handleClick, statistics: () => prefs.statistics, advanced: () => prefs.advanced, fullPage: () => prefs.layout === "full-page", nodeEditor: () => prefs.preset === "node",
     select: step => { selectedStep = step; }, resetEvent: () => { view = "run"; wizardStep = 0; selectedStep = null; checks.clear(); } };
 })();

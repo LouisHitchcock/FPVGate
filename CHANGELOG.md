@@ -9,6 +9,7 @@
 - C5 auto-calibration suggests per-pilot thresholds from distinct practice passes and previews them before saving.
 - Visual Marshal can apply the selected pilot's Enter and Exit values to a matching pilot and channel in the current C5 setup.
 - Diagnostics can retry SD mounting while the gate is idle. Race History shows Marshal for races with an RSSI trace and Edit for other races.
+- Node Editor is a new Event Director Experience. It turns the Event tab into a node workspace: add pilots, form groups, wire formats and groups into rounds, and the heat preview updates as you rewire. Edits stay a draft until Apply, prepare heats and read results on the canvas, and switch to Guided or Club at any time on the same event. It replaces the heat-order prototype toggle.
 
 The C5 identity check passed on the physical C5MK AIO. An OTA flash with the Cloudflare flow was also confirmed on the bench.
 
