@@ -113,7 +113,7 @@ const RaceEvent = (() => {
     try {
       let r;
       for (let attempt = 0; attempt < 5; ++attempt) {
-        r = await fetch("/api/event");
+        r = await fetch("/api/event", { cache: "no-store" });
         if (r.status !== 503 || attempt === 4) break;
         await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
       }
@@ -1173,6 +1173,28 @@ const RaceEvent = (() => {
         render();
         return "";
       },
+      async saveLayout(layout, version) {
+        if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate to review the latest layout.";
+        if (raceRunning) return "Stop and save the race before saving layout changes.";
+        if (saving || loading) return "The event is syncing. Try again in a moment.";
+        const original = doc;
+        const updated = copyEvent(doc);
+        updated.graphLayout = layout && typeof layout === "object" ? copyEvent(layout) : {};
+        doc = updated;
+        const applied = doc, originalVersion = editVersion;
+        save();
+        try { await flush(); }
+        catch (error) {
+          if (doc === applied && editVersion === originalVersion + 1) {
+            doc = original;
+            editVersion = originalVersion;
+          }
+          render();
+          return conflict ? "Another browser changed the event. Reload from gate to inspect its layout." : error.message;
+        }
+        render();
+        return "";
+      },
       async progress(nextDraft, version) {
         if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate first.";
         if (raceRunning || doc.active || pendingReview()) return "Finish or clear the active heat before advancing the bracket.";
@@ -1197,6 +1219,7 @@ const RaceEvent = (() => {
           if (np && np.freq) p.freq = np.freq;
         }
         if ("graphFlow" in nextDraft) updated.graphFlow = nextDraft.graphFlow;
+        if ("graphLayout" in nextDraft) updated.graphLayout = nextDraft.graphLayout;
         doc = copyEvent(updated);
         const applied = doc, originalVersion = editVersion;
         save();

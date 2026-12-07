@@ -154,9 +154,9 @@ function applyGraphTheme(root) {
   const text = readableColor(readableColor(get("--text-color", dark ? "#eceff1" : "#212121"), card, 4.5), panel, 4.5);
   const dim = `color-mix(in srgb, ${text} ${dark ? "72%" : "68%"}, ${panel})`;
   const bg = dark ? `color-mix(in srgb, ${card} 82%, #000)` : `color-mix(in srgb, ${panel} 62%, ${card})`;
-  const line = `color-mix(in srgb, ${text} ${dark ? "18%" : "16%"}, ${panel})`;
-  const lineSoft = `color-mix(in srgb, ${text} ${dark ? "10%" : "11%"}, ${card})`;
-  const dot = `color-mix(in srgb, ${text} ${dark ? "16%" : "18%"}, transparent)`;
+  const line = dark ? `color-mix(in srgb, ${text} 7%, ${panel})` : `color-mix(in srgb, ${text} 12%, ${panel})`;
+  const lineSoft = dark ? `color-mix(in srgb, ${text} 5%, ${card})` : `color-mix(in srgb, ${text} 9%, ${card})`;
+  const dot = `color-mix(in srgb, ${text} ${dark ? "14%" : "16%"}, transparent)`;
   root.dataset.ngTone = dark ? "dark" : "light";
   const vars = { bg, panel, card, btn: card, field: card, text, dim, line, "line-soft": lineSoft, dot, accent, "accent-dark": accentDark, "accent-ink": accentInk };
   for (const [k, v] of Object.entries(vars)) root.style.setProperty("--ng-" + k, v);
@@ -204,7 +204,7 @@ export function mountEventGraph(root, api) {
     <div class="ng-body">
       <aside class="ng-library" id="ngLibrary" aria-label="Node library">
         <h3>Participants &amp; Flow</h3>
-        ${button("add-pilots-node", "＋ Pilots")}${button("import", "Import pilots…")}${button("build-groups", "Form groups")}${button("add-group", "＋ Group")}
+        ${button("add-pilots-node", "＋ Pilots", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-pilots)"')}${button("import", "Import pilots…")}${button("build-groups", "Form groups")}${button("add-group", "＋ Group", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-group)"')}
         ${button("add-seeder", "＋ Seeder", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-seeder)"')}
         ${button("add-cutline", "＋ Cutline / Advance", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-cutline)"')}
         <h3>Race plan</h3>
@@ -215,7 +215,7 @@ export function mountEventGraph(root, api) {
         ${button("add-double_elim", "＋ Double Elim", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-elim)"')}
         ${button("add-ladder_mains", "＋ Ladder Mains", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-ladder)"')}
         ${button("add-chase_the_ace", "＋ Chase the Ace", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-ace)"')}
-        ${button("add-rotate", "＋ Rotation")}${button("add-each", "＋ Repeat")}
+        ${button("add-rotate", "＋ Rotation", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-block)"')}${button("add-each", "＋ Repeat", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-block)"')}
         <h3>Templates</h3>
         ${button("tpl-qual-finals", "Qualifying → Finals", ' class="ng-lib-tpl"')}
         ${button("tpl-double-elim", "Qual → Double Elim", ' class="ng-lib-tpl"')}
@@ -281,13 +281,45 @@ export function mountEventGraph(root, api) {
     return (flow.stages[String(b.id)] ||= { type: stageType(b) });
   }
 
+  let layoutSaving = false, layoutQueued = false;
+  const stripLayout = ev => { const { graphLayout, ...rest } = ev || {}; return rest; };
   const dirty = () => !same(draft, baseline);
-  const stale = () => api.version !== version;
-  const canEdit = () => !pending && !stale() && !api.locked && !api.running;
-  const canProgress = () => !pending && !stale() && !dirty() && !!api.canProgress;
+  const structuralDirty = () => !same(stripLayout(draft), stripLayout(baseline));
+  const stale = () => !layoutSaving && api.version !== version;
+  const canEdit = () => !pending && !layoutSaving && !stale() && !api.locked && !api.running;
+  const canArrange = () => !pending && !stale() && !api.running;
+  const canProgress = () => !pending && !layoutSaving && !stale() && !dirty() && !!api.canProgress;
   const narrow = () => root.clientWidth <= NARROW;
   const heats = () => api.sequence(draft.schedule.blocks, draft);
-  const keep = () => api.keep?.(dirty() ? { draft: clone(draft), version } : null);
+  const keep = () => api.keep?.(dirty() && !layoutSaving ? { draft: clone(draft), version } : null);
+
+  async function persistLayout() {
+    if (!api.saveLayout || structuralDirty() || !canArrange()) return;
+    if (layoutSaving) { layoutQueued = true; return; }
+    layoutSaving = true;
+    refresh();
+    try {
+      do {
+        layoutQueued = false;
+        if (structuralDirty() || !canArrange()) break;
+        const snap = clone(draft.graphLayout || {});
+        const error = await api.saveLayout(snap, version);
+        if (error) {
+          if (!stale()) message = error;
+          break;
+        }
+        baseline = clone(api.event);
+        version = api.version;
+        if (!layoutQueued) {
+          draft.graphLayout = clone(baseline.graphLayout || {});
+          message = "Layout saved to gate.";
+        }
+      } while (layoutQueued);
+    } finally {
+      layoutSaving = false;
+      refresh();
+    }
+  }
 
   function origins() {
     const out = [];
@@ -1149,6 +1181,7 @@ export function mountEventGraph(root, api) {
     shell.classList.toggle("ng-library-open", libraryOpen);
     shell.classList.toggle("ng-inspector-open", inspectorOpen);
     shell.classList.toggle("ng-readonly", !canEdit());
+    shell.classList.toggle("ng-no-arrange", !canArrange());
     find('[data-ng-act="library"]').setAttribute("aria-expanded", String(libraryOpen));
     find('[data-ng-act="inspector"]').setAttribute("aria-expanded", String(inspectorOpen));
     const check = problems();
@@ -1165,15 +1198,15 @@ export function mountEventGraph(root, api) {
       `<button type="button" class="ng-chip ng-${heatState(i)}" data-ng-heat="${i}" aria-pressed="${selected === "heat" && s === i}" title="Heat ${i + 1}: ${esc(group(gid)?.name)} · ${STATE[heatState(i)]}"><small>${i + 1}</small>${esc(group(gid)?.name)}</button>`
     ).join('<span class="ng-arrow" aria-hidden="true">→</span>') || "<p>No heats yet. Wire groups into a stage or pick a template from the library.</p>";
     const badge = find(".ng-badge");
-    badge.textContent = stale() ? "Out of date" : api.running ? "Race running" : api.locked ? "Read only" : dirty() ? "Draft" : "Saved";
-    badge.className = "ng-badge ng-" + (stale() ? "stale" : api.running || api.locked ? "locked" : dirty() ? "draft" : "saved");
+    badge.textContent = stale() ? "Out of date" : api.running ? "Race running" : api.locked ? "Read only" : layoutSaving ? "Saving…" : dirty() ? "Draft" : "Saved";
+    badge.className = "ng-badge ng-" + (stale() ? "stale" : api.running || api.locked ? "locked" : layoutSaving ? "saved" : dirty() ? "draft" : "saved");
     find(".ng-status").textContent = stale()
       ? `The event on the gate changed${dirty() ? " while you had a draft" : ""}. Reload to discard this draft and see the current plan.`
       : message || api.running || api.locked || (check.errors.length ? "Fix before Apply: " + check.errors[0] : check.warnings[0] ? "Note: " + check.warnings[0] : dirty() ? "Draft changes. Apply to save them to the gate." : "Saved on the gate.");
     find(".ng-status").classList.toggle("ng-error", !stale() && !message && check.errors.length > 0);
     find('[data-ng-act="apply"]').disabled = !canEdit() || !dirty() || check.errors.length > 0;
-    find('[data-ng-act="reload"]').disabled = pending;
-    find('[data-ng-act="arrange"]').disabled = !canEdit();
+    find('[data-ng-act="reload"]').disabled = pending || layoutSaving;
+    find('[data-ng-act="arrange"]').disabled = !canArrange();
     for (const el of find(".ng-library").querySelectorAll("button")) el.disabled = !/^pick-/.test(el.dataset.ngAct) && !canEdit();
     keep();
   }
@@ -1552,7 +1585,7 @@ export function mountEventGraph(root, api) {
     if (!g.moved && Math.hypot(dx, dy) < (e.pointerType === "touch" ? 8 : 4)) return;
     g.moved = true;
     if (g.type === "pan") { pan = { x: g.px + dx, y: g.py + dy }; transform(); }
-    else if (g.type === "move" && canEdit()) { g.card.style.left = Math.round(g.left + dx / scale) + "px"; g.card.style.top = Math.round(g.top + dy / scale) + "px"; draw(); }
+    else if (g.type === "move" && canArrange()) { g.card.style.left = Math.round(g.left + dx / scale) + "px"; g.card.style.top = Math.round(g.top + dy / scale) + "px"; draw(); }
     else if (g.type === "wire" && canEdit()) {
       for (const el of nodes.querySelectorAll(".ng-target")) el.classList.remove("ng-target");
       portAt(e.clientX, e.clientY)?.classList.add("ng-target");
@@ -1575,8 +1608,9 @@ export function mountEventGraph(root, api) {
       }
       return;
     }
-    if (g.type === "move" && canEdit()) {
+    if (g.type === "move" && canArrange()) {
       (draft.graphLayout ||= {})[g.card.dataset.ngNode] = { x: g.card.offsetLeft, y: g.card.offsetTop };
+      if (!structuralDirty()) void persistLayout();
     } else if (g.type === "wire" && canEdit()) {
       const dest = portAt(e.clientX, e.clientY);
       const input = dest?.dataset.ngIn ? dest : null;
@@ -1617,8 +1651,16 @@ export function mountEventGraph(root, api) {
     if (action === "in" || action === "out") { const r = view.getBoundingClientRect(); zoom(action === "in" ? 1.25 : 0.8, r.left + r.width / 2, r.top + r.height / 2); draw(); return; }
     if (action === "pick-schedule") { pick("schedule"); return; }
     if (action === "pick-heat" || action === "results") { step = action === "pick-heat" ? null : focusStep(); inspectorOpen = true; pick("heat"); if (action === "results") inspector.querySelector(".ng-results")?.scrollIntoView({ block: "nearest" }); return; }
+    if (action === "arrange") {
+      if (!canArrange()) return;
+      draft.graphLayout = {};
+      requestAnimationFrame(fit);
+      if (!structuralDirty()) void persistLayout();
+      refresh();
+      return;
+    }
     if (action === "reload" || action === "apply" || action === "prepare") {
-      if (pending) return;
+      if (pending || layoutSaving) return;
       if (action === "apply" && (!canEdit() || !dirty() || problems().errors.length)) return;
       if (action === "prepare" && prepareBlocked(focusStep())) return;
       if (action === "reload" && dirty() && !stale() && !confirm("Discard the Node Editor draft and reload the event from the gate?")) return;
@@ -1715,9 +1757,6 @@ export function mountEventGraph(root, api) {
         if (draft.races.some(r => r.results?.some(x => x.pilotId === pid))) { message = "This pilot has recorded results and stays in the event."; return; }
         draft.pilots = draft.pilots.filter(p => p.id !== pid);
         draft.groups.forEach(g => { g.pilotIds = g.pilotIds.filter(id => id !== pid); delete g.overrides?.[pid]; });
-      } else if (action === "arrange") {
-        draft.graphLayout = {};
-        requestAnimationFrame(fit);
       }
     });
     if (ok !== false) { if (narrow() && /^(add|tpl)-/.test(action)) libraryOpen = false; refresh(); }
@@ -1863,8 +1902,8 @@ export function mountEventGraph(root, api) {
   return {
     update(next) {
       api = next;
-      if (!pending && version !== api.version) message = "";
-      if (!pending && !dirty() && version !== api.version) reset(null);
+      if (!pending && !layoutSaving && version !== api.version) message = "";
+      if (!pending && !layoutSaving && !dirty() && version !== api.version) reset(null);
       refresh();
     },
     destroy() {

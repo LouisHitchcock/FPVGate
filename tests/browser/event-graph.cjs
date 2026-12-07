@@ -475,6 +475,38 @@ async function run() {
     await gs.work.locator('.ng-stage-ladder [data-ng-act="bump-ladder"]').click();
     await ps.waitForFunction(({ k, n }) => (document.querySelector(`#eventPanel [data-ng-node="${k}"]`)?.textContent || "").includes(n), { k: bMainKey, n: cWinnerName });
     await shot(ps, "node-editor-ladder-mains.png");
+    // ---- 10. Layout auto-saves to gate across reload, new client, locked state, and Tidy ----
+    // Drag a node while the plan is locked (completed race already recorded) — must auto-save without Apply.
+    const writesBeforeLockedDrag = writes.length;
+    await dragBy(ps, gs.node(bMainKey).locator(".ng-title"), 70, 50);
+    await ps.waitForFunction(() => /Layout saved/.test(document.querySelector("#eventPanel .ng-status")?.textContent || ""));
+    assert.equal(writes.length, writesBeforeLockedDrag + 1, "Locked layout drag did not auto-save");
+    const movedPos = event.graphLayout?.[bMainKey];
+    assert(movedPos && Number.isFinite(movedPos.x) && Number.isFinite(movedPos.y), "Moved node position not persisted on gate");
+
+    // Brand-new client connection sees the exact saved layout immediately.
+    const client2 = await newPage();
+    const pClient2 = client2.page, gClient2 = ui(pClient2);
+    await pClient2.addInitScript(() => localStorage.setItem("fpvgate.eventDirector.ui.v1", JSON.stringify({ preset: "node" })));
+    await openApp(pClient2);
+    await openEvent(pClient2);
+    await gClient2.work.waitFor();
+    const c2Style = await gClient2.node(bMainKey).getAttribute("style");
+    assert.match(c2Style, new RegExp(`left:${movedPos.x}px;top:${movedPos.y}px`), "New client did not receive saved layout");
+
+    // Tidy also persists cleared layout to gate and survives reload.
+    const writesBeforeTidy = writes.length;
+    await gClient2.act("arrange").click();
+    await pClient2.waitForFunction(() => /Layout saved/.test(document.querySelector("#eventPanel .ng-status")?.textContent || ""));
+    assert.equal(writes.length, writesBeforeTidy + 1, "Tidy did not auto-save");
+    assert.deepEqual(event.graphLayout, {}, "Tidy did not persist empty graphLayout");
+    await pClient2.reload();
+    await pClient2.locator("#settingsModal[data-redesigned]").waitFor({ state: "attached" });
+    await openEvent(pClient2);
+    await gClient2.work.waitFor();
+    assert.deepEqual(event.graphLayout, {}, "Tidied layout not preserved after reload");
+    await client2.context.close();
+
     await slap.context.close();
 
     assert.deepEqual(errors, []);
