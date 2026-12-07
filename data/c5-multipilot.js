@@ -144,6 +144,7 @@ const C5UI = (() => {
         <div class="c5p-auto" id="c5pAuto">
           <span class="c5p-phase" id="c5pPhase"></span>
           <span class="c5p-count" id="c5pCalCount"></span>
+          <label class="c5p-check"><input type="checkbox" id="c5pCalPreview"> Preview only</label>
           <button class="c5p-btn c5p-small" id="c5pCalStop" disabled>Calculate thresholds</button>
         </div>
         <div class="c5p-main">
@@ -622,7 +623,13 @@ const C5UI = (() => {
       const lapTxt = L.count ? ` · laps ${L.count} · last ${(L.last / 1000).toFixed(2)} s · best ${(L.best / 1000).toFixed(2)} s` : "";
       $("#c5pMeta").textContent = s ? `Last 10 s: peak ${s.max} · floor ${s.p10}${lapTxt}` : (p.freq ? "Waiting for samples" : "Choose a channel to use this slot");
       const r = calib.results[i];
-      $("#c5pCal").innerHTML = r && r.peak != null
+      const readout = $("#c5pCal");
+      if (r?.preview) {
+        const { enter, exit, excursions } = r.preview;
+        readout.textContent = `Suggested Enter ${enter} / Exit ${exit} · ${excursions} complete signal excursion${excursions === 1 ? "" : "s"}${excursions < 2 ? " · record more passes" : ""}`;
+        return;
+      }
+      readout.innerHTML = r && r.peak != null
         ? `Auto: floor ${r.floor}, noise ${r.noise}, peak ${r.peak} → <span class="${r.peak - r.noise >= 10 ? "c5p-good" : "c5p-badtxt"}">${r.peak - r.noise >= 10 ? "good margin" : "weak margin"}</span>`
         : "";
     });
@@ -852,9 +859,29 @@ const C5UI = (() => {
     if (c) c.textContent = `${calib.ambient.length} ambient · ${calib.samples.length} flight samples`;
   }
 
+  // A browser trace can show a full rise and rearm. It cannot confirm a lap.
+  function countCalibrationExcursions(samples, slot, enter, exit) {
+    let armed = false, aboveEnter = false, count = 0;
+    for (const frame of samples) {
+      const level = frame[slot];
+      if (!Number.isFinite(level)) {
+        armed = false;
+        aboveEnter = false;
+      } else if (level < exit) {
+        if (aboveEnter) ++count;
+        armed = true;
+        aboveEnter = false;
+      } else if (armed && level >= enter) {
+        aboveEnter = true;
+      }
+    }
+    return count;
+  }
+
   function stopCalibration() {
     if (calib.phase !== "recording") return;
-    let applied = 0;
+    const preview = $("#c5pCalPreview").checked;
+    let suggested = 0;
     calib.results = pilots.map((p, i) => {
       const amb = calib.ambient.map(s => s[i]).filter(Number.isFinite);
       const fly = calib.samples.map(s => s[i]).filter(Number.isFinite);
@@ -865,19 +892,27 @@ const C5UI = (() => {
       // A noise margin, then hysteresis so Exit sits below Enter.
       const enter = clamp(Math.round(Math.max(noise + 8, floor + range * 0.55)), 1, 255);
       const exit = clamp(Math.round(Math.max(noise + 3, floor + range * 0.25)), 0, enter - 1);
-      p.enter = enter;
-      p.exit = exit;
-      applied++;
-      return { floor: Math.round(floor), noise: Math.round(noise), peak: Math.round(peak) };
+      suggested++;
+      const result = { floor: Math.round(floor), noise: Math.round(noise), peak: Math.round(peak) };
+      if (preview) {
+        result.preview = { enter, exit, excursions: countCalibrationExcursions(calib.samples, i, enter, exit) };
+      } else {
+        p.enter = enter;
+        p.exit = exit;
+      }
+      return result;
     });
     calib.phase = "done";
     $("#c5pCalStart").disabled = false;
     $("#c5pCalStop").disabled = true;
-    $("#c5pPhase").textContent = applied
-      ? `Updated ${applied} pilot${applied === 1 ? "" : "s"}. Pilots without a clear pass keep their thresholds. Check the chart and wait for Saved.`
-      : "No clear passes above background noise. Thresholds unchanged. Try again with each quad passing the gate.";
+    const count = `${suggested} pilot${suggested === 1 ? "" : "s"}`;
+    const phase = $("#c5pPhase");
+    if (!suggested) phase.textContent = "No clear passes above background noise. Thresholds unchanged. Try again with each quad passing the gate.";
+    else if (preview) phase.textContent = `Preview for ${count}. Select a pilot to see the suggestion and signal evidence. Gate thresholds are unchanged.`;
+    else phase.textContent = `Updated ${count}. Pilots without a clear pass keep their thresholds. Check the chart and wait for Saved.`;
     refreshCardStates();
-    if (applied) scheduleSave();
+    renderCards();
+    if (suggested && !preview) scheduleSave();
   }
 
   // ---- public ---------------------------------------------------------------------------
