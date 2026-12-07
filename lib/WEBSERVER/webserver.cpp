@@ -993,11 +993,24 @@ static void handleNotFound(AsyncWebServerRequest *request) {
     }
 #endif
 
-    if (g_storage && g_storage->isUserdataAvailable() && g_storage->internalFs().exists(path)) {
-        DEBUG("[404->userdata] Serving from userdata fallback: %s\n", path.c_str());
-        request->send(g_storage->internalFs(), path, contentTypeFor(path));
-        return;
+#ifdef ESP32
+    const bool userdataPublicAsset =
+        path.indexOf("..") < 0 &&
+        (path.startsWith("/tracks/images/") ||
+         path.startsWith("/voice_") ||
+         path.startsWith("/sounds_"));
+    if (userdataPublicAsset && g_storage && g_storage->isUserdataAvailable() &&
+        g_storage->internalFs().exists(path)) {
+        File uf = g_storage->internalFs().open(path, "r");
+        const bool isDir = !uf || uf.isDirectory();
+        if (uf) uf.close();
+        if (!isDir) {
+            DEBUG("[404->userdata] Serving from userdata fallback: %s\n", path.c_str());
+            request->send(g_storage->internalFs(), path, contentTypeFor(path));
+            return;
+        }
     }
+#endif
 
     String message = F("File Not Found\n\n");
     message += F("URI: ");

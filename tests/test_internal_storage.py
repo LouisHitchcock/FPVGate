@@ -140,7 +140,7 @@ class InternalStorageTests(unittest.TestCase):
     def test_partition_tables_are_aligned_non_overlapping_and_preserve_spiffs_offsets(self):
         expected = [
             ("targets/partitions/custom_16mb.csv", 16 * 1024 * 1024, 0x610000, 0x500000, 0x4E0000),
-            ("targets/partitions/custom_8mb.csv", 8 * 1024 * 1024, 0x410000, 0x120000, 0x2C0000),
+            ("targets/partitions/custom_8mb.csv", 8 * 1024 * 1024, 0x410000, 0x3E0000, None),
         ]
         for rel, flash_bytes, spiffs_off, spiffs_sz, userdata_sz in expected:
             rows = parse_partition_csv(ROOT / rel)
@@ -157,11 +157,15 @@ class InternalStorageTests(unittest.TestCase):
             self.assertEqual(by_name["spiffs"]["offset"], spiffs_off)
             self.assertEqual(by_name["spiffs"]["size"], spiffs_sz)
             self.assertEqual(by_name["spiffs"]["subtype"], "spiffs")
-            # userdata MUST NOT have subtype spiffs/littlefs/fat so PlatformIO buildfs
-            # and ElegantOTA U_SPIFFS always target spiffs and preserve userdata.
-            self.assertEqual(by_name["userdata"]["type"], "data")
-            self.assertEqual(by_name["userdata"]["subtype"], "undefined")
-            self.assertEqual(by_name["userdata"]["size"], userdata_sz)
+            if userdata_sz is not None:
+                # userdata MUST NOT have subtype spiffs/littlefs/fat so PlatformIO buildfs
+                # and ElegantOTA U_SPIFFS always target spiffs and preserve userdata.
+                self.assertEqual(by_name["userdata"]["type"], "data")
+                self.assertEqual(by_name["userdata"]["subtype"], "undefined")
+                self.assertEqual(by_name["userdata"]["size"], userdata_sz)
+            else:
+                # 8MB boards preserve their 3.875 MiB spiffs partition so online OTA stays intact.
+                self.assertNotIn("userdata", by_name)
             self.assertIn("coredump", by_name)
 
     def test_16mb_targets_use_16mb_partitions_and_bundle_default_voice(self):

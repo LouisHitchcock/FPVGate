@@ -390,16 +390,22 @@ void RaceRssiRecorder::beginRace(uint8_t channelCount, uint32_t startMs) {
         // (4 KB sector erases stall flash-cache access on ESP32-S3). Instead,
         // buffer the race trace in PSRAM and flush once when the race saves.
 #ifdef ESP32
-        const bool hasPsram = psramFound() && ESP.getFreePsram() >= (channels == 8 ? 128u * 1024u : 32u * 1024u);
+        const size_t freePsram = psramFound() ? ESP.getFreePsram() : 0;
+        const size_t minBytes = channels == 8 ? (96u * 1024u) : (16u * 1024u);
+        const bool hasPsram = freePsram >= (channels == 8 ? 128u * 1024u : 32u * 1024u);
 #else
+        const size_t freePsram = 0;
+        const size_t minBytes = 0;
         const bool hasPsram = false;
 #endif
         if (!hasPsram || storage->getTotalBytes() <= RACE_RSSI_INTERNAL_RESERVE_BYTES) {
             DEBUG("[RssiRec] SD unavailable and no PSRAM/internal space - marshal capture disabled\n");
             return;
         }
-        const size_t initialBytes = channels == 8 ? (96u * 1024u) : (16u * 1024u);
-        if (!ensureRamCapacity(initialBytes)) {
+        const size_t maxBytes = RACE_RSSI_HEADER_SIZE +
+                                (size_t)RACE_RSSI_MAX_SAMPLES * (channels == 8 ? 12u : 1u);
+        const size_t allocBytes = std::max(minBytes, std::min(maxBytes, freePsram / 2u));
+        if (!ensureRamCapacity(allocBytes)) {
             DEBUG("[RssiRec] PSRAM buffer allocation failed - marshal capture disabled\n");
             return;
         }
@@ -460,7 +466,7 @@ void RaceRssiRecorder::addFrame(const uint8_t* values, uint32_t nowMs, uint8_t v
     const uint8_t frameSize = channels == 8 ? 12 : 1;
 
     if (ramCapture) {
-        if (!ensureRamCapacity(ramUsed + frameSize)) {
+        if (!ramBuffer || ramUsed + frameSize > ramCapacity) {
             dropped++;
             truncated = true;
             return;
@@ -559,7 +565,12 @@ void RaceRssiRecorder::endRace() {
 
 bool RaceRssiRecorder::attachToRace(uint32_t timestamp, RaceRssiMeta& outMeta) {
     outMeta = RaceRssiMeta();
-    if (!storage || !pendingReady) {
+    if (!storage || !captureMutex) {
+        return false;
+    }
+    xSemaphoreTake(captureMutex, portMAX_DELAY);
+    struct Unlock { SemaphoreHandle_t m; ~Unlock() { xSemaphoreGive(m); } } unlock{captureMutex};
+    if (!pendingReady) {
         return false;
     }
     String dest = sidecarPathForTimestamp(timestamp);

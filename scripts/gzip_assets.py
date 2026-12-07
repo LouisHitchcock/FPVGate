@@ -133,7 +133,7 @@ def stage_voice_pack(pack_name, project_dir, target):
             total_bytes += os.path.getsize(src)
             count += 1
         if count > 0:
-            return count, total_bytes, os.path.join("SD_Card", pack_name)
+            return count, total_bytes, f"SD_Card/{pack_name}"
 
     zip_path = os.path.join(project_dir, VOICE_ZIP_FALLBACK)
     prefixes = [pack_name + "/"]
