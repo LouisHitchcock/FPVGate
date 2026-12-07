@@ -22,6 +22,9 @@
 #define RACE_RSSI_PENDING_PATH "/races/_pending.rssi"
 // Soft cap ~15 minutes @ 20ms
 #define RACE_RSSI_MAX_SAMPLES 45000u
+// Always leave headroom on internal flash so race JSONs, tracks, and Event
+// Director never fail to save due to RSSI traces filling the partition.
+#define RACE_RSSI_INTERNAL_RESERVE_BYTES (256u * 1024u)
 
 struct RaceRssiMeta {
     uint8_t version = 1;
@@ -92,6 +95,7 @@ struct MarshalRssiStream {
 class RaceRssiRecorder {
    public:
     RaceRssiRecorder();
+    ~RaceRssiRecorder();
     void init(Storage* storage);
     void beginRace(uint8_t channels = 1, uint32_t startMs = 0);
     void addSample(uint8_t rssi, uint32_t nowMs);
@@ -102,7 +106,7 @@ class RaceRssiRecorder {
     uint32_t pendingSampleCount() const { return sampleCount; }
     uint16_t pendingIntervalMs() const { return intervalMs; }
     bool pendingTruncated() const { return truncated; }
-    // Rename pending capture to permanent sidecar for race timestamp; fills meta.
+    // Rename pending capture (or flush PSRAM capture) to permanent sidecar for race timestamp; fills meta.
     bool attachToRace(uint32_t timestamp, RaceRssiMeta& outMeta);
     static String sidecarPathForTimestamp(uint32_t timestamp);
     static String sidecarBasenameForTimestamp(uint32_t timestamp);
@@ -121,6 +125,7 @@ class RaceRssiRecorder {
 
     Storage* storage;
     bool recording;
+    bool ramCapture;  // True when buffering in PSRAM for SD-less internal flash flush on save
     uint8_t channels = 1;
     uint32_t raceStartMs = 0;
     SemaphoreHandle_t captureMutex = nullptr;
@@ -131,6 +136,11 @@ class RaceRssiRecorder {
     uint32_t lastSampleMs;
     uint16_t stagingCount;
     uint32_t dropped;
+    // PSRAM capture buffer used when no SD card is mounted, avoiding live SPI
+    // flash erases during a race. Written once in attachToRace() and freed.
+    uint8_t* ramBuffer;
+    size_t ramCapacity;
+    size_t ramUsed;
     // Sampling runs on the lap-detection loop, so it must never block on SD.
     // Filled buffers are posted to writerTask, which owns every SD append.
     uint8_t buffers[RACE_RSSI_BUFFER_COUNT][RACE_RSSI_STAGING_SIZE];
@@ -148,6 +158,10 @@ class RaceRssiRecorder {
     bool waitForWriterIdle(TickType_t wait);
     bool writeHeaderPlaceholder();
     bool finalizeHeader();
+    void encodeHeader(uint8_t hdr[RACE_RSSI_HEADER_SIZE]) const;
+    void freeRamBuffer();
+    bool ensureRamCapacity(size_t needed);
+    bool pruneInternalRssiForSpace(size_t neededBytes);
 };
 
 #endif
