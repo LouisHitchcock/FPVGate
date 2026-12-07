@@ -1075,10 +1075,13 @@ void loop() {
         sdInitAttempts < SD_INIT_MAX_ATTEMPTS &&
         (currentTimeMs - sdLastInitAttemptMs) >= SD_INIT_RETRY_INTERVAL_MS;
 
-    if (shouldAttemptInitialSdInit || shouldAttemptSdRetry) {
+    const bool manualSdRetry = ws.takeSdMountRetry();
+    const bool sdRetryBusy = timer.isRaceRunning() || c5RaceControl.status().running || c5Link.updating();
+    if (manualSdRetry && sdRetryBusy) ws.finishSdMountRetry(false, true);
+    if (!sdRetryBusy && (shouldAttemptInitialSdInit || shouldAttemptSdRetry || manualSdRetry)) {
         sdInitAttempted = true;
         sdLastInitAttemptMs = currentTimeMs;
-        sdInitAttempts++;
+        if (sdInitAttempts < SD_INIT_MAX_ATTEMPTS) ++sdInitAttempts;
 
         if (sdInitAttempts == 1) {
             DEBUG("\n=== Deferred SD card initialization ===\n");
@@ -1086,9 +1089,11 @@ void loop() {
             DEBUG("\n=== Deferred SD card re-initialization (attempt %u/%u) ===\n", sdInitAttempts, SD_INIT_MAX_ATTEMPTS);
         }
         
-        if (storage.initSDDeferred()) {
+        const bool previouslyMounted = storage.isSDAvailable();
+        const bool mounted = storage.initSDDeferred();
+        if (mounted) {
             DEBUG("SD card ready!\n");
-            onSdCardReady();
+            if (!previouslyMounted) onSdCardReady();
         } else {
             DEBUG("SD card not available - using LittleFS only\n");
             if (sdInitAttempts < SD_INIT_MAX_ATTEMPTS) {
@@ -1097,6 +1102,7 @@ void loop() {
                 DEBUG("SD card init retries exhausted - staying on LittleFS\n");
             }
         }
+        if (manualSdRetry) ws.finishSdMountRetry(mounted);
     }
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
     // Boot overlay runs *after* the SD block in the loop, so we only reach this once the SD init has run (or is blocking).

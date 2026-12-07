@@ -6981,7 +6981,11 @@ async function downloadRaces() {
   const races = await loadRaceHistory();
   if (!races) return;
   // Assemble the full backup in the browser, keeping every gate response bounded.
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ races })], { type: "application/json" }));
+  downloadHistoryFile(JSON.stringify({ races }), "races.json", "application/json");
+}
+
+function downloadHistoryFile(content, filename, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = "races.json";
@@ -7276,6 +7280,16 @@ function setMarshalGraphVisible(visible) {
   });
   const status = document.getElementById("marshalSelectionStatus");
   if (status) status.style.display = shown;
+  const applyThresholds = document.getElementById("marshalApplyThresholdsBtn");
+  const thresholdStatus = document.getElementById("marshalThresholdStatus");
+  const pilot = marshalState?.pilots[marshalState.pilotIndex];
+  if (applyThresholds && thresholdStatus) {
+    const canApply = visible && marshalState?.race.syncMode === 3 &&
+      typeof C5UI !== "undefined" && !!C5UI.marshalThresholdTarget(pilot);
+    applyThresholds.hidden = !canApply;
+    applyThresholds.style.display = canApply ? "" : "none";
+    thresholdStatus.hidden = true;
+  }
 
   // The graph-linked pass list and the typed list are alternatives; exactly one
   // of them is on screen, so the panel never gets cluttered with both.
@@ -7502,6 +7516,33 @@ function updateMarshalThresholds() {
   document.getElementById("marshalEnterSpan").textContent = marshalState.enter;
   document.getElementById("marshalExitSpan").textContent = marshalState.exit;
   drawMarshalChart();
+}
+
+async function marshalApplyThresholds() {
+  const state = marshalState;
+  if (!state?.hasHistory || state.race.syncMode !== 3 || typeof C5UI === "undefined") return;
+  const index = state.pilotIndex;
+  const pilot = state.pilots[index];
+  const target = C5UI.marshalThresholdTarget(pilot);
+  if (!target) return;
+  const { enter, exit } = state;
+  if (!confirm(`Use Enter ${enter} and Exit ${exit} for ${target.label} on ${pilot.frequency} MHz in the current C5 setup?\n\nSaved lap results are changed separately.`)) return;
+  const button = document.getElementById("marshalApplyThresholdsBtn");
+  button.disabled = true;
+  let message;
+  try {
+    await C5UI.saveMarshalThresholds(pilot, enter, exit);
+    message = "Thresholds saved to the current C5 setup.";
+  } catch (error) {
+    message = `Could not save thresholds: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+  if (marshalState === state && state.pilotIndex === index) {
+    const status = document.getElementById("marshalThresholdStatus");
+    status.textContent = message;
+    status.hidden = false;
+  }
 }
 
 function marshalPassLabel(i) {
@@ -8139,7 +8180,7 @@ let otaReleases = [];
 // WiFi access point it has no upstream, and over USB it is given no default
 // route deliberately.
 const OTA_SITE = "https://fpvgate.xyz";
-const OTA_RELEASES_API = "https://api.github.com/repos/LouisHitchcock/FPVGate/releases";
+const OTA_RELEASES_API = "https://api.fpvgate.xyz/v1/releases";
 
 // Releases from this version on use the standardised per-board layout:
 // <board>/firmware.bin rather than <Board-Dir>/<Prefix>_firmware.bin. This
@@ -8199,14 +8240,24 @@ function setOtaSource(source) {
 function otaBuildUrls(release) {
   const board = otaDeviceInfo && otaDeviceInfo.board;
   if (!board || board === "unknown") return null;
-  const folder = release.prerelease ? "preRelease" : "firmware";
-  const modern = otaVersionAtLeast(release.tag, OTA_MODERN_LAYOUT_FROM);
-  if (!modern) {
-    // Older releases used per-board directory names and prefixed filenames that
-    // do not follow from the board id, so they cannot be addressed from here.
-    return null;
+  // The archive also lists older images for wired flashing. Keep the existing
+  // gate OTA version floor when reading the archive.
+  if (!otaVersionAtLeast(release.tag, OTA_MODERN_LAYOUT_FROM)) return null;
+  if (!release.prerelease) {
+    const parts = release.boards?.[board.toLowerCase()]?.parts || [];
+    const firmware = parts.find((part) => part.file === "firmware.bin");
+    const filesystem = parts.find((part) => part.file === "littlefs.bin");
+    if (!firmware?.url || !filesystem?.url ||
+        !Number.isSafeInteger(firmware.size) || firmware.size <= 0 ||
+        !Number.isSafeInteger(filesystem.size) || filesystem.size <= 0) return null;
+    return {
+      firmware: firmware.url + "?src=gate-ota",
+      filesystem: filesystem.url + "?src=gate-ota",
+      firmwareSize: firmware.size,
+      filesystemSize: filesystem.size,
+    };
   }
-  const base = `${OTA_SITE}/${folder}/${release.tag}/${board}/`;
+  const base = `${OTA_SITE}/preRelease/${release.tag}/${board}/`;
   return { firmware: base + "firmware.bin", filesystem: base + "littlefs.bin" };
 }
 
@@ -8219,12 +8270,19 @@ function loadOtaVersions() {
   const wantPre = includePre && includePre.checked;
   const jobs = [
     fetch(OTA_RELEASES_API)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((list) =>
-        (list || [])
-          .filter((r) => !r.draft && !r.prerelease)
-          .map((r) => ({ tag: r.tag_name, name: r.name || r.tag_name, prerelease: false, notes: r.body || "" }))
-      )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((index) => {
+        if (index?.schema !== 1) return [];
+        return Object.entries(index.versions || {})
+          .sort(([a], [b]) => b.localeCompare(a, undefined, { numeric: true }))
+          .map(([tag, version]) => ({
+            tag,
+            name: tag,
+            prerelease: false,
+            boards: version.boards,
+            notesUrl: version.release_notes,
+          }));
+      })
       .catch(() => []),
   ];
   if (wantPre) {
@@ -8272,6 +8330,19 @@ function onOtaVersionChange() {
     notesWrap.open = false;
   } else {
     notesWrap.style.display = "none";
+    if (release?.notesUrl) {
+      fetch(release.notesUrl)
+        .then((r) => (r.ok ? r.text() : ""))
+        .then((text) => {
+          release.notes = text.trim();
+          if (release.notes && otaReleases.includes(release) && select.value === release.tag) {
+            notes.textContent = release.notes;
+            notesWrap.style.display = "block";
+            notesWrap.open = false;
+          }
+        })
+        .catch(() => {});
+    }
   }
   if (release && otaDeviceInfo && release.tag.replace(/^v/, "") === (otaDeviceInfo.version || "")) {
     showOtaWarning(i18n.t("settings.firmware.warn_same_version"));
@@ -8678,11 +8749,19 @@ function collectOtaFiles() {
   // A filesystem image is always exactly the size of the partition it is built
   // for, so the device's own reported size is a precise expectation.
   const expectedFsSize = otaDeviceInfo && otaDeviceInfo.filesystem ? otaDeviceInfo.filesystem.size : 0;
-  return otaFetchPart(urls.filesystem, "littlefs.bin", i18n.t("settings.firmware.label_fs"), expectedFsSize)
+  if (urls.filesystemSize && expectedFsSize && urls.filesystemSize !== expectedFsSize) {
+    return Promise.reject(new Error(i18n.t("settings.firmware.err_wrong_size", {
+      label: i18n.t("settings.firmware.label_fs"),
+      got: formatBytes(urls.filesystemSize),
+      want: formatBytes(expectedFsSize),
+    })));
+  }
+  return otaFetchPart(urls.filesystem, "littlefs.bin", i18n.t("settings.firmware.label_fs"), urls.filesystemSize || expectedFsSize)
     .then((filesystem) =>
-      otaFetchPart(urls.firmware, "firmware.bin", i18n.t("settings.firmware.label_fw")).then((firmware) => ({
+      otaFetchPart(urls.firmware, "firmware.bin", i18n.t("settings.firmware.label_fw"), urls.firmwareSize).then((firmware) => ({
         firmware,
         filesystem,
+        releaseTag: release.tag,
       }))
     );
 }
@@ -8694,7 +8773,7 @@ function startOtaUpdate() {
   showOtaWarning("");
 
   collectOtaFiles()
-    .then(({ firmware, filesystem }) => runOtaUpdate(firmware, filesystem, button))
+    .then(({ firmware, filesystem, releaseTag }) => runOtaUpdate(firmware, filesystem, button, releaseTag))
     .catch((err) => {
       // Say so in the log and on the progress line as well as the warning box.
       // A failure that only updates the warning leaves the progress bar sitting
@@ -8707,7 +8786,7 @@ function startOtaUpdate() {
     });
 }
 
-function runOtaUpdate(firmwareFile, filesystemFile, button) {
+function runOtaUpdate(firmwareFile, filesystemFile, button, releaseTag) {
   const problems = checkOtaSizes(firmwareFile, filesystemFile);
   if (problems.length) {
     showOtaWarning(problems.join(" "));
@@ -8716,7 +8795,15 @@ function runOtaUpdate(firmwareFile, filesystemFile, button) {
   }
   showOtaWarning("");
 
-  if (!confirm(i18n.t("settings.firmware.confirm"))) {
+  const installed = otaDeviceInfo?.version || "?";
+  const plan = i18n.t("settings.firmware.update_plan", {
+    board: otaDeviceInfo?.board || "?",
+    installed,
+    selected: releaseTag || [firmwareFile?.name, filesystemFile?.name].filter(Boolean).join(", "),
+  });
+  const downgrade = releaseTag && !otaVersionAtLeast(releaseTag, installed);
+  const confirmation = [plan, downgrade && i18n.t("settings.firmware.downgrade"), i18n.t("settings.firmware.confirm")];
+  if (!confirm(confirmation.filter(Boolean).join("\n\n"))) {
     button.disabled = false;
     return;
   }
@@ -9958,6 +10045,30 @@ document.addEventListener("keydown", function (event) {
 });
 
 // Self-Test Functions
+async function retrySdMount() {
+  const button = document.getElementById("sdMountRetryButton");
+  const status = document.getElementById("sdMountRetryStatus");
+  button.disabled = true;
+  const show = (state) => { status.textContent = i18n.t("settings.diagnostics.sd_retry_" + state); };
+  show("pending");
+  try {
+    const endpoint = "/api/storage/sd-retry";
+    let response = await fetch(endpoint, { method: "POST" });
+    let { state } = await response.json();
+    const deadline = Date.now() + 30000;
+    while (state === "pending" && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      response = await fetch(endpoint, { cache: "no-store" });
+      ({ state } = await response.json());
+    }
+    show(["mounted", "failed", "busy", "unsupported"].includes(state) ? state : "error");
+  } catch {
+    show("error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function testBuzzer() {
   const button = document.getElementById("testBuzzerButton");
   const status = document.getElementById("testBuzzerStatus");
@@ -9976,6 +10087,33 @@ async function testBuzzer() {
     status.textContent = i18n.t("settings.diagnostics.buzzer_error");
   } finally {
     button.disabled = false;
+  }
+}
+
+async function copyC5Serial(serial) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(serial);
+      return true;
+    } catch {
+      // The gate's HTTP interface may need the legacy clipboard command.
+    }
+  }
+  const previousFocus = document.activeElement;
+  const field = document.createElement("textarea");
+  field.value = serial;
+  field.readOnly = true;
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  document.body.appendChild(field);
+  field.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    previousFocus?.focus();
   }
 }
 
@@ -10074,6 +10212,18 @@ function runSelfTest() {
       ` + html;
 
       resultsListDiv.innerHTML = html;
+      const serial = data.c5?.serial;
+      if (/^C5MK-[0-9A-F]{12}$/.test(serial || "")) {
+        const copyButton = document.createElement("button");
+        const copyStatus = document.createElement("span");
+        copyButton.textContent = i18n.t("settings.diagnostics.copy_c5_serial");
+        copyStatus.setAttribute("role", "status");
+        copyButton.addEventListener("click", async () => {
+          const copied = await copyC5Serial(serial);
+          copyStatus.textContent = " " + i18n.t(copied ? "settings.diagnostics.c5_serial_copied" : "settings.diagnostics.c5_serial_manual");
+        });
+        resultsListDiv.append(copyButton, copyStatus);
+      }
       resultsDiv.style.display = "block";
 
       // Re-enable button
@@ -11321,7 +11471,7 @@ function evaluateC5Checks(frames, update, pilots, seconds) {
   const c5 = (update && update.c5) || {};
   const version = c5.version || "";
   if (!version) add("version", "fail", "The receiver did not report a version");
-  else if (version === C5_PAIRED_VERSION) add("version", "pass", `${version}${c5.board ? ` (${c5.board})` : ""}`);
+  else if (version === C5_PAIRED_VERSION || (c5.board === "c5mkaio" && version === "1.3.0-serial.1")) add("version", "pass", `${version}${c5.board ? ` (${c5.board})` : ""}`);
   else add("version", "warn", `${version}${c5.board ? ` (${c5.board})` : ""}; this gate release is paired with ${C5_PAIRED_VERSION}`);
   add("tuning", last.ready ? "pass" : "fail", last.ready ? "Tuning ready" : "The receiver has not finished tuning");
   const racing = (pilots || []).filter((p) => p && p.race && p.frequency);

@@ -136,7 +136,7 @@ const C5UI = (() => {
             <select id="c5pBand" class="c5p-mini" title="Band">${bandOpts}</select>
             <button class="c5p-btn c5p-small" id="c5pFill" title="Put the band's channels in pilots 1-8">Fill</button>
             <span class="c5p-step" title="Receiver gain"><span class="c5p-ctl-l">Gain</span><button class="c5p-btn c5p-small c5p-sq" data-gain="-1">−</button><input type="number" id="c5pGain" class="c5p-mini" min="0" max="89" value="${gain}"><button class="c5p-btn c5p-small c5p-sq" data-gain="1">+</button></span>
-            <button class="calib-wizard-btn" id="c5pCalStart" title="Measure the empty gate, then each pilot's passes, and set every threshold">Auto-calibrate</button>
+            <button class="calib-wizard-btn" id="c5pCalStart" title="Measure the empty gate and practice passes to suggest thresholds">Auto-calibrate</button>
           </div>
         </div>
         <div class="c5p-status" id="c5pStatus"><span class="c5p-dot"></span><span id="c5pStatusText">Waiting for data from FPVGate…</span><span class="c5p-save" id="c5pSave"></span></div>
@@ -145,6 +145,8 @@ const C5UI = (() => {
           <span class="c5p-phase" id="c5pPhase"></span>
           <span class="c5p-count" id="c5pCalCount"></span>
           <button class="c5p-btn c5p-small" id="c5pCalStop" disabled>Calculate thresholds</button>
+          <button class="c5p-btn c5p-small" id="c5pCalApply" hidden>Apply suggestions</button>
+          <ul id="c5pCalPreview" hidden></ul>
         </div>
         <div class="c5p-main">
           <div class="c5p-left">
@@ -261,6 +263,7 @@ const C5UI = (() => {
     };
     $("#c5pCalStart").onclick = startCalibration;
     $("#c5pCalStop").onclick = stopCalibration;
+    $("#c5pCalApply").onclick = applyCalibration;
 
     // The pilot rows and the selected-pilot editor share these handlers;
     // every pilot control carries its slot in data-i.
@@ -458,13 +461,13 @@ const C5UI = (() => {
         h.v.splice(0, n);
       }
     }
-    recordCalibrationSample(rssi);
+    recordCalibrationSample(rssi, d);
     if (built) {
       document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pGain, [data-gain], #c5pFill, #c5pBand").forEach(el => { el.disabled = live.race; });
       $("#c5pCalStart").disabled = live.race || calib.phase === "ambient" || calib.phase === "recording";
-      if (live.race && (calib.phase === "ambient" || calib.phase === "recording")) {
-        calib.phase = "idle";
-        $("#c5pCalStop").disabled = true;
+      if (["ambient", "recording", "review"].includes(calib.phase) &&
+          (live.race || !live.on || !live.hears || !calibrationSetupMatches())) {
+        finishCalibration("Calibration stopped because the race, receiver or channel setup changed. Start again when ready.");
       }
       $("#c5pFocusHint").textContent = live.race ? "Race running — stop the race to change calibration." : "Drag the selected pilot's Enter and Exit lines on the chart.";
     }
@@ -831,58 +834,179 @@ const C5UI = (() => {
   }
 
   function startCalibration() {
-    if (live.race || !live.on || now() - live.at > 3 || !pilots.some(p => p.freq)) {
+    if (!calibrationLinkReady() || !pilots.some(p => p.freq)) {
       calib.phase = "blocked";
       $("#c5pPhase").textContent = "Stop the race, connect the receiver and assign a channel before calibrating.";
       return;
     }
-    calib = { phase: "ambient", ambient: [], samples: [], results: [] };
+    const session = { phase: "ambient", ambient: [], samples: [], results: [],
+                      setup: calibrationSetup(), lastSampleAt: null };
+    calib = session;
+    $("#c5pCalApply").hidden = true;
+    $("#c5pCalPreview").hidden = true;
+    $("#c5pCalCount").textContent = "";
     $("#c5pCalStart").disabled = true;
     $("#c5pCalStop").disabled = true;
     $("#c5pPhase").textContent = "Measuring the empty gate (5 s): keep every quad away…";
     setTimeout(() => {
-      if (calib.phase !== "ambient") return;
+      if (calib !== session || calib.phase !== "ambient") return;
+      if (!calibrationLinkReady() || !calibrationSetupMatches()) {
+        finishCalibration("Calibration stopped because the receiver or channel setup changed. Start again when ready.");
+        return;
+      }
       calib.phase = "recording";
+      calib.lastSampleAt = null;
       $("#c5pCalStop").disabled = false;
-      $("#c5pPhase").textContent = "Now fly every pilot through the gate a few times, then press Calculate.";
+      $("#c5pPhase").textContent = "Fly at least three separate passes per pilot, then calculate.";
     }, 5000);
   }
 
-  function recordCalibrationSample(rssi) {
+  function calibrationLinkReady() {
+    return !live.race && live.on && live.hears && now() - live.at <= 3;
+  }
+
+  function calibrationSetup() {
+    return JSON.stringify([gain, live.gain, pilots.map(p => [p.freq, p.name, p.enter, p.exit])]);
+  }
+
+  function calibrationSetupMatches() {
+    return calib.setup === calibrationSetup();
+  }
+
+  function recordCalibrationSample(rssi, data) {
     if (calib.phase !== "ambient" && calib.phase !== "recording") return;
-    const s = Array.from({ length: SLOTS }, (_, i) => Number(rssi[i]));
+    if (!calibrationLinkReady() || !calibrationSetupMatches() || data.ready === false) return;
+    const s = Array.from({ length: SLOTS }, (_, i) =>
+      pilots[i].freq && (!data.freq || data.freq[i] === pilots[i].freq) ? rssi[i] : undefined);
     const captured = calib.phase === "ambient" ? calib.ambient : calib.samples;
-    if (captured.length < 6000) captured.push(s);
+    if (captured.length >= 6000) return;
+    if (calib.lastSampleAt != null && live.at - calib.lastSampleAt > 0.35) captured.push([]);
+    captured.push(s);
+    calib.lastSampleAt = live.at;
     const c = $("#c5pCalCount");
     if (c) c.textContent = `${calib.ambient.length} ambient · ${calib.samples.length} flight samples`;
   }
 
+  function calibrationPassPeaks(samples, enter, exit) {
+    const peaks = [];
+    let peak = null;
+    // Start only after observing the outside of the gate. Discard an
+    // unfinished pass if the live stream has a gap.
+    let armed = false;
+    for (const sample of samples) {
+      if (!Number.isFinite(sample)) {
+        peak = null;
+        armed = false;
+      } else if (sample <= exit) {
+        if (peak !== null) peaks.push(peak);
+        peak = null;
+        armed = true;
+      } else if (armed && sample >= enter) {
+        peak = peak === null ? sample : Math.max(peak, sample);
+      }
+    }
+    return peaks;
+  }
+
+  function suggestCalibration(ambient, flight) {
+    if (ambient.length < 15) return { passes: 0 };
+    const floor = percentile(ambient, 0.5);
+    const noise = percentile(ambient, 0.95);
+    const peaks = calibrationPassPeaks(flight, noise + 12, noise + 4);
+    const passes = peaks.length;
+    if (passes < 3) return { passes };
+    const peak = percentile(peaks, 0.25);
+    const range = peak - floor;
+    const enter = clamp(Math.round(Math.max(noise + 8, floor + range * 0.55)), 1, 255);
+    const exit = clamp(Math.round(Math.max(noise + 3, floor + range * 0.25)), 0, enter - 1);
+    if (calibrationPassPeaks(flight, enter, exit).length !== passes) return { passes };
+    return { passes, enter, exit, floor: Math.round(floor), noise: Math.round(noise), peak: Math.round(peak) };
+  }
+
   function stopCalibration() {
     if (calib.phase !== "recording") return;
-    let applied = 0;
-    calib.results = pilots.map((p, i) => {
-      const amb = calib.ambient.map(s => s[i]).filter(Number.isFinite);
-      const fly = calib.samples.map(s => s[i]).filter(Number.isFinite);
-      if (!p.freq || amb.length < 3 || fly.length < 3) return undefined;
-      const floor = percentile(amb, 0.5), noise = percentile(amb, 0.95), peak = percentile(fly, 0.95);
-      const range = Math.max(0, peak - floor);
-      if (peak <= noise + 12) return undefined; // no clear gate pass: retain known thresholds
-      // A noise margin, then hysteresis so Exit sits below Enter.
-      const enter = clamp(Math.round(Math.max(noise + 8, floor + range * 0.55)), 1, 255);
-      const exit = clamp(Math.round(Math.max(noise + 3, floor + range * 0.25)), 0, enter - 1);
-      p.enter = enter;
-      p.exit = exit;
-      applied++;
-      return { floor: Math.round(floor), noise: Math.round(noise), peak: Math.round(peak) };
+    if (!calibrationLinkReady() || !calibrationSetupMatches()) {
+      finishCalibration("Calibration stopped because the receiver or channel setup changed. Start again when ready.");
+      return;
+    }
+    calib.results = pilots.map((p, i) => p.freq ? suggestCalibration(
+      calib.ambient.map(s => s[i]).filter(Number.isFinite), calib.samples.map(s => s[i])) : undefined);
+    const preview = $("#c5pCalPreview");
+    preview.replaceChildren();
+    calib.results.forEach((result, i) => {
+      if (!result) return;
+      const line = document.createElement("li");
+      line.textContent = result.enter == null
+        ? `${pilotLabel(i)}: ${result.passes} passes · no suggestion`
+        : `${pilotLabel(i)}: ${result.passes} passes · Enter ${result.enter}, Exit ${result.exit}`;
+      preview.appendChild(line);
     });
+    preview.hidden = false;
+    const ready = calib.results.some(result => result?.enter != null);
+    finishCalibration(ready ? "Review the suggested thresholds before applying." : "No reliable suggestions. Record three clear passes per pilot and try again.");
+    if (ready) {
+      calib.phase = "review";
+      $("#c5pCalApply").hidden = false;
+    }
+  }
+
+  function finishCalibration(message) {
     calib.phase = "done";
+    calib.ambient = [];
+    calib.samples = [];
     $("#c5pCalStart").disabled = false;
     $("#c5pCalStop").disabled = true;
-    $("#c5pPhase").textContent = applied
-      ? `Updated ${applied} pilot${applied === 1 ? "" : "s"}. Pilots without a clear pass keep their thresholds. Check the chart and wait for Saved.`
-      : "No clear passes above background noise. Thresholds unchanged. Try again with each quad passing the gate.";
+    $("#c5pCalApply").hidden = true;
+    $("#c5pPhase").textContent = message;
     refreshCardStates();
-    if (applied) scheduleSave();
+  }
+
+  function applyCalibration() {
+    if (calib.phase !== "review") return;
+    if (!calibrationLinkReady() || !calibrationSetupMatches()) {
+      finishCalibration("Calibration stopped because the receiver or channel setup changed. Start again when ready.");
+      return;
+    }
+    calib.results.forEach((result, i) => {
+      if (result?.enter == null) return;
+      pilots[i].enter = result.enter;
+      pilots[i].exit = result.exit;
+    });
+    finishCalibration("Suggested thresholds applied. Wait for Saved.");
+    scheduleSave();
+  }
+
+  function marshalThresholdTarget(recorded) {
+    const slot = recorded?.slot;
+    const pilot = Number.isInteger(slot) ? pilots[slot] : null;
+    if (!pilot?.name || pilot.name !== recorded.name || pilot.freq !== recorded.frequency ||
+        !pilot.freq || pilot.phonetic !== (recorded.callsign || "")) return null;
+    return { label: pilotLabel(slot), enter: pilot.enter, exit: pilot.exit };
+  }
+
+  async function saveMarshalThresholds(recorded, enter, exit) {
+    if (!calibrationLinkReady() || !marshalThresholdTarget(recorded) ||
+        !Number.isInteger(enter) || !Number.isInteger(exit) || exit < 0 || enter > 255 || exit >= enter) {
+      throw new Error("Stop the race and check the current pilot and channel before applying thresholds.");
+    }
+    const pilot = pilots[recorded.slot];
+    const previous = { enter: pilot.enter, exit: pilot.exit };
+    pilot.enter = enter;
+    pilot.exit = exit;
+    clearTimeout(saveTimer);
+    refreshCardStates();
+    setSaveState("saving");
+    try {
+      await saveConfig();
+      setSaveState("saved");
+    } catch (error) {
+      if (marshalThresholdTarget(recorded) && pilot.enter === enter && pilot.exit === exit) {
+        Object.assign(pilot, previous);
+        refreshCardStates();
+      }
+      setSaveState("error");
+      throw error;
+    }
   }
 
   // ---- public ---------------------------------------------------------------------------
@@ -1001,5 +1125,5 @@ const C5UI = (() => {
   requestAnimationFrame(frame);
 
   return { load, getProfilesForSave, getGain: () => gain, onRssi, onLap, setVisible, saveState: () => saveState, channelName,
-           getRacePilots, getSlots, applyHeat };
+           getRacePilots, getSlots, applyHeat, marshalThresholdTarget, saveMarshalThresholds };
 })();

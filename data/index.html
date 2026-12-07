@@ -622,9 +622,11 @@
 
             <div class="marshal-actions">
               <button type="button" id="marshalRecalcBtn" onclick="marshalRecalculate()" class="marshal-btn" data-i18n="history.marshal_recalc">Recalculate Laps</button>
+              <button type="button" id="marshalApplyThresholdsBtn" onclick="marshalApplyThresholds()" class="marshal-btn" hidden style="display:none">Apply to Current Pilot</button>
               <button type="button" id="marshalDeleteBtn" onclick="marshalDeleteSelected()" class="marshal-btn marshal-btn-danger" disabled data-i18n="history.marshal_delete_pass">Delete Selected Pass</button>
               <button type="button" onclick="saveRaceChanges()" class="marshal-btn marshal-btn-primary" data-i18n="history.edit_save">Save Changes</button>
             </div>
+            <p id="marshalThresholdStatus" role="status" hidden></p>
           </div>
 
           <aside class="marshal-list-col" aria-label="Pass list" data-i18n-aria-label="history.marshal_pass_list_aria">
@@ -1934,6 +1936,9 @@
                 </label>
               </div>
 
+
+              <button type="button" id="sdMountRetryButton" onclick="retrySdMount()" data-i18n="settings.diagnostics.sd_retry">Retry SD mount</button>
+              <p id="sdMountRetryStatus" role="status" aria-live="polite"></p>
 
               <h3 data-i18n="settings.diagnostics.hardware_tests">Hardware Tests</h3>
               <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.9.1 (in development)
+
+- C5MK AIO self-test reports the C5 serial, firmware version, and board over the existing UART link. The same fields are available to production tools through `/api/selftest`.
+- Gate OTA lists stable releases through the versioned FPVGate firmware API and selects the matching firmware and filesystem for the detected board. The prerelease and local-file update options remain available.
+- Copy the C5 serial from Diagnostics. The OTA confirmation shows the detected board, installed version and selected release, flags downgrades, and checks both stable download sizes before writing.
+- Add a versioned, read-only [race-results API](docs/RACE_RESULTS_API.md) for future scoring integrations.
+- C5 auto-calibration suggests per-pilot thresholds from distinct practice passes and previews them before saving.
+- Visual Marshal can apply the selected pilot's Enter and Exit values to a matching pilot and channel in the current C5 setup.
+- Diagnostics can retry SD mounting while the gate is idle. Race History shows Marshal for races with an RSSI trace and Edit for other races.
+
+The C5 identity check passed on the physical C5MK AIO. An OTA flash with the Cloudflare flow was also confirmed on the bench.
+
 ## 1.9.0
 
 - Race up to eight pilots with one ESP32-C5. Run and save C5 heats on the gate with Event Director.

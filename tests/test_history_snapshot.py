@@ -25,11 +25,24 @@ constexpr size_t MAX_RACES=50;
 bool busy=false;
 struct HistoryLock { bool acquired; HistoryLock(int):acquired(!busy){} };
 HistorySnapshotAllocator snapshotAllocator;
-struct RaceSession { unsigned timestamp;std::string name; };
+struct PilotData {
+ std::string name, callsign;
+ int slot = -1;
+ uint16_t frequency = 0;
+ std::vector<uint32_t> lapTimes;
+};
+struct RaceSession {
+ unsigned timestamp;
+ std::string name, trackName, pilotName, pilotCallsign;
+ uint16_t frequency = 0;
+ std::vector<uint32_t> lapTimes;
+ std::vector<PilotData> pilots;
+};
 struct RaceHistory {
+ enum class SnapshotView { History, HistoryPage, ResultsV1 };
  std::vector<RaceSession>races;
  bool tryToJsonString(String&);
- bool tryToJsonSnapshot(std::shared_ptr<char>&,size_t&,uint32_t=0,bool=false);
+ bool tryToJsonSnapshot(std::shared_ptr<char>&,size_t&,uint32_t=0,SnapshotView=SnapshotView::History);
  void writeHistoryDocument(JsonDocument&)const;
  void writeRaceObject(JsonObject out,const RaceSession&r)const {
   out["timestamp"]=r.timestamp;out["name"]=r.name;
@@ -47,12 +60,29 @@ int main() {
  assert(parsed["races"].size()==50 && history.races.size()==51);
  // Cursor pages include older records while keeping the legacy response capped.
  RaceHistory pages;for(unsigned i=100;i>0;--i)pages.races.push_back({i,"pilot"});
- std::shared_ptr<char> page;size_t count=0;assert(pages.tryToJsonSnapshot(page,count,0,true));
+ const auto historyPage=RaceHistory::SnapshotView::HistoryPage;
+ std::shared_ptr<char> page;size_t count=0;assert(pages.tryToJsonSnapshot(page,count,0,historyPage));
  JsonDocument first;assert(!deserializeJson(first,page.get(),count));assert(first["races"].size()==50&&first["hasMore"].as<bool>()&&first["nextBefore"].as<unsigned>()==51);
  pages.races.insert(pages.races.begin(),{101,"new during pagination"}); // cursor cannot shift or duplicate old records
- assert(pages.tryToJsonSnapshot(page,count,51,true));JsonDocument second;assert(!deserializeJson(second,page.get(),count));
+ assert(pages.tryToJsonSnapshot(page,count,51,historyPage));JsonDocument second;assert(!deserializeJson(second,page.get(),count));
  assert(second["races"].size()==50&&!second["hasMore"].as<bool>()&&second["races"][0]["timestamp"].as<unsigned>()==50&&second["races"][49]["timestamp"].as<unsigned>()==1);
- assert(pages.tryToJsonSnapshot(page,count,1,true));JsonDocument empty;assert(!deserializeJson(empty,page.get(),count));assert(empty["races"].size()==0&&!empty["hasMore"].as<bool>());
+ assert(pages.tryToJsonSnapshot(page,count,1,historyPage));JsonDocument empty;assert(!deserializeJson(empty,page.get(),count));assert(empty["races"].size()==0&&!empty["hasMore"].as<bool>());
+ const auto results=RaceHistory::SnapshotView::ResultsV1;
+ pages.races[0].pilots={{"Pilot A","A",0,5658,{1000,8000,8100}},{"Pilot B","B",1,5695,{}}};
+ pages.races[1].pilotCallsign="Solo";
+ pages.races[1].lapTimes={1500,9200};
+ assert(pages.tryToJsonSnapshot(page,count,0,results));
+ JsonDocument exported;assert(!deserializeJson(exported,page.get(),count));
+ assert(exported["schemaVersion"]==1 && exported["races"].size()==4 && exported["nextBefore"]==98);
+ auto multi=exported["races"][0]["runs"].as<JsonArray>();
+ assert(multi.size()==2 && multi[0]["slot"]==0 && multi[0]["frequencyMhz"]==5658);
+ assert(multi[0]["gate1Ms"]==1000 && multi[0]["lapTimesMs"].size()==2 && multi[0]["lapTimesMs"][0]==8000);
+ assert(multi[1]["gate1Ms"].isNull() && multi[1]["lapTimesMs"].size()==0);
+ auto solo=exported["races"][1]["runs"][0];
+ assert(solo["callsign"]=="Solo" && solo["slot"].isNull() && solo["frequencyMhz"].isNull());
+ assert(solo["gate1Ms"]==1500 && solo["lapTimesMs"][0]==9200);
+ assert(pages.tryToJsonSnapshot(page,count,98,results));
+ assert(!deserializeJson(exported,page.get(),count) && exported["races"][0]["timestamp"]==97);
  history.races.clear(); // immutable in-flight response must remain complete
  assert(std::string(snapshot.get(),length)==original);
  busy=true;assert(!history.tryToJsonSnapshot(snapshot,length));

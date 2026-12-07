@@ -71,7 +71,9 @@ const HistoryUI = (() => {
   function playing() {const stop=$('stopPlaybackBtn');return !!stop&&!!stop.style.display&&stop.style.display!=='none';}
   function actions() {
     const play=playing();
-    return button(t(play?'stop':'play'),'play',`aria-pressed="${play}"`)+button(t('marshal'),'marshal')+button(t('edit'),'edit')+button(t('download'),'download');
+    const hasTrace=!!(currentDetailRace?.hasRssiHistory || currentDetailRace?.rssiHistory?.sampleCount);
+    const editor=hasTrace?'marshal':'edit';
+    return button(t(play?'stop':'play'),'play',`aria-pressed="${play}"`)+button(t(editor),editor)+button(t('download'),'download');
   }
   function paint() {
     const race=currentDetailRace;if(!race)return;

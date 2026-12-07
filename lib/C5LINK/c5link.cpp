@@ -374,12 +374,13 @@ bool C5Link::poll(uint32_t nowMs) {
     if ((nowMs - lastStatusMs_) >= 1000) {
         lastStatusMs_ = nowMs;
         sendPayload("Q");
+        if (firmware_ >= 3 && !updating()) sendPayload("I");
     }
     return more;
 }
 
 bool C5Link::isOwnCommand(const char *line) {
-    if (!strcmp(line, "Q") || !strcmp(line, "E") || !strcmp(line, "A")) return true;
+    if (!strcmp(line, "Q") || !strcmp(line, "I") || !strcmp(line, "E") || !strcmp(line, "A")) return true;
     return (line[0] == 'F' || line[0] == 'G' || line[0] == 'P' || line[0] == 'U') && line[1] == ',';
 }
 
@@ -401,6 +402,15 @@ void C5Link::checkHearing(uint32_t nowMs) {
     deaf_ = deaf;
 }
 
+C5Link::Identity C5Link::identity(uint32_t nowMs) {
+    portENTER_CRITICAL(&identityMux_);
+    Identity result = identity_;
+    if ((int32_t)(nowMs - identityStatusMs_) >= (int32_t)ONLINE_TIMEOUT_MS) result = {};
+    if ((int32_t)(nowMs - identitySerialMs_) >= (int32_t)ONLINE_TIMEOUT_MS) result.serial[0] = 0;
+    portEXIT_CRITICAL(&identityMux_);
+    return result;
+}
+
 void C5Link::parseLine(char *line, uint32_t nowMs) {
     char *star = strrchr(line, '*');
     if (!star || strlen(star + 1) != 2) return;
@@ -408,11 +418,27 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
     char *end = nullptr;
     unsigned long supplied = strtoul(star + 1, &end, 16);
     if (!end || *end || supplied != xorChecksum(line)) return;
-    // The C5 only sends S, R and u lines. One of this side's own commands
+    // One of this side's own commands
     // means the RX pin is hearing the S3's TX, not the C5: count it, and
     // don't let it pass for the C5 being online.
     if (isOwnCommand(line)) {
         ++echoLines_;
+        return;
+    }
+    if (strncmp(line, "I,", 2) == 0) {
+        const char *serial = line + 2;
+        if (strcmp(serial, "ERR") == 0) {
+            portENTER_CRITICAL(&identityMux_);
+            identity_.serial[0] = 0;
+            portEXIT_CRITICAL(&identityMux_);
+            return;
+        }
+        if (strlen(serial) != sizeof(identity_.serial) - 1 || strncmp(serial, "C5MK-", 5) != 0 ||
+            strspn(serial + 5, "0123456789ABCDEF") != 12) return;
+        portENTER_CRITICAL(&identityMux_);
+        memcpy(identity_.serial, serial, sizeof(identity_.serial));
+        identitySerialMs_ = nowMs;
+        portEXIT_CRITICAL(&identityMux_);
         return;
     }
     lastLineMs_ = nowMs;
@@ -478,6 +504,13 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
             firmware_ = fields >= 4 ? (uint8_t)firmware : 1;
             strlcpy(version_, fields >= 6 ? version : "", sizeof(version_));
             strlcpy(board_, fields >= 6 ? c5HardwareProfile(version, board) : "", sizeof(board_));
+            portENTER_CRITICAL(&identityMux_);
+            if (strcmp(identity_.version, version_) != 0 || strcmp(identity_.board, board_) != 0)
+                identity_.serial[0] = 0;
+            strlcpy(identity_.version, version_, sizeof(identity_.version));
+            strlcpy(identity_.board, board_, sizeof(identity_.board));
+            identityStatusMs_ = nowMs;
+            portEXIT_CRITICAL(&identityMux_);
             if (storagePauseSent_) {
                 storagePauseReady_ = freq == 0 && strcmp(status, "ERR_FREQ") == 0;
                 tuningReady_ = false;

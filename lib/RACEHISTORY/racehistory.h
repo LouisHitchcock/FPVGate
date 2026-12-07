@@ -68,7 +68,9 @@ class RaceHistory {
     bool clearAll();
     String toJsonString();
     bool tryToJsonString(String& output);
-    bool tryToJsonSnapshot(std::shared_ptr<char>& output, size_t& length, uint32_t before = 0, bool paged = false);
+    enum class SnapshotView { History, HistoryPage, ResultsV1 };
+    bool tryToJsonSnapshot(std::shared_ptr<char>& output, size_t& length, uint32_t before = 0,
+                           SnapshotView view = SnapshotView::History);
     bool fromJsonString(const String& json);
     bool fromJson(JsonVariant json);
     const std::vector<RaceSession>& getRaces();

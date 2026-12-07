@@ -379,7 +379,17 @@ static void sendSyncCommand(Config* config, const char* endpoint) {
 // Public triggers - called from main loop (core 1)
 // Timer actions happen immediately; SSE broadcast is deferred to core 0
 // via pendingRaceState, which handleWebUpdate() picks up.
+bool Webserver::takeSdMountRetry() {
+    auto queued = SdRetry::Queued;
+    return sdRetry_.compare_exchange_strong(queued, SdRetry::Mounting);
+}
+
+void Webserver::finishSdMountRetry(bool mounted, bool busy) {
+    sdRetry_.store(busy ? SdRetry::Busy : mounted ? SdRetry::Mounted : SdRetry::Failed);
+}
+
 void Webserver::triggerStart() {
+    if (sdRetry_.load() == SdRetry::Mounting) return;
     if (conf->getReceiverRadio() == 2 && c5RaceControl) {
         c5RaceControl->completeCountdownStart();
         return;
@@ -1231,6 +1241,10 @@ EEPROM:\n";
     });
     
     server.on("/timer/start", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
+        if (sdRetry_.load() == SdRetry::Mounting) {
+            request->send(409, "application/json", "{\"error\":\"SD mount in progress\"}");
+            return;
+        }
         if (conf->getReceiverRadio() == 2 && c5RaceControl) {
             const uint32_t timestamp = request->hasParam("timestamp") ? request->getParam("timestamp")->value().toInt() : 0;
             const bool accepted = c5RaceControl->requestStart(timestamp);
@@ -2539,13 +2553,20 @@ EEPROM:\n";
         led->on(200);
     });
 
-    server.on("/races", HTTP_GET, [this](AsyncWebServerRequest *request) {
+    auto sendRaceSnapshot = [this](AsyncWebServerRequest *request) {
         std::shared_ptr<char> json;
         size_t length = 0;
-        const bool paged = request->hasParam("page") || request->hasParam("before");
+        auto view = RaceHistory::SnapshotView::History;
+        if (request->url() == "/api/v1/race-results") view = RaceHistory::SnapshotView::ResultsV1;
+        else if (request->hasParam("page") || request->hasParam("before")) view = RaceHistory::SnapshotView::HistoryPage;
         uint32_t before = 0;
         if (request->hasParam("before")) {
             String value = request->getParam("before")->value();
+            if (view == RaceHistory::SnapshotView::ResultsV1 &&
+                strspn(value.c_str(), "0123456789") != value.length()) {
+                request->send(400, "application/json", "{\"error\":\"Invalid history cursor\"}");
+                return;
+            }
             char* end = nullptr;
             unsigned long long cursor = strtoull(value.c_str(), &end, 10);
             if (!value.length() || value[0] == '-' || !end || *end || cursor > UINT32_MAX) {
@@ -2554,7 +2575,7 @@ EEPROM:\n";
             }
             before = static_cast<uint32_t>(cursor);
         }
-        if (!history->tryToJsonSnapshot(json, length, before, paged)) {
+        if (!history->tryToJsonSnapshot(json, length, before, view)) {
             auto* response = request->beginResponse(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
             response->addHeader("Retry-After", "1");
             request->send(response);
@@ -2568,7 +2589,11 @@ EEPROM:\n";
                 return count;
             }));
         led->on(200);
-    }).setFilter([](AsyncWebServerRequest *request) {
+    };
+    server.on("/api/v1/race-results", HTTP_GET, sendRaceSnapshot).setFilter([](AsyncWebServerRequest *request) {
+        return request->url() == "/api/v1/race-results";
+    });
+    server.on("/races", HTTP_GET, sendRaceSnapshot).setFilter([](AsyncWebServerRequest *request) {
         // The pinned server also matches child paths. Do not intercept
         // /races/download or /races/downloadOne before their own handlers.
         return request->url() == "/races";
@@ -3474,6 +3499,36 @@ EEPROM:\n";
         led->on(200);
     });
 
+    server.on("/api/storage/sd-retry", HTTP_POST, [this](AsyncWebServerRequest *request) {
+#ifdef HAS_SD_CARD_SUPPORT
+        if (timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running) ||
+            (c5Link && c5Link->updating())) {
+            request->send(409, "application/json", "{\"state\":\"busy\"}");
+            return;
+        }
+        auto state = sdRetry_.load();
+        do {
+            if (state == SdRetry::Queued || state == SdRetry::Mounting) break;
+            if (storage->isSDAvailable()) {
+                request->send(200, "application/json", "{\"state\":\"mounted\"}");
+                return;
+            }
+        } while (!sdRetry_.compare_exchange_weak(state, SdRetry::Queued));
+        request->send(202, "application/json", "{\"state\":\"pending\"}");
+#else
+        request->send(501, "application/json", "{\"state\":\"unsupported\"}");
+#endif
+    });
+    server.on("/api/storage/sd-retry", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        const auto state = sdRetry_.load();
+        const char* status = "idle";
+        if (state == SdRetry::Queued || state == SdRetry::Mounting) status = "pending";
+        else if (state == SdRetry::Mounted || storage->isSDAvailable()) status = "mounted";
+        else if (state == SdRetry::Failed) status = "failed";
+        else if (state == SdRetry::Busy) status = "busy";
+        request->send(200, "application/json", String("{\"state\":\"") + status + "\"}");
+    });
+
     // Self-test endpoint. All tests are called unconditionally; each one
     // reports PASS / FAIL / SKIP based on RUNTIME capability detection so
     // adding a new board variant never silently causes tests to disappear
@@ -3486,6 +3541,22 @@ EEPROM:\n";
 #endif
         std::vector<TestResult> tests;
         tests.push_back(selftest->testRX5808(conf->getReceiverRadio() == 2 ? nullptr : rx));
+        C5Link::Identity c5Identity;
+        const bool usesC5 = conf->getReceiverRadio() == 2;
+        if (usesC5) {
+            TestResult c5Test;
+            c5Test.name = "C5 identity";
+            if (c5Link && !c5Link->updating()) c5Identity = c5Link->identity(millis());
+            if (!c5Identity.version[0] || !c5Identity.board[0]) {
+                c5Test.details = "C5 firmware status unavailable";
+            } else if (!c5Identity.serial[0]) {
+                c5Test.details = String("C5 serial unavailable (firmware ") + c5Identity.version + ")";
+            } else {
+                c5Test.status = TestStatus::Pass;
+                c5Test.details = String(c5Identity.serial) + " | " + c5Identity.version + " | " + c5Identity.board;
+            }
+            tests.push_back(c5Test);
+        }
         tests.push_back(selftest->testLapTimer(timer));
         tests.push_back(selftest->testAudio(buz));
         tests.push_back(selftest->testConfig(conf));
@@ -3531,7 +3602,13 @@ EEPROM:\n";
             json += ",\"duration\":"  + String(t.duration_ms);
             json += "}";
         }
-        json += "]}";
+        json += "]";
+        if (usesC5) {
+            json += ",\"c5\":{\"serial\":\"" + jsonEscape(String(c5Identity.serial)) + "\"";
+            json += ",\"firmware\":\"" + jsonEscape(String(c5Identity.version)) + "\"";
+            json += ",\"board\":\"" + jsonEscape(String(c5Identity.board)) + "\"}";
+        }
+        json += "}";
 
         request->send(200, "application/json", json);
         led->on(200);

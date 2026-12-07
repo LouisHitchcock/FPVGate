@@ -1,5 +1,6 @@
 #include <ESPAsyncWebServer.h>
 #include <WiFi.h>
+#include <atomic>
 
 #include "battery.h"
 #include "laptimer.h"
@@ -50,6 +51,8 @@ class Webserver : public TransportInterface {
     /** Disconnect and re-apply AP/STA Wi-Fi mode (public so LCD/UI callers can force a radio reinit). */
     void requestWifiStackReinit();
     void handleWebUpdate(uint32_t currentTimeMs);
+    bool takeSdMountRetry();
+    void finishSdMountRetry(bool mounted, bool busy = false);
     
     // TransportInterface implementation
     void sendLapEvent(uint32_t lapTimeMs) override;
@@ -135,6 +138,8 @@ class Webserver : public TransportInterface {
     // Set by /api/system/reboot. The restart is deferred to handleWebUpdate so
     // the response is actually delivered before the device goes down; zero
     // means no reboot pending.
+    enum class SdRetry { Idle, Queued, Mounting, Mounted, Failed, Busy };
+    std::atomic<SdRetry> sdRetry_{SdRetry::Idle};
     volatile uint32_t _rebootRequestedMs = 0;
     volatile bool _pendingLcdClear = false;
 

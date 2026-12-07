@@ -190,7 +190,10 @@ bool RaceHistory::saveRace(const RaceSession& raceIn) {
                       raceFilePathForTimestamp(race.timestamp).c_str(),
                       (unsigned)race.lapTimes.size(),
                       (unsigned)race.rssiMeta.sampleCount);
-        races.insert(races.begin(), race);
+        const auto insertAt = std::lower_bound(races.begin(), races.end(), race.timestamp,
+            [](const RaceSession& saved, uint32_t timestamp) { return saved.timestamp > timestamp; });
+        if (insertAt != races.end() && insertAt->timestamp == race.timestamp) *insertAt = std::move(race);
+        else races.insert(insertAt, std::move(race));
         // Match loadRaces(): retain the full in-memory index, and cap only the
         // list emitted by tryToJsonString(). Deleting a newer race must expose
         // older records again without a reboot or a metadata reimport.
@@ -548,22 +551,56 @@ void RaceHistory::writeHistoryDocument(JsonDocument& doc) const {
 
 }
 
-bool RaceHistory::tryToJsonSnapshot(std::shared_ptr<char>& output, size_t& length, uint32_t before, bool paged) {
+static void writeResultRun(JsonObject out, const String& name, const String& callsign,
+                           int slot, uint16_t frequency, const std::vector<uint32_t>& crossings) {
+    out["name"] = name;
+    out["callsign"] = callsign;
+    if (slot >= 0) out["slot"] = slot;
+    else out["slot"] = nullptr;
+    if (frequency) out["frequencyMhz"] = frequency;
+    else out["frequencyMhz"] = nullptr;
+    if (crossings.empty()) out["gate1Ms"] = nullptr;
+    else out["gate1Ms"] = crossings.front();
+    JsonArray laps = out["lapTimesMs"].to<JsonArray>();
+    for (size_t i = 1; i < crossings.size(); ++i) laps.add(crossings[i]);
+}
+
+static void writeResultRace(JsonObject out, const RaceSession& race) {
+    out["timestamp"] = race.timestamp;
+    out["name"] = race.name;
+    out["trackName"] = race.trackName;
+    JsonArray runs = out["runs"].to<JsonArray>();
+    if (race.pilots.empty()) {
+        writeResultRun(runs.add<JsonObject>(), race.pilotName, race.pilotCallsign,
+                       -1, race.frequency, race.lapTimes);
+        return;
+    }
+    for (const auto& pilot : race.pilots) {
+        writeResultRun(runs.add<JsonObject>(), pilot.name, pilot.callsign,
+                       pilot.slot, pilot.frequency, pilot.lapTimes);
+    }
+}
+
+bool RaceHistory::tryToJsonSnapshot(std::shared_ptr<char>& output, size_t& length, uint32_t before, SnapshotView view) {
     output.reset();
     length = 0;
     HistoryLock lock(0);
     if (!lock.acquired) return false;
     JsonDocument doc(&snapshotAllocator);
-    if (!paged) {
+    if (view == SnapshotView::History) {
         writeHistoryDocument(doc); // Preserve the existing API/export contract.
     } else {
+        const bool results = view == SnapshotView::ResultsV1;
+        if (results) doc["schemaVersion"] = 1;
+        const size_t pageSize = results ? 4 : MAX_RACES;
         JsonArray page = doc["races"].to<JsonArray>();
         bool more = false;
         uint32_t next = 0;
         for (const auto& race : races) {
             if (before && race.timestamp >= before) continue;
-            if (page.size() == MAX_RACES) { more = true; break; }
-            writeRaceObject(page.add<JsonObject>(), race);
+            if (page.size() == pageSize) { more = true; break; }
+            if (results) writeResultRace(page.add<JsonObject>(), race);
+            else writeRaceObject(page.add<JsonObject>(), race);
             next = race.timestamp;
         }
         doc["hasMore"] = more;

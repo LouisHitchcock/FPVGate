@@ -124,6 +124,13 @@ public:
     const char *version() const { return version_; }
     const char *board() const { return board_; }
 
+    struct Identity {
+        char serial[sizeof "C5MK-000000000000"] = {};
+        char version[32] = {};
+        char board[12] = {};
+    };
+    Identity identity(uint32_t nowMs);
+
     // Firmware update over the link. requestUpdate() is called from the web
     // task; the C5 task does the work in poll().
     enum class UpdateState : uint8_t { Idle, Starting, Sending, Finishing, Restarting, Done, Failed };
@@ -167,6 +174,10 @@ private:
     volatile bool storagePauseReady_ = false;
     uint32_t lastSlotMs_ = 0;
     uint32_t lastStatusMs_ = 0;
+    portMUX_TYPE identityMux_ = portMUX_INITIALIZER_UNLOCKED;
+    Identity identity_;
+    uint32_t identityStatusMs_ = 0;
+    uint32_t identitySerialMs_ = 0;
     struct Sample {
         uint16_t value;
         uint32_t timestampUs;

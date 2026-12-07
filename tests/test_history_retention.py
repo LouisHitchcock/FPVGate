@@ -50,12 +50,16 @@ struct RaceHistory {
         main = r'''
 int main(){
  Storage disk;RaceHistory history;history.storage=&disk;
- for(unsigned i=1;i<=MAX_RACES;i++){
+ for(unsigned i=MAX_RACES;i>0;i--){
   RaceSession race;race.timestamp=i;history.races.push_back(race);disk.files.insert(std::to_string(i));
  }
  RaceSession next;next.timestamp=1000;assert(history.saveRace(next));
  assert(history.races.size()==MAX_RACES+1);
  assert(history.deleteRace(1000));assert(history.races.size()==MAX_RACES);
+ RaceSession replacement;replacement.timestamp=10;replacement.lapTimes={123};
+ assert(history.saveRace(replacement));
+ assert(history.races.size()==MAX_RACES);
+ assert(history.races[MAX_RACES-10].timestamp==10 && history.races[MAX_RACES-10].lapTimes[0]==123);
  for(unsigned i=1;i<=MAX_RACES;i++){
   assert(std::any_of(history.races.begin(),history.races.end(),[&](const RaceSession&r){return r.timestamp==i;}));
   assert(disk.files.count(std::to_string(i))==1);

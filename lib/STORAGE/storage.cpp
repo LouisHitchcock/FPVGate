@@ -72,7 +72,7 @@ bool Storage::initSD() {
 #if defined(WAVESHARE_ESP32S3_LCD2)
     // Waveshare board: SD card shares SPI pins with LCD (MOSI=38, SCK=39, MISO=40)
     // Must use FSPI (same peripheral as LCD) with proper CS management
-    spi = new SPIClass(FSPI);
+    if (!spi) spi = new SPIClass(FSPI);
     DEBUG("SPI bus object created (FSPI - shared with LCD)\n");
 #else
     spi = new SPIClass(HSPI);
