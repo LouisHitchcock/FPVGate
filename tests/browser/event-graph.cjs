@@ -332,7 +332,20 @@ async function run() {
     await g3.work.waitFor();
     assert(await g3.work.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1), "Workspace overflows the phone");
     assert.equal(await g3.work.locator(".ng-library").isVisible(), false, "Library should start collapsed on a phone");
+    assert.equal(await g3.work.locator(".ng-zoom-fab").isVisible(), true, "Mobile zoom FAB should be visible");
     await shot(p3, "node-editor-phone.png");
+    // Mobile Library sheet opens and closes via dimmed backdrop tap
+    await g3.act("library").tap();
+    assert.equal(await g3.work.locator(".ng-library").isVisible(), true, "Library sheet did not open");
+    assert.equal(await g3.work.locator(".ng-backdrop").isVisible(), true, "Sheet backdrop should be visible");
+    await g3.work.locator(".ng-backdrop").click({ position: { x: 20, y: 20 } });
+    assert.equal(await g3.work.locator(".ng-library").isVisible(), false, "Backdrop tap did not close library");
+    // Mobile zoom FAB adjusts canvas scale
+    const scaleBefore = await g3.work.locator(".ng-world").evaluate(el => parseFloat((el.style.transform.match(/scale\(([^)]+)\)/) || [])[1] || "1"));
+    assert(scaleBefore >= 0.55, "Initial phone scale should stay legible, got " + scaleBefore);
+    await g3.work.locator('.ng-zoom-fab [data-ng-act="in"]').tap();
+    const scaleAfter = await g3.work.locator(".ng-world").evaluate(el => parseFloat((el.style.transform.match(/scale\(([^)]+)\)/) || [])[1] || "1"));
+    assert(scaleAfter > scaleBefore, "Mobile zoom FAB + did not zoom in");
     const cdp = await phone.context.newCDPSession(p3);
     // Zoom in on Group B and the rotation so the ports are finger sized, then swap B to the front.
     await p3.evaluate(() => { const v = document.querySelector(".ng-view"); v.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, clientX: 200, clientY: 200, bubbles: true, cancelable: true })); });
@@ -342,6 +355,8 @@ async function run() {
     await g3.node("group-11").locator(".ng-title").tap();
     assert.equal(await g3.work.locator(".ng-inspector").isVisible(), true, "Inspector did not open on tap");
     await shot(p3, "node-editor-phone-inspector.png");
+    await g3.work.locator('.ng-inspector [data-ng-act="close-sheets"]').click();
+    assert.equal(await g3.work.locator(".ng-inspector").isVisible(), false, "Done button did not close inspector");
     await phone.context.close();
 
 

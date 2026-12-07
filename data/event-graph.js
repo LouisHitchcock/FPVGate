@@ -196,13 +196,16 @@ export function mountEventGraph(root, api) {
       <strong class="ng-name"></strong>
       <span class="ng-badge" aria-live="polite"></span>
       <span class="ng-spacer"></span>
-      ${button("out", "−", ' aria-label="Zoom out"')}${button("in", "+", ' aria-label="Zoom in"')}${button("fit", "Fit")}
-      ${button("arrange", "Tidy")}
-      ${button("reload", "Reload")}${button("apply", "Apply", ' class="ng-primary"')}
+      ${button("out", "−", ' class="ng-tb-zoom" aria-label="Zoom out"')}${button("in", "+", ' class="ng-tb-zoom" aria-label="Zoom in"')}
+      ${button("fit", "Fit")}${button("arrange", "Tidy")}
       ${button("inspector", "Inspector", ' aria-controls="ngInspector"')}
+      ${button("reload", "Reload")}${button("apply", "Apply", ' class="ng-primary"')}
     </div>
     <div class="ng-body">
+      <button type="button" class="ng-backdrop" data-ng-act="close-sheets" aria-label="Close panel"></button>
       <aside class="ng-library" id="ngLibrary" aria-label="Node library">
+        <div class="ng-sheet-head"><span class="ng-sheet-pill" aria-hidden="true"></span><strong>Add to plan</strong>${button("close-sheets", "✕", ' class="ng-sheet-close" aria-label="Close library"')}</div>
+        <div class="ng-lib-grid">
         <h3>Participants &amp; Flow</h3>
         ${button("add-pilots-node", "＋ Pilots", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-pilots)"')}${button("import", "Import pilots…")}${button("build-groups", "Form groups")}${button("add-group", "＋ Group", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-group)"')}
         ${button("add-seeder", "＋ Seeder", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-seeder)"')}
@@ -225,9 +228,11 @@ export function mountEventGraph(root, api) {
         <h3>Run</h3>
         ${button("pick-schedule", "Heat schedule")}${button("pick-heat", "Next heat")}
         <p class="ng-hint">Drag output (right) to input (left), or drop a wire on empty canvas to spawn &amp; connect a new node.</p>
+        </div>
       </aside>
       <div class="ng-view" tabindex="0" role="application" aria-label="Race plan canvas">
         <div class="ng-world"><svg class="ng-wires" aria-hidden="true"></svg><div class="ng-nodes"></div></div>
+        <div class="ng-zoom-fab" aria-label="Canvas zoom">${button("out", "−", ' aria-label="Zoom out"')}${button("in", "+", ' aria-label="Zoom in"')}</div>
       </div>
       <aside class="ng-inspector" id="ngInspector" aria-label="Inspector"></aside>
     </div>
@@ -1184,13 +1189,13 @@ export function mountEventGraph(root, api) {
     shell.classList.toggle("ng-inspector-open", inspectorOpen);
     shell.classList.toggle("ng-readonly", !canEdit());
     shell.classList.toggle("ng-no-arrange", !canArrange());
-    find('[data-ng-act="library"]').setAttribute("aria-expanded", String(libraryOpen));
-    find('[data-ng-act="inspector"]').setAttribute("aria-expanded", String(inspectorOpen));
+    root.querySelectorAll('[data-ng-act="library"]').forEach(el => el.setAttribute("aria-expanded", String(libraryOpen)));
+    root.querySelectorAll('[data-ng-act="inspector"]').forEach(el => el.setAttribute("aria-expanded", String(inspectorOpen)));
     const check = problems();
     graph(check.marks);
     const focused = document.activeElement && inspector.contains(document.activeElement) ? document.activeElement.dataset.ngField : null;
-    inspector.innerHTML = settings();
-    if (!canEdit()) inspector.querySelectorAll("input, textarea, select, button:not([data-pick]):not([data-ng-act=prepare]):not([data-ng-act=run-cutline]):not([data-ng-act=bump-ladder]):not([data-ng-act=add-ace-heat]):not([data-ng-act=queue-heat])").forEach(el => { el.disabled = true; });
+    inspector.innerHTML = `<div class="ng-sheet-head"><span class="ng-sheet-pill" aria-hidden="true"></span><strong>Inspector</strong>${button("close-sheets", "Done", ' class="ng-sheet-close" aria-label="Close inspector"')}</div><div class="ng-inspector-inner">${settings()}</div>`;
+    if (!canEdit()) inspector.querySelectorAll("input, textarea, select, button:not([data-pick]):not([data-ng-act=close-sheets]):not([data-ng-act=prepare]):not([data-ng-act=run-cutline]):not([data-ng-act=bump-ladder]):not([data-ng-act=add-ace-heat]):not([data-ng-act=queue-heat])").forEach(el => { el.disabled = true; });
     if (!canEdit() && !canProgress()) root.querySelectorAll('[data-ng-act="run-cutline"], [data-ng-act="bump-ladder"], [data-ng-act="add-ace-heat"], [data-ng-act="queue-heat"]').forEach(el => { el.disabled = true; });
     if (focused) inspector.querySelector(`[data-ng-field="${focused}"]`)?.focus();
     const seq = heats(), s = focusStep();
@@ -1246,7 +1251,7 @@ export function mountEventGraph(root, api) {
     find('[data-ng-act="apply"]').disabled = !canEdit() || !dirty() || check.errors.length > 0;
     find('[data-ng-act="reload"]').disabled = pending || layoutSaving;
     find('[data-ng-act="arrange"]').disabled = !canArrange();
-    for (const el of find(".ng-library").querySelectorAll("button")) el.disabled = !/^pick-/.test(el.dataset.ngAct) && !canEdit();
+    for (const el of find(".ng-library").querySelectorAll("button")) el.disabled = !/^(pick-|close-sheets)/.test(el.dataset.ngAct) && !canEdit();
     keep();
   }
 
@@ -1254,12 +1259,33 @@ export function mountEventGraph(root, api) {
 
   function transform() { world.style.transform = `translate(${pan.x}px,${pan.y}px) scale(${scale})`; }
   function toWorld(x, y) { const r = view.getBoundingClientRect(); return { x: (x - r.left - pan.x) / scale, y: (y - r.top - pan.y) / scale }; }
-  function fit() {
+  function focusNode(key, targetScale = 0.7) {
+    const cards = [...nodes.children];
+    const target = (key && nodes.querySelector(`[data-ng-node="${key}"]`)) || cards[0];
+    if (!target || !view.clientWidth || !view.clientHeight) return false;
+    scale = Math.max(0.55, Math.min(1.0, targetScale));
+    const anchorY = Math.min(Math.round(view.clientHeight * 0.22), Math.round((view.clientHeight - target.offsetHeight * scale) / 2));
+    pan = {
+      x: Math.round(20 - target.offsetLeft * scale),
+      y: Math.round(Math.max(16, anchorY) - target.offsetTop * scale),
+    };
+    transform(); draw();
+    fitted = true;
+    return true;
+  }
+  function fit(initial = false) {
     const cards = [...nodes.children];
     if (!view.clientWidth || !view.clientHeight || !cards.length) return;
     const minX = Math.min(...cards.map(c => c.offsetLeft)), minY = Math.min(...cards.map(c => c.offsetTop));
     const w = Math.max(...cards.map(c => c.offsetLeft + c.offsetWidth)) - minX, h = Math.max(...cards.map(c => c.offsetTop + c.offsetHeight)) - minY;
-    scale = Math.max(0.2, Math.min(1.1, (view.clientWidth - 40) / w, (view.clientHeight - 40) / h));
+    const fullScale = Math.max(0.2, Math.min(1.1, (view.clientWidth - 40) / w, (view.clientHeight - 40) / h));
+    if (narrow() && fullScale < 0.52 && (initial || scale <= fullScale + 0.06)) {
+      const anchorKey = (draft.active?.groupId && "group-" + draft.active.groupId)
+        || (draft.groups[0] && "group-" + draft.groups[0].id)
+        || selected;
+      if (focusNode(anchorKey, 0.7)) return;
+    }
+    scale = fullScale;
     pan = { x: (view.clientWidth - w * scale) / 2 - minX * scale, y: (view.clientHeight - h * scale) / 2 - minY * scale };
     transform(); draw();
     fitted = true;
@@ -1273,7 +1299,8 @@ export function mountEventGraph(root, api) {
   }
   function sizeToTab() {
     const top = root.getBoundingClientRect().top;
-    root.style.height = Math.max(420, window.innerHeight - Math.max(0, top) - 8) + "px";
+    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    root.style.height = Math.max(380, Math.round(vh - Math.max(0, top) - 8)) + "px";
   }
 
   // ---- editing & wiring ---------------------------------------------------------------------
@@ -1578,7 +1605,7 @@ export function mountEventGraph(root, api) {
       selected = "block-" + oqBlk.id;
       message = "Loaded Open Qualifier (ZippyQ) template.";
     }
-    requestAnimationFrame(fit);
+    requestAnimationFrame(() => fit(true));
   }
 
   // ---- pointer and touch --------------------------------------------------------------------
@@ -1684,9 +1711,10 @@ export function mountEventGraph(root, api) {
   // ---- commands -----------------------------------------------------------------------------
 
   async function command(action, el) {
+    if (action === "close-sheets") { libraryOpen = false; inspectorOpen = false; refresh(); return; }
     if (action === "library") { libraryOpen = !libraryOpen; if (libraryOpen && narrow()) inspectorOpen = false; refresh(); return; }
     if (action === "inspector") { inspectorOpen = !inspectorOpen; if (inspectorOpen && narrow()) libraryOpen = false; refresh(); return; }
-    if (action === "fit") { fit(); return; }
+    if (action === "fit") { fit(false); return; }
     if (action === "in" || action === "out") { const r = view.getBoundingClientRect(); zoom(action === "in" ? 1.25 : 0.8, r.left + r.width / 2, r.top + r.height / 2); draw(); return; }
     if (action === "pick-schedule") { pick("schedule"); return; }
     if (action === "pick-heat" || action === "results") { step = action === "pick-heat" ? null : focusStep(); inspectorOpen = true; pick("heat"); if (action === "results") inspector.querySelector(".ng-results")?.scrollIntoView({ block: "nearest" }); return; }
@@ -1798,14 +1826,32 @@ export function mountEventGraph(root, api) {
         draft.groups.forEach(g => { g.pilotIds = g.pilotIds.filter(id => id !== pid); delete g.overrides?.[pid]; });
       }
     });
-    if (ok !== false) { if (narrow() && /^(add|tpl)-/.test(action)) libraryOpen = false; refresh(); }
+    if (ok !== false) {
+      if (narrow() && (/^(add|tpl)-/.test(action) || action === "import" || action === "build-groups")) libraryOpen = false;
+      refresh();
+      if (narrow() && /^add-/.test(action) && selected) focusNode(selected, Math.max(scale, 0.7));
+      if (narrow() && /^tpl-/.test(action)) fit(true);
+    }
   }
 
   // ---- DOM events ---------------------------------------------------------------------------
 
+  root.addEventListener("pointerdown", e => {
+    if (e.target.closest(".ng-backdrop")) {
+      e.preventDefault();
+      libraryOpen = false;
+      inspectorOpen = false;
+      refresh();
+    }
+  });
+
   root.addEventListener("click", e => {
     const el = e.target.closest("button");
     if (!el || el.disabled) return;
+    if (el.classList.contains("ng-backdrop")) {
+      if (e.detail === 0) void command("close-sheets", el);
+      return;
+    }
     if (el.dataset.ngDrop !== undefined && dropMenu) {
       const idx = +el.dataset.ngDrop, item = dropMenu.items[idx], src = dropMenu.source, pos = dropMenu.world;
       if (item && edit(() => {
@@ -1929,11 +1975,12 @@ export function mountEventGraph(root, api) {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
       if (!sized && root.clientWidth > 0) { sized = true; libraryOpen = root.clientWidth > NARROW; inspectorOpen = root.clientWidth > NARROW; refresh(); }
-      sizeToTab(); if (!fitted) fit(); else draw();
+      sizeToTab(); if (!fitted) fit(true); else draw();
     });
   });
   observer.observe(view);
   window.addEventListener("resize", sizeToTab);
+  window.visualViewport?.addEventListener("resize", sizeToTab);
   sizeToTab();
   refresh();
   transform();
@@ -1950,6 +1997,7 @@ export function mountEventGraph(root, api) {
       observer.disconnect();
       themeObserver.disconnect();
       window.removeEventListener("resize", sizeToTab);
+      window.visualViewport?.removeEventListener("resize", sizeToTab);
       cancelAnimationFrame(frame);
       root.replaceChildren();
     },

@@ -41,7 +41,7 @@
 .ng-work button {
   margin: 0; font-size: inherit; font-weight: 600; line-height: 1.25; color: var(--ng-text);
   background: var(--ng-btn); border: 1px solid transparent; border-radius: 6px; padding: 5px 10px;
-  cursor: pointer; min-height: 30px; transition: border-color .15s ease, background-color .15s ease, color .15s ease;
+  cursor: pointer; min-height: 30px; touch-action: manipulation; transition: border-color .15s ease, background-color .15s ease, color .15s ease;
 }
 .ng-work button:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--ng-accent) 45%, transparent);
@@ -335,17 +335,112 @@
 .ng-status.ng-error { color: var(--ng-err); font-weight: 600; }
 .ng-no-arrange .ng-card { cursor: default; }
 
+/* Desktop defaults for mobile-only helpers */
+.ng-lib-grid, .ng-inspector-inner { display: contents; }
+.ng-sheet-head, .ng-backdrop, .ng-zoom-fab { display: none; }
+
 @media (max-width: 720px) {
-  .ng-root { font-size: 14px; }
-  .ng-body, .ng-library-open .ng-body, .ng-inspector-open .ng-body, .ng-library-open.ng-inspector-open .ng-body { grid-template-columns: minmax(0, 1fr); }
+  .ng-root { font-size: 14px; min-height: 380px; }
+  .ng-work { border-radius: 6px; }
+
+  /* Two crisp toolbar rows via flex order + spacer break: Title/Status/Apply top, nav below */
+  .ng-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; padding: 8px; }
+  .ng-toolbar .ng-name { order: 1; flex: 1 1 0; min-width: 0; max-width: none; font-size: 14px; }
+  .ng-toolbar .ng-badge { order: 2; flex: 0 0 auto; font-size: 10px; padding: 2px 7px; }
+  .ng-toolbar [data-ng-act="reload"] { order: 3; flex: 0 0 auto; padding: 5px 10px; font-size: 12px; min-height: 32px; }
+  .ng-toolbar [data-ng-act="apply"] { order: 4; flex: 0 0 auto; padding: 5px 10px; font-size: 12px; min-height: 32px; }
+  .ng-toolbar .ng-spacer { order: 5; flex: 0 0 100%; height: 0; }
+  .ng-toolbar [data-ng-act="library"] { order: 6; flex: 1 1 0; min-height: 34px; padding: 5px 10px; font-size: 12px; text-align: center; }
+  .ng-toolbar [data-ng-act="inspector"] { order: 7; flex: 1 1 0; min-height: 34px; padding: 5px 10px; font-size: 12px; text-align: center; }
+  .ng-toolbar [data-ng-act="arrange"] { order: 8; flex: 0 0 auto; min-height: 34px; padding: 5px 10px; font-size: 12px; }
+  .ng-toolbar [data-ng-act="fit"] { order: 9; flex: 0 0 auto; min-height: 34px; padding: 5px 10px; font-size: 12px; }
+  .ng-toolbar .ng-tb-zoom { display: none; }
+  .ng-toolbar [aria-expanded="true"] { background: color-mix(in srgb, var(--ng-accent) 22%, var(--ng-card)); color: var(--ng-text); }
+
+  /* Full-bleed canvas with slide-up sheets and dimmed backdrop */
+  .ng-body, .ng-library-open .ng-body, .ng-inspector-open .ng-body, .ng-library-open.ng-inspector-open .ng-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .ng-view { grid-column: 1; grid-row: 1; }
-  .ng-library, .ng-inspector { position: absolute; z-index: 3; box-shadow: var(--ng-shadow-lg); }
-  .ng-library { left: 0; top: 0; bottom: 0; width: 204px; }
-  .ng-inspector { left: 0; right: 0; bottom: 0; max-height: 58%; border-left: 0; border-top: 1px solid var(--ng-line); }
-  .ng-toolbar { gap: 4px; }
-  .ng-toolbar [data-ng-act="arrange"], .ng-toolbar [data-ng-act="out"], .ng-toolbar [data-ng-act="in"] { display: none; }
-  .ng-name { flex-basis: 100%; order: -1; }
+
+  .ng-work .ng-backdrop {
+    position: absolute; inset: 0; z-index: 3; border: 0; border-radius: 0; padding: 0; margin: 0;
+    background: rgba(0, 0, 0, .5); backdrop-filter: blur(2px); cursor: default; min-height: 0;
+  }
+  .ng-work .ng-backdrop:hover:not(:disabled) { background: rgba(0, 0, 0, .5); border-color: transparent; }
+  .ng-library-open .ng-backdrop, .ng-inspector-open .ng-backdrop { display: block; }
+
+  .ng-library, .ng-inspector {
+    position: absolute; left: 0; right: 0; bottom: 0; top: auto; z-index: 4;
+    border: 0; border-top: 1px solid var(--ng-line); border-radius: 14px 14px 0 0;
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, .48);
+    max-height: 74%; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    padding: 0;
+  }
+  .ng-library-open .ng-library, .ng-inspector-open .ng-inspector { padding: 0; }
+
+  /* Sticky sheet header with drag pill and Done/Close button */
+  .ng-sheet-head {
+    position: sticky; top: 0; z-index: 2;
+    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px;
+    padding: 8px 12px 9px; background: var(--ng-panel);
+    border-bottom: 1px solid var(--ng-line); border-radius: 14px 14px 0 0;
+  }
+  .ng-sheet-pill {
+    grid-column: 1 / -1; justify-self: center;
+    width: 34px; height: 4px; border-radius: 999px; margin-bottom: 2px;
+    background: color-mix(in srgb, var(--ng-text) 24%, transparent);
+  }
+  .ng-sheet-head strong { font-size: 13px; font-weight: 700; color: var(--ng-text); }
+  .ng-work .ng-sheet-close {
+    min-height: 30px; padding: 4px 10px; font-size: 12px; font-weight: 600;
+    background: color-mix(in srgb, var(--ng-accent) 16%, var(--ng-card)); color: var(--ng-text);
+  }
+
+  /* Two-column touch grid in mobile Library sheet */
+  .ng-lib-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+    padding: 10px 12px 16px;
+  }
+  .ng-lib-grid h3, .ng-lib-grid .ng-hint, .ng-lib-grid button.ng-lib-tpl { grid-column: 1 / -1; }
+  .ng-library h3 { margin: 8px 2px 2px; }
+  .ng-library button { margin: 0; min-height: 38px; padding: 7px 10px; font-size: 13px; }
+
+  /* Touch-friendly mobile Inspector sheet (16px inputs prevent iOS zoom) */
+  .ng-inspector-inner { display: block; padding: 10px 12px 18px; }
+  .ng-inspector h3 { font-size: 15px; margin-bottom: 8px; }
+  .ng-inspector input:not([type="checkbox"]), .ng-inspector select, .ng-inspector textarea {
+    font-size: 16px; min-height: 40px; padding: 8px 10px;
+  }
+  .ng-inspector button { min-height: 38px; }
+  .ng-seat { padding: 6px 8px; gap: 8px; }
+  .ng-seat select { width: 128px; font-size: 13px; min-height: 34px; padding: 4px 6px; }
+
+  /* Floating canvas zoom controls in bottom-right */
+  .ng-zoom-fab {
+    position: absolute; right: 10px; bottom: 10px; z-index: 2;
+    display: flex; flex-direction: column; gap: 4px; padding: 4px;
+    background: color-mix(in srgb, var(--ng-panel) 88%, transparent);
+    backdrop-filter: blur(6px); border: 1px solid var(--ng-line); border-radius: 10px;
+    box-shadow: var(--ng-shadow-lg);
+  }
+  .ng-work .ng-zoom-fab button {
+    width: 36px; height: 36px; min-height: 36px; padding: 0; font-size: 18px; line-height: 1;
+    display: grid; place-items: center; border-radius: 7px;
+  }
+
+  /* Bigger touch ports on mobile */
   .ng-work .ng-port { width: 18px; height: 18px; }
   .ng-out { right: -10px; } .ng-in { left: -10px; }
-  .ng-port::before { inset: -11px; }
+  .ng-port::before { inset: -12px; }
+
+  /* Compact, high-signal mobile footer */
+  .ng-foot { padding: 6px 8px; }
+  .ng-preview-head { gap: 6px; }
+  .ng-preview-head h3 { display: none; }
+  .ng-count { font-size: 11px; }
+  .ng-live-now { font-size: 10px; padding: 2px 8px; }
+  .ng-preview { padding: 5px 2px 2px; gap: 4px; -webkit-overflow-scrolling: touch; }
+  .ng-work .ng-chip { padding: 4px 8px; font-size: 12px; min-height: 28px; }
+  .ng-status { font-size: 11px; line-height: 1.3; margin: 2px 0 0; min-height: 0; }
 }

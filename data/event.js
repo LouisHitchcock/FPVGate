@@ -1266,7 +1266,18 @@ const RaceEvent = (() => {
     host.replaceChildren(root);
     graphHost = root;
     try {
-      const { mountEventGraph } = await import("./event-graph.js");
+      const cssReady = (() => {
+        let link = document.querySelector("link[data-node-graph]");
+        if (link) return link.sheet ? Promise.resolve() : new Promise(r => { link.addEventListener("load", r, { once: true }); setTimeout(r, 1500); });
+        link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = "event-graph.css";
+        link.dataset.nodeGraph = "";
+        const p = new Promise(r => { link.addEventListener("load", r, { once: true }); link.addEventListener("error", r, { once: true }); setTimeout(r, 1500); });
+        document.head.append(link);
+        return p;
+      })();
+      const [{ mountEventGraph }] = await Promise.all([import("./event-graph.js"), cssReady]);
       if (graphHost === root) graphController = mountEventGraph(root, graphApi());
     } catch (error) {
       if (graphHost !== root) return;
