@@ -22,7 +22,7 @@ async function page(server = initial(), preference) {
     renderUnifiedRaceView: jest.fn(), updateMaxLaps: jest.fn(), updateMaxHeatTime: jest.fn(), updateMinLap: jest.fn(),
     fetch: jest.fn(async (url, options) => {
       if (url.startsWith('/races/downloadOne')) return response(history);
-      if (!options) return response(server);
+      if (!options || !options.method || options.method === 'GET') return response(server);
       const body = JSON.parse(options.body);
       if (body.gateRevision !== server.gateRevision) return response({ error: 'Event changed on the gate' }, 409);
       server = { ...body, gateRevision: server.gateRevision + 1 };
