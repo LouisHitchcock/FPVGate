@@ -93,3 +93,4 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal input[type=checkbox][role=switch]{outline-offset:4px}
 #settingsModal #voicePackStatus{font-size:13px!important;line-height:1.5;margin:8px 0}
 @media(max-width:800px){#settingsModal .cfg-row>.cfg-row-help{grid-column:1/-1}}
+#settingsModal .cfg-group>:is(#eventDirectorPreferences,#c5FwSection)>h3{display:none}

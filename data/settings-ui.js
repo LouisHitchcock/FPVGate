@@ -11,7 +11,7 @@ const SettingsUI = (() => {
     ['maintenance','maintenance','Firmware & backup','Maintenance'], ['diagnostics','diagnostics','Diagnostics','Maintenance']
   ];
   const aliases = { webhooks:'led', race:'general', hardware:'system', connections:'wifi', lighting:'led', display:'osd' };
-  let modal, content, categorySelect, status, previousFocus, active = 'general', timer;
+  let modal, content, categorySelect, status, previousFocus, active = 'general', timer, c5El, c5Group;
   const proxies = [];
   let saveSequence=0;
   const tr = (key, fallback) => {
@@ -140,6 +140,7 @@ const SettingsUI = (() => {
     });
     const voice = $('settingsVoiceEnabled');
     if (voice && document.activeElement !== voice && typeof audioEnabled !== 'undefined') voice.checked = audioEnabled;
+    if (c5Group && c5El) c5Group.hidden = c5El.style.display === 'none';
   }
   function setupVoice() {
     const enable = $('EnableAudioButton'), disable = $('DisableAudioButton');
@@ -209,9 +210,10 @@ const SettingsUI = (() => {
     const pages={};sections.forEach(([id,key,label])=>{const page=element('div','settings-section');page.id='settings-'+id;if(id==='general')page.classList.add('active');const heading=text(element('h2'),key,label);heading.tabIndex=-1;page.append(heading);pages[id]=page;content.append(page);});
 
     const countdown=row('raceCountdownMode'),eventMode=row('eventMode'),volume=row('beepVolume');
-    const prefs=$('eventDirectorPreferences');prefs.remove();
+    const stripInnerHeading=el=>el?.querySelector(':scope > h3')?.remove();
+    const prefs=$('eventDirectorPreferences');prefs.remove();stripInnerHeading(prefs);
     const appearance=block(source.system,'settings.system.appearance');
-    const c5=$('c5FwSection');c5.remove();
+    const c5=$('c5FwSection');c5El=c5;c5.remove();stripInnerHeading(c5);
     const gateFirmware=block(source.system,'settings.firmware.title');
     const wifiActions=source.wifi.querySelector('button[onclick="applyWiFiSettings()"]')?.parentElement;
     const wifiNote=wifiActions?.nextElementSibling;
@@ -255,7 +257,7 @@ const SettingsUI = (() => {
     add(pages.ui,'Event Director','eventDisplay',[prefs]);
     add(pages.osd,'Broadcast overlays','overlays',contents(source.osd));
     add(pages.maintenance,'Gate firmware','firmware',gateFirmware);
-    add(pages.maintenance,'C5 receiver firmware','c5Firmware',[c5]);
+    c5Group=add(pages.maintenance,'C5 receiver firmware','c5Firmware',[c5]);
     add(pages.maintenance,'Configuration backup','backup',backup);
     add(pages.diagnostics,'Diagnostics','diagnostics',contents(source.diagnostics));
 
@@ -306,7 +308,7 @@ const SettingsUI = (() => {
       }catch(error){if(sequence===saveSequence)notice(error.message,true);throw error;}
     };
     modal.addEventListener('keydown',event=>{if(hasOtherDialog())return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeSettingsModal();}else if(event.key==='Tab'){const items=focusables(),first=items[0],last=items.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}},true);
-    new MutationObserver(()=>enhanceRows(modal)).observe(prefs,{childList:true,subtree:true});
+    new MutationObserver(()=>{stripInnerHeading(prefs);enhanceRows(modal);}).observe(prefs,{childList:true,subtree:true});
     new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:['style','data-theme']});
     timer=setInterval(()=>{if(modal.classList.contains('active'))sync();},300);
     theme();sync();switchSettingsSection(null,'general');
