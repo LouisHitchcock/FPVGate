@@ -1132,6 +1132,7 @@ const RaceEvent = (() => {
   function graphApi() {
     return {
       event: copyEvent(doc), version: graphVersion(), locked: graphLock(), running: raceRunning ? "Stop and save the race before editing the event." : "",
+      canProgress: !conflict && !raceRunning && !doc.active && !pendingReview(),
       kept: graphDraft, keep: value => { graphDraft = value; },
       channelOptions, sequence, importPilots, channelName: freq => freq ? chName(freq) : "",
       hasRaces: groupId => doc.races.some(race => race.groupId === groupId),
@@ -1143,6 +1144,8 @@ const RaceEvent = (() => {
         }
       },
       buildGroups: event => buildGroups(event, false),
+      assignChannels: event => assignChannels(event),
+      bands: () => bands(),
       resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
       reload: async () => (await load({ force: true })) ? "" : (loadError || "Could not reload the event from the gate."),
       async apply(draft, version) {
@@ -1152,7 +1155,7 @@ const RaceEvent = (() => {
         if (saving || loading) return "The event is syncing. Apply again after it finishes.";
         const original = doc;
         const updated = { ...doc, schedule: { ...doc.schedule, blocks: draft.schedule.blocks } };
-        for (const key of ["pilots", "groups", "formats", "nextId", "graphLayout", "name", "groupSize", "band", "seed"]) {
+        for (const key of ["pilots", "groups", "formats", "nextId", "graphLayout", "graphFlow", "name", "groupSize", "band", "seed"]) {
           if (key in draft) updated[key] = draft[key];
         }
         doc = copyEvent(updated);
@@ -1166,6 +1169,42 @@ const RaceEvent = (() => {
           }
           render();
           return conflict ? "Another browser changed the event. Reload from gate to discard the draft and inspect its plan." : error.message;
+        }
+        render();
+        return "";
+      },
+      async progress(nextDraft, version) {
+        if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate first.";
+        if (raceRunning || doc.active || pendingReview()) return "Finish or clear the active heat before advancing the bracket.";
+        if (saving || loading) return "The event is syncing. Try again in a moment.";
+        const original = doc;
+        const updated = copyEvent(doc);
+        const recordedSteps = new Set(doc.races.filter(r => r.step != null).map(r => r.step));
+        const oldSeq = sequence(doc.schedule.blocks, doc);
+        const newSeq = sequence(nextDraft.schedule.blocks, nextDraft);
+        for (const s of recordedSteps) {
+          if (oldSeq[s] !== newSeq[s]) return "Cannot shift already-recorded heats.";
+        }
+        updated.schedule.blocks = nextDraft.schedule.blocks;
+        const racedGroups = new Set(doc.races.map(r => r.groupId));
+        for (const g of updated.groups) {
+          if (racedGroups.has(g.id)) continue;
+          const ng = nextDraft.groups.find(x => x.id === g.id);
+          if (ng) { g.pilotIds = ng.pilotIds; g.overrides = ng.overrides || {}; }
+        }
+        for (const p of updated.pilots) {
+          const np = nextDraft.pilots.find(x => x.id === p.id);
+          if (np && np.freq) p.freq = np.freq;
+        }
+        if ("graphFlow" in nextDraft) updated.graphFlow = nextDraft.graphFlow;
+        doc = copyEvent(updated);
+        const applied = doc, originalVersion = editVersion;
+        save();
+        try { await flush(); }
+        catch (error) {
+          if (doc === applied && editVersion === originalVersion + 1) { doc = original; editVersion = originalVersion; }
+          render();
+          return conflict ? "Another browser changed the event. Reload from gate." : error.message;
         }
         render();
         return "";

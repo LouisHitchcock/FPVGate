@@ -1,25 +1,111 @@
-﻿// Node Editor: a node-based workspace for the Event Director document.
+// Node Editor: a node-based workspace for the Event Director document.
 //
-// The graph is a projection of the one event stored on the gate:
-//   Pilot roster ─▶ Group.pilots          (membership is edited in the inspector)
-//   Format       ─▶ Group.format          group.formatId
-//   Group        ─▶ Block.input[i]        block.groupIds[i]  (input order = race order)
-//   Block        ─▶ Schedule.input[i]     schedule.blocks[i] (input order = block order)
-//   Schedule     ─▶ Heat                  the heat selected in the preview
-// Node positions are stored in event.graphLayout and never affect race order.
-// Every edit changes a private draft; Apply writes it with the gate revision
-// check, and a draft whose base revision has moved on can only be reloaded.
+// The graph is a projection of the one event stored on the gate plus optional
+// graph-flow helpers (Seeders, Cutlines, and stage metadata in event.graphFlow):
+//   Pilot roster ─▶ [Seeder] ─▶ Group.pilots
+//   Format       ─▶ Group.format             (group.formatId)
+//   Group        ─▶ Block/Stage.input[i]     (block.groupIds[i], input order = race order)
+//   Block/Stage  ─▶ [Cutline] ─▶ Next Groups / Seeders (Advance & Drop outputs)
+//   Block/Stage  ─▶ Schedule.input[i]        (schedule.blocks[i])
+//   Schedule     ─▶ Heat                     (the heat selected in the preview)
+// Node positions live in event.graphLayout and extra flow helpers in event.graphFlow
+// (both preserved verbatim by the gate with zero ESP32 Budget RAM overhead).
 
 const clone = value => JSON.parse(JSON.stringify(value));
 const esc = value => String(value ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const idOf = key => Number(String(key).split("-")[1]);
-const kindOf = key => String(key).split("-")[0];
-const MAX_HEATS = 240, SLOTS = 8, NARROW = 720;
+const baseKey = key => String(key || "").split(":")[0];
+const branchOf = key => String(key || "").split(":")[1] || "";
+const idOf = key => Number(baseKey(key).split("-")[1]);
+const kindOf = key => baseKey(key).split("-")[0];
+const MAX_HEATS = 240, SLOTS = 8, NARROW = 720, ELO_START = 1500, ELO_K = 32;
 const COL = { roster: 0, format: 0, group: 260, block: 540, schedule: 820, heat: 1080 };
+const POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
+
+const WIN_MODES = {
+  first_to: "First to lap limit",
+  most_laps: "Most laps, fastest time",
+  fastest_consecutive: "Fastest 3 consecutive",
+  fastest_lap: "Fastest single lap",
+};
+const WIN_SHORT = {
+  first_to: "First to laps",
+  most_laps: "Most laps",
+  fastest_consecutive: "Best 3 consec",
+  fastest_lap: "Fastest lap",
+};
+const METRICS = {
+  best3: "Best 3 consecutive",
+  best2: "Best 2 consecutive",
+  best: "Fastest single lap",
+  most_laps: "Most laps / total time",
+  points: "Heat points (10-8-6…)",
+  elo: "Elo rating",
+};
+const SEED_METHODS = {
+  snake: "Snake seeding (balanced)",
+  roster: "Roster order",
+  random: "Random shuffle",
+  best3: "Best 3 consecutive (tiered)",
+  best: "Fastest lap (tiered)",
+  elo: "Elo rating (tiered)",
+};
+const FORMAT_PRESETS = {
+  qual:     { name: "Qualifier · 2m", maxLaps: 0, timeLimitS: 120, minLapS: 3, countdown: 0, win: "fastest_consecutive" },
+  race:     { name: "Race · 3 laps",  maxLaps: 3, timeLimitS: 0,   minLapS: 3, countdown: 1, win: "first_to" },
+  finals:   { name: "Finals · 5 laps", maxLaps: 5, timeLimitS: 0,  minLapS: 3, countdown: 1, win: "first_to" },
+  practice: { name: "Practice · 2m",  maxLaps: 0, timeLimitS: 120, minLapS: 3, countdown: 0, win: "fastest_lap" },
+};
+const STAGES = {
+  rotate:         { label: "Rotation",       badge: "ROTATION",      kind: "rotate", times: 3, css: "rotate",   accent: "var(--ng-block)" },
+  each:           { label: "Repeat",         badge: "REPEAT",        kind: "each",   times: 3, css: "each",     accent: "var(--ng-block)" },
+  qualifying:     { label: "Qualifier",      badge: "QUALIFIER",     kind: "rotate", times: 3, css: "qual",     accent: "var(--ng-qual)" },
+  open_qualifier: { label: "Open Qualifier", badge: "OPEN QUAL",     kind: "each",   times: 3, css: "openqual", accent: "var(--ng-openqual)" },
+  single_elim:    { label: "Single Elim",    badge: "SINGLE ELIM",   kind: "rotate", times: 1, css: "elim",     accent: "var(--ng-elim)" },
+  double_elim:    { label: "Double Elim",    badge: "DOUBLE ELIM",   kind: "rotate", times: 1, css: "elim",     accent: "var(--ng-elim)" },
+  ladder_mains:   { label: "Ladder Mains",   badge: "LADDER MAINS",  kind: "each",   times: 1, css: "ladder",   accent: "var(--ng-ladder)" },
+  chase_the_ace:  { label: "Chase the Ace",  badge: "CHASE THE ACE", kind: "each",   times: 3, css: "ace",      accent: "var(--ng-ace)" },
+};
 
 const button = (act, text, extra = "") => `<button type="button" data-ng-act="${act}"${extra}>${text}</button>`;
-const blockLabel = b => `${b.kind === "each" ? "Repeat" : "Rotation"} × ${b.times}`;
+const fmtMs = ms => ms == null ? "–" : (ms / 1000).toFixed(2) + "s";
+const asc = (a, b) => a == null ? (b == null ? 0 : 1) : b == null ? -1 : a - b;
+
+function bestLap(laps) {
+  const valid = (laps || []).slice(1);
+  return valid.length ? Math.min(...valid) : null;
+}
+function bestConsec(laps, n) {
+  const valid = (laps || []).slice(1);
+  if (valid.length < n) return null;
+  let sum = valid.slice(0, n).reduce((s, t) => s + t, 0), best = sum;
+  for (let i = n; i < valid.length; i++) {
+    sum += valid[i] - valid[i - n];
+    best = Math.min(best, sum);
+  }
+  return best;
+}
+function raceRow(pilotId, laps, fmt) {
+  const lapCount = Math.max(0, (laps || []).length - 1);
+  const target = fmt && fmt.maxLaps > 0 ? fmt.maxLaps : 0;
+  return {
+    pilotId, lapCount,
+    total: (laps || []).reduce((s, t) => s + t, 0),
+    toTarget: target && lapCount >= target ? laps.slice(0, target + 1).reduce((s, t) => s + t, 0) : null,
+    best: bestLap(laps),
+    best2: bestConsec(laps, 2),
+    best3: bestConsec(laps, 3),
+  };
+}
+function byLaps(a, b) { return b.lapCount - a.lapCount || a.total - b.total; }
+function compareWin(win) {
+  switch (win) {
+    case "first_to": return (a, b) => asc(a.toTarget, b.toTarget) || byLaps(a, b);
+    case "fastest_lap": return (a, b) => asc(a.best, b.best) || byLaps(a, b);
+    case "fastest_consecutive": return (a, b) => asc(a.best3, b.best3) || byLaps(a, b);
+    default: return byLaps;
+  }
+}
 
 export function mountEventGraph(root, api) {
   if (!document.querySelector("link[data-node-graph]")) {
@@ -34,16 +120,15 @@ export function mountEventGraph(root, api) {
   function reset(keep) {
     baseline = clone(api.event);
     version = api.version;
-    // A draft kept from an earlier visit survives an Experience switch as
-    // long as the gate event it was based on has not changed.
     draft = keep && keep.version === version ? clone(keep.draft) : clone(baseline);
   }
   reset(api.kept);
 
   let selected = "schedule", step = null, pending = false, message = "";
   let scale = 1, pan = { x: 24, y: 24 }, fitted = false, frame = 0;
-  let gesture = null, pinch = null;
+  let gesture = null, pinch = null, dropMenu = null;
   const pointers = new Map();
+  let sized = root.clientWidth > 0;
   let libraryOpen = root.clientWidth > NARROW, inspectorOpen = root.clientWidth > NARROW;
 
   root.classList.add("ng-root");
@@ -60,13 +145,28 @@ export function mountEventGraph(root, api) {
     </div>
     <div class="ng-body">
       <aside class="ng-library" id="ngLibrary" aria-label="Node library">
-        <h3>Participants</h3>
+        <h3>Participants &amp; Flow</h3>
         ${button("add-pilots-node", "＋ Pilots")}${button("import", "Import pilots…")}${button("build-groups", "Form groups")}${button("add-group", "＋ Group")}
+        ${button("add-seeder", "＋ Seeder", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-seeder)"')}
+        ${button("add-cutline", "＋ Cutline / Advance", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-cutline)"')}
         <h3>Race plan</h3>
-        ${button("add-format", "＋ Format")}${button("add-rotate", "＋ Rotation")}${button("add-each", "＋ Repeat")}
+        ${button("add-format", "＋ Format", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-format)"')}
+        ${button("add-qualifying", "＋ Qualifier", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-qual)"')}
+        ${button("add-open_qualifier", "＋ Open Qual (ZippyQ)", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-openqual)"')}
+        ${button("add-single_elim", "＋ Single Elim", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-elim)"')}
+        ${button("add-double_elim", "＋ Double Elim", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-elim)"')}
+        ${button("add-ladder_mains", "＋ Ladder Mains", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-ladder)"')}
+        ${button("add-chase_the_ace", "＋ Chase the Ace", ' class="ng-lib-stage" style="--ng-lib-accent:var(--ng-ace)"')}
+        ${button("add-rotate", "＋ Rotation")}${button("add-each", "＋ Repeat")}
+        <h3>Templates</h3>
+        ${button("tpl-qual-finals", "Qualifying → Finals", ' class="ng-lib-tpl"')}
+        ${button("tpl-double-elim", "Qual → Double Elim", ' class="ng-lib-tpl"')}
+        ${button("tpl-ladder-mains", "Ladder Mains (C→B→A)", ' class="ng-lib-tpl"')}
+        ${button("tpl-single-elim", "Single Elimination", ' class="ng-lib-tpl"')}
+        ${button("tpl-open-qual", "Open Qual (ZippyQ)", ' class="ng-lib-tpl"')}
         <h3>Run</h3>
         ${button("pick-schedule", "Heat schedule")}${button("pick-heat", "Next heat")}
-        <p class="ng-hint">Drag from an output (right) to an input (left). Drag a connected input away to rewire or disconnect it. Input numbers set race order.</p>
+        <p class="ng-hint">Drag output (right) to input (left), or drop a wire on empty canvas to spawn &amp; connect a new node.</p>
       </aside>
       <div class="ng-view" tabindex="0" role="application" aria-label="Race plan canvas">
         <div class="ng-world"><svg class="ng-wires" aria-hidden="true"></svg><div class="ng-nodes"></div></div>
@@ -84,18 +184,53 @@ export function mountEventGraph(root, api) {
   const shell = find(".ng-work"), view = find(".ng-view"), world = find(".ng-world");
   const nodes = find(".ng-nodes"), wires = find(".ng-wires"), inspector = find(".ng-inspector");
 
+  // ---- read-only accessors (never mutate draft so dirty() stays accurate) -------------------
+
   const group = id => draft.groups.find(g => g.id === id);
   const format = id => draft.formats.find(f => f.id === id);
   const block = id => draft.schedule.blocks.find(b => b.id === id);
   const pilot = id => draft.pilots.find(p => p.id === id);
+  const seeders = () => draft.graphFlow?.seeders || [];
+  const cutlines = () => draft.graphFlow?.cutlines || [];
+  const seeder = id => seeders().find(s => s.id === id);
+  const cutline = id => cutlines().find(c => c.id === id);
+  const stageMeta = b => draft.graphFlow?.stages?.[String(b?.id)] || null;
+  const stageType = b => {
+    const t = stageMeta(b)?.type;
+    return t && STAGES[t] ? t : (b?.kind === "each" ? "each" : "rotate");
+  };
+  const stageDef = b => STAGES[stageType(b)] || STAGES.rotate;
+  const blockLabel = b => {
+    const m = stageMeta(b), t = stageType(b);
+    const title = m?.label?.trim() || (t === "rotate" ? "Rotation" : t === "each" ? "Repeat" : STAGES[t].label);
+    return `${title} × ${b.times}`;
+  };
+
+  function ensureFlow() {
+    draft.graphFlow ||= { seeders: [], cutlines: [], stages: {} };
+    draft.graphFlow.seeders ||= [];
+    draft.graphFlow.cutlines ||= [];
+    draft.graphFlow.stages ||= {};
+    return draft.graphFlow;
+  }
+  function pruneFlow() {
+    const f = draft.graphFlow;
+    if (!f) return;
+    if (!f.seeders?.length && !f.cutlines?.length && !Object.keys(f.stages || {}).length) delete draft.graphFlow;
+  }
+  function ensureStage(b) {
+    const flow = ensureFlow();
+    return (flow.stages[String(b.id)] ||= { type: stageType(b) });
+  }
+
   const dirty = () => !same(draft, baseline);
   const stale = () => api.version !== version;
   const canEdit = () => !pending && !stale() && !api.locked && !api.running;
+  const canProgress = () => !pending && !stale() && !dirty() && !!api.canProgress;
   const narrow = () => root.clientWidth <= NARROW;
   const heats = () => api.sequence(draft.schedule.blocks, draft);
   const keep = () => api.keep?.(dirty() ? { draft: clone(draft), version } : null);
 
-  // Which block and which input produced each heat, mirroring sequence().
   function origins() {
     const out = [];
     for (const b of draft.schedule.blocks) {
@@ -120,6 +255,319 @@ export function mountEventGraph(root, api) {
     return n ? Math.min(draft.schedule.pos || 0, n - 1) : null;
   }
 
+  // ---- pilot-source wiring helpers ----------------------------------------------------------
+
+  function groupPilotSource(gid) {
+    for (const s of seeders()) if (s.targetGroupIds?.includes(gid)) return "seeder-" + s.id;
+    for (const c of cutlines()) {
+      if (c.advanceGroupIds?.includes(gid)) return `cutline-${c.id}:advance`;
+      if (c.dropGroupIds?.includes(gid)) return `cutline-${c.id}:drop`;
+    }
+    return group(gid)?.pilotIds.length ? "roster" : "";
+  }
+  function isFedByCutline(gid) {
+    const src = groupPilotSource(gid);
+    if (kindOf(src) === "cutline") return cutline(idOf(src));
+    if (kindOf(src) === "seeder") {
+      const s = seeder(idOf(src));
+      if (s && kindOf(s.source) === "cutline") return cutline(idOf(s.source));
+    }
+    return null;
+  }
+  function detachGroupPilotSource(gid) {
+    if (!draft.graphFlow) return;
+    for (const s of seeders()) s.targetGroupIds = (s.targetGroupIds || []).filter(id => id !== gid);
+    for (const c of cutlines()) {
+      c.advanceGroupIds = (c.advanceGroupIds || []).filter(id => id !== gid);
+      c.dropGroupIds = (c.dropGroupIds || []).filter(id => id !== gid);
+    }
+  }
+  function attachGroupPilotSource(from, gid) {
+    detachGroupPilotSource(gid);
+    const fk = kindOf(from), fid = idOf(from), br = branchOf(from);
+    if (fk === "seeder" && seeder(fid)) {
+      const s = seeder(fid);
+      s.targetGroupIds ||= [];
+      if (!s.targetGroupIds.includes(gid)) s.targetGroupIds.push(gid);
+      return true;
+    }
+    if (fk === "cutline" && cutline(fid)) {
+      const c = cutline(fid);
+      const list = br === "drop" ? (c.dropGroupIds ||= []) : (c.advanceGroupIds ||= []);
+      if (!list.includes(gid)) list.push(gid);
+      return true;
+    }
+    return fk === "roster";
+  }
+
+  // ---- standings, seeding, cutlines, Ace, Ladder, ZippyQ ------------------------------------
+
+  function raceOrder(race) {
+    const fmt = race.format || format(race.formatId) || draft.formats[0];
+    return (race.results || []).map(x => raceRow(x.pilotId, x.laps, fmt)).sort(compareWin(fmt?.win));
+  }
+  function computeElo(races) {
+    const rating = new Map(draft.pilots.map(p => [p.id, ELO_START]));
+    const sorted = [...races].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    for (const race of sorted) {
+      const order = raceOrder(race).map(r => r.pilotId).filter(id => rating.has(id));
+      if (order.length < 2) continue;
+      const delta = new Map(order.map(id => [id, 0]));
+      for (let i = 0; i < order.length; i++) {
+        for (let j = i + 1; j < order.length; j++) {
+          const a = order[i], b = order[j];
+          const expA = 1 / (1 + 10 ** ((rating.get(b) - rating.get(a)) / 400));
+          const ch = ELO_K * (1 - expA) / (order.length - 1);
+          delta.set(a, delta.get(a) + ch);
+          delta.set(b, delta.get(b) - ch);
+        }
+      }
+      delta.forEach((d, id) => rating.set(id, rating.get(id) + d));
+    }
+    return rating;
+  }
+
+  function sourceGroupIds(source) {
+    const k = kindOf(source), id = idOf(source);
+    if (k === "block") return block(id)?.groupIds.filter(gid => group(gid)) || [];
+    if (k === "group") return group(id) ? [id] : [];
+    return draft.groups.map(g => g.id);
+  }
+  function sourcePilotIds(source, visited = new Set()) {
+    if (!source || visited.has(source)) return [];
+    visited.add(source);
+    const k = kindOf(source), id = idOf(source), br = branchOf(source);
+    if (k === "roster") return draft.pilots.map(p => p.id);
+    if (k === "group") return [...(group(id)?.pilotIds || [])];
+    if (k === "block") {
+      const ids = [], seen = new Set();
+      const add = pid => { if (pilot(pid) && !seen.has(pid)) { seen.add(pid); ids.push(pid); } };
+      for (const gid of sourceGroupIds(source)) {
+        (group(gid)?.pilotIds || []).forEach(add);
+        draft.races.filter(r => r.groupId === gid).forEach(r => (r.results || []).forEach(x => add(x.pilotId)));
+      }
+      return ids;
+    }
+    if (k === "cutline" && cutline(id)) {
+      const split = cutlineSplit(cutline(id), visited);
+      return (br === "drop" ? split.drop : split.advance).map(r => r.pilotId);
+    }
+    return [];
+  }
+
+  function rankSource(source, metric = "best3", visited = new Set()) {
+    const gids = sourceGroupIds(source);
+    const gset = new Set(gids);
+    const races = source && source !== "roster" ? draft.races.filter(r => gset.has(r.groupId)) : draft.races;
+    const baseIds = sourcePilotIds(source, new Set(visited));
+    const pidSet = new Set(baseIds);
+    for (const r of races) for (const x of (r.results || [])) if (pilot(x.pilotId)) pidSet.add(x.pilotId);
+    const pids = [...pidSet];
+    const eloMap = metric === "elo" ? computeElo(draft.races) : null;
+    const stats = new Map(pids.map((pid, idx) => [pid, {
+      pilotId: pid, idx, races: 0, laps: 0, total: 0, best: null, best2: null, best3: null, points: 0, elo: eloMap?.get(pid) ?? ELO_START,
+    }]));
+
+    for (const race of races) {
+      const ordered = raceOrder(race);
+      ordered.forEach((r, pos) => {
+        const s = stats.get(r.pilotId);
+        if (!s) return;
+        s.races++;
+        s.laps += r.lapCount;
+        s.total += r.total;
+        if (r.best != null) s.best = s.best == null ? r.best : Math.min(s.best, r.best);
+        if (r.best2 != null) s.best2 = s.best2 == null ? r.best2 : Math.min(s.best2, r.best2);
+        if (r.best3 != null) s.best3 = s.best3 == null ? r.best3 : Math.min(s.best3, r.best3);
+        s.points += POINTS[pos] || 1;
+      });
+    }
+
+    const rows = [...stats.values()];
+    const hasResults = rows.some(r => r.races > 0);
+    rows.sort((a, b) => {
+      if (metric === "elo") return b.elo - a.elo || a.idx - b.idx;
+      if (a.races === 0 && b.races === 0) return a.idx - b.idx;
+      if (a.races === 0) return 1;
+      if (b.races === 0) return -1;
+      if (metric === "best3") return asc(a.best3, b.best3) || asc(a.best2, b.best2) || asc(a.best, b.best) || b.laps - a.laps;
+      if (metric === "best2") return asc(a.best2, b.best2) || asc(a.best, b.best) || b.laps - a.laps;
+      if (metric === "best") return asc(a.best, b.best) || b.laps - a.laps;
+      if (metric === "points") return b.points - a.points || asc(a.best3, b.best3) || b.laps - a.laps;
+      return b.laps - a.laps || a.total - b.total;
+    });
+    return { rows, hasResults };
+  }
+
+  function metricValue(row, metric) {
+    if (metric === "elo") return Math.round(row.elo) + " Elo";
+    if (!row.races) return "—";
+    if (metric === "best3") return fmtMs(row.best3);
+    if (metric === "best2") return fmtMs(row.best2);
+    if (metric === "best") return fmtMs(row.best);
+    if (metric === "points") return `${row.points} pts`;
+    return `${row.laps}L · ${fmtMs(row.total)}`;
+  }
+
+  function cutlineSplit(c, visited = new Set()) {
+    const { rows, hasResults } = rankSource(c.source || "", c.metric || "best3", visited);
+    const mode = c.mode || "top_n";
+    let advance = [], drop = [];
+    if (mode === "seed_range") {
+      const s = Math.max(1, c.startRank || 1), e = Math.max(s, c.endRank || s + 3);
+      advance = rows.slice(s - 1, e);
+      drop = rows.filter((_, i) => i < s - 1 || i >= e);
+    } else if (mode === "bottom_n") {
+      const n = Math.max(1, c.count || 4);
+      const cut = Math.max(0, rows.length - n);
+      advance = rows.slice(cut);
+      drop = rows.slice(0, cut);
+    } else {
+      const n = Math.max(1, c.count || 4);
+      advance = rows.slice(0, n);
+      drop = rows.slice(n);
+    }
+    return { ranked: rows, advance, drop, hasResults };
+  }
+
+  function cutlineLabel(c) {
+    if (c.mode === "seed_range") return `#${c.startRank || 1}–#${c.endRank || 4}`;
+    if (c.mode === "bottom_n") return `Bottom ${c.count || 4}`;
+    return `Top ${c.count || 4}`;
+  }
+
+  function distributeIntoGroups(pilotIds, targetGroups, mode = "straight") {
+    const groups = targetGroups.filter(Boolean);
+    if (!groups.length) return 0;
+    const buckets = groups.map(() => []);
+    const cap = groups.length * SLOTS;
+    const list = pilotIds.slice(0, cap);
+    if (mode === "snake" && groups.length > 1) {
+      list.forEach((pid, idx) => {
+        const round = Math.floor(idx / groups.length);
+        const slot = idx % groups.length;
+        const gi = round % 2 === 0 ? slot : (groups.length - 1 - slot);
+        if (buckets[gi].length < SLOTS) buckets[gi].push(pid);
+      });
+    } else {
+      const per = Math.min(SLOTS, Math.ceil(list.length / groups.length) || 1);
+      groups.forEach((_, gi) => { buckets[gi] = list.slice(gi * per, (gi + 1) * per); });
+    }
+    groups.forEach((g, gi) => { g.pilotIds = buckets[gi]; g.overrides = {}; });
+    return list.length;
+  }
+
+  function runSeeder(s) {
+    const srcIds = sourcePilotIds(s.source || "roster");
+    if (!srcIds.length) { message = "No pilots available at this seeder's input."; return; }
+    let order = srcIds.slice();
+    const method = s.method || "snake";
+    if (method === "random") {
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+    } else if (method === "best3" || method === "best" || method === "elo") {
+      const { rows } = rankSource(s.source || "roster", method);
+      order = rows.map(r => r.pilotId).filter(id => srcIds.includes(id));
+    } else if (method === "snake") {
+      const { rows, hasResults } = rankSource(s.source || "roster", "best3");
+      if (hasResults) order = rows.map(r => r.pilotId).filter(id => srcIds.includes(id));
+    }
+    let targets = (s.targetGroupIds || []).map(id => group(id)).filter(Boolean);
+    if (!targets.length) {
+      const size = Math.max(1, Math.min(SLOTS, s.groupSize || draft.groupSize || 4));
+      const needed = Math.max(1, Math.ceil(order.length / size));
+      s.targetGroupIds = [];
+      for (let i = 0; i < needed; i++) {
+        const gid = draft.nextId++;
+        const g = { id: gid, name: "Group " + String.fromCharCode(65 + (draft.groups.length % 26)), pilotIds: [], formatId: draft.formats[0]?.id, overrides: {} };
+        draft.groups.push(g);
+        s.targetGroupIds.push(gid);
+        targets.push(g);
+      }
+    }
+    const placed = distributeIntoGroups(order, targets, method === "snake" ? "snake" : "straight");
+    if (s.autoChannels !== false) api.assignChannels?.(draft);
+    message = `Seeded ${placed} pilot${placed === 1 ? "" : "s"} into ${targets.length} group${targets.length === 1 ? "" : "s"} (${method === "snake" ? "snake" : method}).`;
+  }
+
+  function runCutline(c) {
+    const split = cutlineSplit(c);
+    const advGroups = (c.advanceGroupIds || []).map(id => group(id)).filter(Boolean);
+    const dropGroups = (c.dropGroupIds || []).map(id => group(id)).filter(Boolean);
+    if (!advGroups.length && !dropGroups.length) {
+      message = "Wire the Advance or Drop output to a group first.";
+      return;
+    }
+    const mode = c.seeding === "snake" ? "snake" : "straight";
+    const advCount = advGroups.length ? distributeIntoGroups(split.advance.map(r => r.pilotId), advGroups, mode) : 0;
+    const dropCount = dropGroups.length ? distributeIntoGroups(split.drop.map(r => r.pilotId), dropGroups, mode) : 0;
+    api.assignChannels?.(draft);
+    message = `${c.name}: seeded ${advCount} advancing${dropGroups.length ? ` and ${dropCount} lower` : ""} pilot${advCount === 1 ? "" : "s"}${split.hasResults ? " from results" : " (provisional order)"}.`;
+  }
+
+  function aceSummary(b) {
+    const m = stageMeta(b) || {};
+    const target = Math.max(1, Math.min(5, m.aceWinsRequired || 2));
+    const gset = new Set(b.groupIds);
+    const races = draft.races.filter(r => gset.has(r.groupId)).sort((a, b2) => (a.step ?? 999) - (b2.step ?? 999) || (a.timestamp || 0) - (b2.timestamp || 0));
+    const counts = new Map();
+    const firstGroup = group(b.groupIds[0]);
+    const advPilot = m.winnersAdvantageAce && firstGroup?.pilotIds[0] ? firstGroup.pilotIds[0] : null;
+    if (advPilot) counts.set(advPilot, 1);
+    for (const gid of b.groupIds) (group(gid)?.pilotIds || []).forEach(pid => { if (!counts.has(pid)) counts.set(pid, 0); });
+    for (const r of races) {
+      const winner = raceOrder(r)[0]?.pilotId;
+      if (winner) counts.set(winner, (counts.get(winner) || 0) + 1);
+    }
+    const rows = [...counts.entries()].map(([pilotId, aces]) => ({
+      pilotId, name: pilot(pilotId)?.name || "?", aces, advantage: pilotId === advPilot,
+    })).sort((a, b2) => b2.aces - a.aces);
+    const winner = rows.find(r => r.aces >= target) || null;
+    return { target, rows, winner, heatsRun: races.length };
+  }
+
+  function openQualSummary(b) {
+    const m = stageMeta(b) || {};
+    const maxPacks = Math.max(1, Math.min(20, m.maxPacks || 3));
+    const gset = new Set(b.groupIds);
+    const packs = new Map();
+    for (const gid of b.groupIds) (group(gid)?.pilotIds || []).forEach(pid => { if (!packs.has(pid)) packs.set(pid, 0); });
+    for (const r of draft.races) {
+      if (!gset.has(r.groupId)) continue;
+      for (const x of (r.results || [])) packs.set(x.pilotId, (packs.get(x.pilotId) || 0) + 1);
+    }
+    const rows = [...packs.entries()].map(([pilotId, count]) => ({ pilotId, name: pilot(pilotId)?.name || "?", count }))
+      .sort((a, b2) => b2.count - a.count);
+    return { maxPacks, sticky: m.stickyChannels !== false, rows };
+  }
+
+  function bumpLadderMains(b) {
+    const m = stageMeta(b) || {};
+    const bump = Math.max(1, Math.min(4, m.bumpCount || 1));
+    const moved = [];
+    for (let i = 0; i < b.groupIds.length - 1; i++) {
+      const gLow = group(b.groupIds[i]), gHigh = group(b.groupIds[i + 1]);
+      if (!gLow || !gHigh) continue;
+      const races = draft.races.filter(r => r.groupId === gLow.id);
+      if (!races.length) continue;
+      const top = raceOrder(races[races.length - 1]).slice(0, bump);
+      for (const r of top) {
+        if (!gHigh.pilotIds.includes(r.pilotId) && gHigh.pilotIds.length < SLOTS) {
+          gHigh.pilotIds.push(r.pilotId);
+          moved.push(`${pilot(r.pilotId)?.name || "?"} (${gLow.name} → ${gHigh.name})`);
+        }
+      }
+    }
+    if (!moved.length) {
+      message = "No recorded lower-main winners ready to bump up yet.";
+      return;
+    }
+    api.assignChannels?.(draft);
+    message = `Bumped up: ${moved.join(", ")}.`;
+  }
+
   // ---- validation ---------------------------------------------------------------------------
 
   function problems() {
@@ -130,7 +578,14 @@ export function mountEventGraph(root, api) {
       if (!b.groupIds.length) mark(key, `${blockLabel(b)} has no group connected.`, "error");
       if (b.groupIds.some(id => !group(id))) mark(key, `${blockLabel(b)} is wired to a group that no longer exists.`, "error");
       if (!Number.isInteger(b.times) || b.times < 1 || b.times > 50) mark(key, "Set each block's rounds between 1 and 50.", "error");
-      for (const id of b.groupIds) if (group(id) && !group(id).pilotIds.length) mark("group-" + id, `${group(id).name} is scheduled but has no pilots.`, "error");
+      for (const id of b.groupIds) {
+        const g = group(id);
+        if (g && !g.pilotIds.length) {
+          const cut = isFedByCutline(id);
+          if (cut) mark("group-" + id, `${g.name} awaits results from ${cut.name}.`, "warn");
+          else mark("group-" + id, `${g.name} is scheduled but has no pilots.`, "error");
+        }
+      }
     }
     for (const g of draft.groups) {
       if (!format(g.formatId)) mark("group-" + g.id, `${g.name} needs a race format.`, "error");
@@ -138,39 +593,123 @@ export function mountEventGraph(root, api) {
       if (g.pilotIds.length && !draft.schedule.blocks.some(b => b.groupIds.includes(g.id))) mark("group-" + g.id, `${g.name} is not wired into the schedule.`, "warn");
     }
     for (const f of draft.formats) if (!draft.groups.some(g => g.formatId === f.id)) mark("format-" + f.id, `${f.name} is not used by any group.`, "warn");
+    for (const s of seeders()) {
+      if (!s.targetGroupIds?.some(gid => group(gid))) mark("seeder-" + s.id, `${s.name} is not connected to any group.`, "warn");
+    }
+    for (const c of cutlines()) {
+      if (!c.source) mark("cutline-" + c.id, `${c.name} needs an upstream block or group.`, "warn");
+      else if (!c.advanceGroupIds?.some(gid => group(gid)) && !c.dropGroupIds?.some(gid => group(gid)) && !seeders().some(s => baseKey(s.source) === "cutline-" + c.id)) {
+        mark("cutline-" + c.id, `${c.name} has no output wired yet.`, "warn");
+      }
+    }
     if (!draft.pilots.length) mark("roster", "Add pilots to start.", "warn");
     if (heats().length > MAX_HEATS) errors.push(`Use up to ${MAX_HEATS} heats.`);
     return { errors, warnings, marks };
   }
 
-  // ---- canvas -------------------------------------------------------------------------------
+  // ---- canvas & layout ----------------------------------------------------------------------
 
   function defaultLayout() {
     const at = {}, gap = 18;
-    let y = 0;
-    at.roster = { x: COL.roster, y };
-    y += 118;
-    draft.formats.forEach(f => { at["format-" + f.id] = { x: COL.format, y }; y += 104; });
-    y = 0;
-    draft.groups.forEach(g => { at["group-" + g.id] = { x: COL.group, y }; y += 128 + gap; });
-    y = 0;
-    draft.schedule.blocks.forEach(b => { at["block-" + b.id] = { x: COL.block, y }; y += 96 + 30 * (b.groupIds.length + 1) + gap; });
-    at.schedule = { x: COL.schedule, y: 0 };
-    at.heat = { x: COL.heat, y: 0 };
+    // Legacy / Guided events with no flow nodes keep the exact classic column positions.
+    if (!seeders().length && !cutlines().length) {
+      let y = 0;
+      at.roster = { x: COL.roster, y };
+      y += 118;
+      draft.formats.forEach(f => { at["format-" + f.id] = { x: COL.format, y }; y += 112; });
+      y = 0;
+      draft.groups.forEach(g => { at["group-" + g.id] = { x: COL.group, y }; y += 128 + gap; });
+      y = 0;
+      draft.schedule.blocks.forEach(b => { at["block-" + b.id] = { x: COL.block, y }; y += 108 + 30 * (b.groupIds.length + 1) + gap; });
+      at.schedule = { x: COL.schedule, y: 0 };
+      at.heat = { x: COL.heat, y: 0 };
+      return at;
+    }
+
+    // Topological column layout for multi-stage graphs (Seeders, Cutlines, Finals).
+    const colOf = new Map();
+    const resolveCol = (key, seen = new Set()) => {
+      if (colOf.has(key)) return colOf.get(key);
+      if (seen.has(key)) return 1;
+      seen.add(key);
+      const k = kindOf(key), id = idOf(key);
+      let c = 0;
+      if (k === "roster" || k === "format") c = 0;
+      else if (k === "seeder") {
+        const s = seeder(id);
+        c = s?.source ? resolveCol(baseKey(s.source), seen) + 1 : 1;
+      } else if (k === "group") {
+        const src = groupPilotSource(id);
+        c = src && src !== "roster" ? resolveCol(baseKey(src), seen) + 1 : (seeders().length ? 2 : 1);
+      } else if (k === "block") {
+        const b = block(id);
+        const gCols = (b?.groupIds || []).filter(gid => group(gid)).map(gid => resolveCol("group-" + gid, seen));
+        c = gCols.length ? Math.max(...gCols) + 1 : (seeders().length ? 3 : 2);
+      } else if (k === "cutline") {
+        const cut = cutline(id);
+        c = cut?.source ? resolveCol(baseKey(cut.source), seen) + 1 : 3;
+      }
+      colOf.set(key, c);
+      return c;
+    };
+
+    const allKeys = [
+      "roster",
+      ...draft.formats.map(f => "format-" + f.id),
+      ...seeders().map(s => "seeder-" + s.id),
+      ...draft.groups.map(g => "group-" + g.id),
+      ...draft.schedule.blocks.map(b => "block-" + b.id),
+      ...cutlines().map(c => "cutline-" + c.id),
+    ];
+    allKeys.forEach(k => resolveCol(k));
+    const maxCol = Math.max(2, ...colOf.values());
+    colOf.set("schedule", maxCol + 1);
+    colOf.set("heat", maxCol + 2);
+
+    const estHeight = key => {
+      const k = kindOf(key), id = idOf(key);
+      if (k === "roster" || k === "format") return 112;
+      if (k === "seeder") return 156;
+      if (k === "cutline") return 196;
+      if (k === "group") return 138;
+      if (k === "block") {
+        const b = block(id), t = stageType(b);
+        return 118 + 30 * ((b?.groupIds.length || 0) + 1) + (t === "chase_the_ace" || t === "ladder_mains" || t === "open_qualifier" ? 64 : 20);
+      }
+      return 160;
+    };
+
+    const byCol = new Map();
+    [...allKeys, "schedule", "heat"].forEach(k => {
+      const c = colOf.get(k) || 0;
+      if (!byCol.has(c)) byCol.set(c, []);
+      byCol.get(c).push(k);
+    });
+    for (const [c, list] of byCol.entries()) {
+      let y = 0;
+      for (const k of list) {
+        at[k] = { x: c * 265, y };
+        y += estHeight(k) + gap;
+      }
+    }
     return at;
   }
+
   function position(key, fallback) {
     const p = draft.graphLayout?.[key];
     return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? p : fallback[key] || { x: 0, y: 0 };
   }
-  const outPort = (key, label) => `<button type="button" class="ng-port ng-out" data-ng-out="${key}" aria-label="${esc(label)} output"></button>`;
+  const outPort = (key, label, extraClass = "") => `<button type="button" class="ng-port ng-out${extraClass}" data-ng-out="${key}" aria-label="${esc(label)} output"></button>`;
   function inRow(key, i, from, label, kind) {
     return `<div class="ng-row" data-row="${key}:${i}"><button type="button" class="ng-port ng-in ng-${kind}" data-ng-in="${key}" data-index="${i}" data-from="${from}"
       aria-label="${esc(label)}${from ? " (connected; select to follow)" : ""}"></button><span>${esc(label)}</span></div>`;
   }
-  function card(key, layout, type, title, body, { out = true, mark } = {}) {
+  function outRow(portKey, label, branchClass, portClass) {
+    return `<div class="ng-row ng-row-out ${branchClass}"><span>${esc(label)}</span>${outPort(portKey, label, " " + portClass)}</div>`;
+  }
+  function card(key, layout, type, title, body, { out = true, mark, extraClass = "" } = {}) {
     const p = position(key, layout);
-    return `<article class="ng-card ng-${kindOf(key)}${mark ? " ng-" + mark.level : ""}" data-ng-node="${key}" aria-selected="${selected === key}" style="left:${p.x}px;top:${p.y}px">
+    return `<article class="ng-card ng-${kindOf(key)}${extraClass ? " " + extraClass : ""}${mark ? " ng-" + mark.level : ""}" data-ng-node="${key}" aria-selected="${selected === key}" style="left:${p.x}px;top:${p.y}px">
       <div class="ng-head"><button type="button" class="ng-title" data-pick="${key}"><small>${esc(type)}</small><b>${esc(title)}</b></button>${out ? outPort(key, title) : ""}</div>
       <div class="ng-card-body">${body}</div>${mark ? `<p class="ng-mark" title="${esc(mark.text)}">${mark.level === "error" ? "⚠ " : ""}${esc(mark.text)}</p>` : ""}</article>`;
   }
@@ -178,22 +717,89 @@ export function mountEventGraph(root, api) {
   function graph(marks) {
     const layout = defaultLayout();
     let html = card("roster", layout, "SOURCE", "Pilot roster", `<p>${draft.pilots.length} pilot${draft.pilots.length === 1 ? "" : "s"}</p>`, { mark: marks.get("roster") });
+
     for (const f of draft.formats) {
-      html += card("format-" + f.id, layout, "FORMAT", f.name, `<p>${f.maxLaps ? `${esc(f.maxLaps)} laps` : "No lap limit"}${f.timeLimitS ? ` · ${Math.round(f.timeLimitS / 60)} min` : ""}</p>`, { mark: marks.get("format-" + f.id) });
+      const lim = f.maxLaps ? `${esc(f.maxLaps)} laps` : "No lap limit";
+      const tm = f.timeLimitS ? ` · ${Math.round(f.timeLimitS / 60)} min` : "";
+      const winText = WIN_SHORT[f.win] || WIN_SHORT.first_to;
+      const startText = f.countdown === 0 ? " · Staggered" : "";
+      html += card("format-" + f.id, layout, "FORMAT", f.name,
+        `<p>${lim}${tm}</p><p class="ng-meta">${esc(winText)}${startText}</p>`, { mark: marks.get("format-" + f.id) });
     }
+
+    for (const s of seeders()) {
+      const key = "seeder-" + s.id;
+      const srcLabel = s.source === "roster" ? "Pilot roster" : kindOf(s.source) === "cutline"
+        ? `${cutline(idOf(s.source))?.name || "Cutline"} (${branchOf(s.source) === "drop" ? "Lower" : "Advance"})`
+        : "Connect pilot source";
+      const tgtCount = (s.targetGroupIds || []).filter(gid => group(gid)).length;
+      html += card(key, layout, "SEEDER", s.name || "Seeder",
+        inRow(key, 0, s.source || "", srcLabel, "pilots") +
+        `<p>${esc(s.method === "snake" ? "Snake" : (SEED_METHODS[s.method] || s.method).split(" ")[0])} · ${s.groupSize || draft.groupSize || 4}/grp · ${tgtCount} grp${tgtCount === 1 ? "" : "s"}</p>
+        <div class="ng-card-acts">${button("run-seeder", "Seed groups", ` data-id="${s.id}"`)}</div>`,
+        { mark: marks.get(key) });
+    }
+
     for (const g of draft.groups) {
       const f = format(g.formatId), key = "group-" + g.id;
       const names = g.pilotIds.map(id => pilot(id)?.name).filter(Boolean);
+      const src = groupPilotSource(g.id);
+      const srcKind = kindOf(src) === "seeder" ? "seeder" : kindOf(src) === "cutline" ? "cutline" : "pilots";
       html += card(key, layout, "GROUP", g.name,
-        inRow(key, 0, g.pilotIds.length ? "roster" : "", `${names.length} pilot${names.length === 1 ? "" : "s"}${names.length ? ": " + names.slice(0, 4).join(", ") + (names.length > 4 ? "…" : "") : ""}`, "pilots") +
+        inRow(key, 0, src, `${names.length} pilot${names.length === 1 ? "" : "s"}${names.length ? ": " + names.slice(0, 4).join(", ") + (names.length > 4 ? "…" : "") : ""}`, srcKind) +
         inRow(key, 1, f ? "format-" + f.id : "", f ? f.name : "Connect a format", "format"), { mark: marks.get(key) });
     }
+
+    for (const c of cutlines()) {
+      const key = "cutline-" + c.id;
+      const srcObj = kindOf(c.source) === "block" ? block(idOf(c.source)) : kindOf(c.source) === "group" ? group(idOf(c.source)) : null;
+      const srcLabel = c.source === "roster" ? "Pilot roster" : kindOf(c.source) === "block" ? (srcObj ? blockLabel(srcObj) : "Missing stage") : (srcObj ? srcObj.name : "Connect source stage");
+      const srcKind = kindOf(c.source) === "block" ? "block" : kindOf(c.source) === "group" ? "group" : "pilots";
+      const split = cutlineSplit(c);
+      const advNames = split.advance.slice(0, 3).map(r => pilot(r.pilotId)?.name).filter(Boolean).join(", ");
+      const advLabel = `Advance: ${cutlineLabel(c)} (${split.advance.length})`;
+      const dropLabel = `Lower / Drop (${split.drop.length})`;
+      html += card(key, layout, "CUTLINE · ADVANCE", c.name || "Cutline",
+        inRow(key, 0, c.source || "", srcLabel, srcKind) +
+        `<p class="ng-meta">${esc(METRICS[c.metric || "best3"])}${advNames ? ` · ${esc(advNames)}${split.advance.length > 3 ? "…" : ""}` : ""}</p>` +
+        outRow(`${key}:advance`, advLabel, "ng-branch-adv", "ng-port-adv") +
+        outRow(`${key}:drop`, dropLabel, "ng-branch-drop", "ng-port-drop") +
+        `<div class="ng-card-acts">${button("run-cutline", split.hasResults ? "Seed from results" : "Seed provisional", ` data-id="${c.id}"`)}</div>`,
+        { out: false, mark: marks.get(key) });
+    }
+
     draft.schedule.blocks.forEach((b, i) => {
       const key = "block-" + b.id;
+      const st = stageType(b), def = stageDef(b), m = stageMeta(b) || {};
       const rows = b.groupIds.map((gid, j) => inRow(key, j, "group-" + gid, `${j + 1} · ${group(gid)?.name || "Missing group"}`, "group")).join("") +
         inRow(key, b.groupIds.length, "", `${b.groupIds.length + 1} · Connect a group`, "group");
-      html += card(key, layout, `BLOCK ${i + 1} · ${b.kind === "each" ? "REPEAT" : "ROTATION"}`, blockLabel(b), rows, { mark: marks.get(key) });
+      let extra = "";
+      if (st === "qualifying") {
+        extra = `<p class="ng-meta">Ranked by ${esc(METRICS[m.rankingMetric || "best3"])}</p>`;
+      } else if (st === "open_qualifier") {
+        const oq = openQualSummary(b);
+        extra = `<p class="ng-meta">Max ${oq.maxPacks} packs${oq.sticky ? " · Sticky VTX" : ""}</p>
+          <div class="ng-card-acts">${button("queue-heat", "＋ Queue heat", ` data-id="${b.id}"`)}</div>`;
+      } else if (st === "single_elim") {
+        extra = `<p class="ng-meta">Top ${m.advancePerHeat || 2} per heat advance</p>`;
+      } else if (st === "double_elim") {
+        extra = `<p class="ng-meta">Top ${m.advancePerHeat || 2} Winners · ${m.dropToRedemption || 2} Redemption</p>`;
+      } else if (st === "ladder_mains") {
+        extra = `<p class="ng-meta">Top ${m.bumpCount || 1} bump up (C → B → A)</p>
+          <div class="ng-card-acts">${button("bump-ladder", "Bump winners up", ` data-id="${b.id}"`)}</div>`;
+      } else if (st === "chase_the_ace") {
+        const ace = aceSummary(b);
+        const stars = ace.rows.slice(0, 4).map(r => `${esc(r.name)} ${"★".repeat(r.aces) || "·"}`).join(" · ");
+        extra = `<p class="ng-aces">${ace.winner ? `<b>🏆 ${esc(ace.winner.name)} (${ace.winner.aces}/${ace.target} Aces)</b>` : `Target: ${ace.target} Aces${stars ? `<br>${stars}` : ""}`}</p>
+          ${ace.winner ? "" : `<div class="ng-card-acts">${button("add-ace-heat", "＋ Add Ace heat", ` data-id="${b.id}"`)}</div>`}`;
+      }
+      const prefix = st === "rotate" || st === "each" ? `BLOCK ${i + 1}` : `STAGE ${i + 1}`;
+      html += card(key, layout, `${prefix} · ${def.badge}`, blockLabel(b), rows + extra, {
+        mark: marks.get(key),
+        extraClass: st !== "rotate" && st !== "each" ? "ng-stage-" + def.css : "",
+      });
     });
+
     const sched = draft.schedule.blocks.map((b, i) => inRow("schedule", i, "block-" + b.id, `${i + 1} · ${blockLabel(b)}`, "block")).join("");
     html += card("schedule", layout, "OUTPUT", "Heat schedule", (sched || "<p>Wire a block here</p>") + `<p class="ng-sum">${heats().length} heats</p>`);
     const s = focusStep(), seq = heats();
@@ -206,29 +812,71 @@ export function mountEventGraph(root, api) {
         <div class="ng-heat-acts">${button("prepare", "Prepare heat", prepareBlocked(s) ? " disabled" : "")}${button("results", race ? "Open results" : "Results", race ? "" : " disabled")}</div>`, { out: false });
     }
     nodes.innerHTML = html;
+    renderDropMenu();
     draw();
   }
 
+  function renderDropMenu() {
+    view.querySelector(".ng-drop-menu")?.remove();
+    if (!dropMenu || !canEdit()) return;
+    const el = document.createElement("div");
+    el.className = "ng-drop-menu";
+    el.setAttribute("role", "menu");
+    el.style.left = dropMenu.x + "px";
+    el.style.top = dropMenu.y + "px";
+    el.innerHTML = `<h4>Connect new node</h4>` + dropMenu.items.map((it, i) =>
+      `<button type="button" role="menuitem" data-ng-drop="${i}">${esc(it.label)}</button>`
+    ).join("");
+    view.append(el);
+  }
+
   function trace() {
-    // Wires that feed the selection: what feeds a group, or what determines a heat.
     const lit = new Set();
-    const addGroup = gid => { const g = group(gid); if (!g) return; if (g.pilotIds.length) lit.add("roster>group-" + gid); if (format(g.formatId)) lit.add(`format-${g.formatId}>group-${gid}`); };
+    const addSource = (src, target) => {
+      if (!src) return;
+      lit.add(`${src}>${target}`);
+      const k = kindOf(src), id = idOf(src);
+      if (k === "seeder" && seeder(id)?.source) addSource(seeder(id).source, "seeder-" + id);
+      if (k === "cutline" && cutline(id)?.source) addSource(cutline(id).source, "cutline-" + id);
+    };
+    const addGroup = gid => {
+      const g = group(gid);
+      if (!g) return;
+      const src = groupPilotSource(gid);
+      if (src) addSource(src, "group-" + gid);
+      if (format(g.formatId)) lit.add(`format-${g.formatId}>group-${gid}`);
+    };
+    const sk = kindOf(selected), sid = idOf(selected);
     if (selected === "heat") {
       const s = focusStep(), o = s != null ? origins()[s] : null;
       if (o) { lit.add("schedule>heat"); lit.add(`block-${o.block}>schedule`); lit.add(`group-${o.gid}>block-${o.block}`); addGroup(o.gid); }
-    } else if (kindOf(selected) === "group") {
-      addGroup(idOf(selected));
-      for (const b of draft.schedule.blocks) if (b.groupIds.includes(idOf(selected))) lit.add(`${selected}>block-${b.id}`);
-    } else if (kindOf(selected) === "block") {
-      const b = block(idOf(selected));
+    } else if (sk === "group") {
+      addGroup(sid);
+      for (const b of draft.schedule.blocks) if (b.groupIds.includes(sid)) lit.add(`${selected}>block-${b.id}`);
+      for (const c of cutlines()) if (c.source === selected) lit.add(`${selected}>cutline-${c.id}`);
+    } else if (sk === "block") {
+      const b = block(sid);
       b?.groupIds.forEach(gid => { lit.add(`group-${gid}>${selected}`); addGroup(gid); });
       lit.add(`${selected}>schedule`);
+      for (const c of cutlines()) if (c.source === selected) lit.add(`${selected}>cutline-${c.id}`);
+    } else if (sk === "seeder") {
+      const s = seeder(sid);
+      if (s?.source) addSource(s.source, selected);
+      (s?.targetGroupIds || []).forEach(gid => { if (group(gid)) lit.add(`${selected}>group-${gid}`); });
+    } else if (sk === "cutline") {
+      const c = cutline(sid);
+      if (c?.source) addSource(c.source, selected);
+      (c?.advanceGroupIds || []).forEach(gid => { if (group(gid)) lit.add(`${selected}:advance>group-${gid}`); });
+      (c?.dropGroupIds || []).forEach(gid => { if (group(gid)) lit.add(`${selected}:drop>group-${gid}`); });
+      for (const s of seeders()) if (baseKey(s.source) === selected) lit.add(`${s.source}>seeder-${s.id}`);
     } else if (selected === "schedule") {
       draft.schedule.blocks.forEach(b => lit.add(`block-${b.id}>schedule`));
-    } else if (kindOf(selected) === "format") {
-      draft.groups.filter(g => g.formatId === idOf(selected)).forEach(g => lit.add(`${selected}>group-${g.id}`));
+    } else if (sk === "format") {
+      draft.groups.filter(g => g.formatId === sid).forEach(g => lit.add(`${selected}>group-${g.id}`));
     } else if (selected === "roster") {
-      draft.groups.filter(g => g.pilotIds.length).forEach(g => lit.add("roster>group-" + g.id));
+      draft.groups.filter(g => groupPilotSource(g.id) === "roster").forEach(g => lit.add("roster>group-" + g.id));
+      seeders().filter(s => s.source === "roster").forEach(s => lit.add("roster>seeder-" + s.id));
+      cutlines().filter(c => c.source === "roster").forEach(c => lit.add("roster>cutline-" + c.id));
     }
     return lit;
   }
@@ -248,7 +896,8 @@ export function mountEventGraph(root, api) {
       const from = port.dataset.from, to = port.dataset.ngIn;
       const out = from && nodes.querySelector(`[data-ng-out="${from}"]`);
       if (!out || (gesture?.type === "wire" && gesture.port === port)) continue;
-      html += curve(centre(out), centre(port), `class="ng-wire ng-w-${kindOf(from)}${lit.has(from + ">" + to) ? " lit" : ""}" data-wire="${from}>${to}"`);
+      const wClass = branchOf(from) === "drop" ? "drop" : kindOf(from);
+      html += curve(centre(out), centre(port), `class="ng-wire ng-w-${wClass}${lit.has(from + ">" + to) ? " lit" : ""}" data-wire="${from}>${to}"`);
     }
     if (gesture?.type === "wire" && gesture.moved) {
       const anchor = gesture.reverse ? gesture.port : nodes.querySelector(`[data-ng-out="${gesture.source}"]`);
@@ -264,6 +913,21 @@ export function mountEventGraph(root, api) {
   function prepareBlocked(s) {
     return pending || dirty() || stale() || api.running || s == null || heatState(s) === "prepared" || !!raceOf(s);
   }
+  function sourceOptions(selectedSrc, includeBlocks = true) {
+    const opts = [`<option value="">None</option>`, `<option value="roster"${selectedSrc === "roster" ? " selected" : ""}>Pilot roster</option>`];
+    if (includeBlocks) {
+      for (const b of draft.schedule.blocks) opts.push(`<option value="block-${b.id}"${selectedSrc === "block-" + b.id ? " selected" : ""}>${esc(blockLabel(b))}</option>`);
+    }
+    for (const g of draft.groups) opts.push(`<option value="group-${g.id}"${selectedSrc === "group-" + g.id ? " selected" : ""}>${esc(g.name)}</option>`);
+    if (!includeBlocks) {
+      for (const c of cutlines()) {
+        opts.push(`<option value="cutline-${c.id}:advance"${selectedSrc === `cutline-${c.id}:advance` ? " selected" : ""}>${esc(c.name)} (Advance)</option>`);
+        opts.push(`<option value="cutline-${c.id}:drop"${selectedSrc === `cutline-${c.id}:drop` ? " selected" : ""}>${esc(c.name)} (Lower)</option>`);
+      }
+    }
+    return opts.join("");
+  }
+
   function settings() {
     const id = idOf(selected), kind = kindOf(selected);
     if (selected === "heat") {
@@ -284,17 +948,67 @@ export function mountEventGraph(root, api) {
       return `<h3>Pilot roster</h3>
         ${field("Add pilots (one per line)", '<textarea rows="4" data-ng-names placeholder="Alex&#10;Jamie&#10;Sam"></textarea>')}
         <div class="ng-acts">${button("add-pilots", "Add pilots")}${button("import", "Import…")}</div>
-        ${field("Pilots per group", `<input type="number" min="1" max="${SLOTS}" data-ng-field="size" value="${esc(draft.groupSize)}">`)}
+        ${field("Pilots per group", `<input type="number" min="1" max="${SLOTS}" data-ng-field="size" value="${esc(draft.groupSize)}">`) }
         <div class="ng-acts">${button("build-groups", draft.groups.length ? "Re-form groups" : "Form groups")}</div>
         <h4>Pilots</h4>${draft.pilots.map(p => `<details><summary>${esc(p.name)} <small>${esc(api.channelName?.(p.freq) || "")}</small></summary>
-          ${field("Name", `<input data-ng-field="pilot-name" data-id="${p.id}" maxlength="20" value="${esc(p.name)}">`)}
-          ${field("Channel", `<select data-ng-field="pilot-channel" data-id="${p.id}">${api.channelOptions(p.freq)}</select>`)}
+          ${field("Name", `<input data-ng-field="pilot-name" data-id="${p.id}" maxlength="20" value="${esc(p.name)}">`) }
+          ${field("Channel", `<select data-ng-field="pilot-channel" data-id="${p.id}">${api.channelOptions(p.freq)}</select>`) }
           ${button("remove-pilot", "Remove pilot", ` data-id="${p.id}"`)}</details>`).join("") || "<p>No pilots yet.</p>"}`;
+    }
+    if (kind === "seeder" && seeder(id)) {
+      const s = seeder(id);
+      const targets = (s.targetGroupIds || []).filter(gid => group(gid));
+      return `<h3>Seeder</h3>
+        ${field("Name", `<input data-ng-field="name" maxlength="32" value="${esc(s.name)}">`) }
+        ${field("Pilot source", `<select data-ng-field="seeder-source">${sourceOptions(s.source || "roster", false)}</select>`) }
+        ${field("Seeding method", `<select data-ng-field="seeder-method">${Object.entries(SEED_METHODS).map(([k, v]) => `<option value="${k}"${(s.method || "snake") === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`) }
+        ${field("Target pilots per group", `<input type="number" min="1" max="${SLOTS}" data-ng-field="seeder-size" value="${esc(s.groupSize || draft.groupSize || 4)}">`) }
+        <label class="ng-check"><input type="checkbox" data-ng-field="seeder-auto-ch"${s.autoChannels !== false ? " checked" : ""}>Auto-assign clean VTX channels</label>
+        <div class="ng-acts">${button("run-seeder", "Seed groups now", ` class="ng-primary" data-id="${s.id}"`)}</div>
+        <h4>Target groups</h4>${targets.map((gid, i) => `<div class="ng-seat"><button type="button" data-pick="group-${gid}">${i + 1} · ${esc(group(gid)?.name)}</button>
+          <span></span><button type="button" data-unseed="${gid}" aria-label="Disconnect ${esc(group(gid)?.name)}">×</button></div>`).join("") || "<p>None connected (Seed now will auto-create groups).</p>"}
+        ${field("Connect group", `<select data-ng-field="seeder-connect"><option value="">Choose group</option>${draft.groups.filter(g => !targets.includes(g.id)).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select>`) }
+        <div class="ng-acts">${button("remove-node", "Delete seeder")}</div>`;
+    }
+    if (kind === "cutline" && cutline(id)) {
+      const c = cutline(id), split = cutlineSplit(c), mode = c.mode || "top_n";
+      const advTargets = (c.advanceGroupIds || []).filter(gid => group(gid));
+      const dropTargets = (c.dropGroupIds || []).filter(gid => group(gid));
+      return `<h3>Cutline / Advancement</h3>
+        ${field("Name", `<input data-ng-field="name" maxlength="32" value="${esc(c.name)}">`) }
+        ${field("Rank pilots from", `<select data-ng-field="cut-source">${sourceOptions(c.source || "", true)}</select>`) }
+        ${field("Ranking metric", `<select data-ng-field="cut-metric">${Object.entries(METRICS).map(([k, v]) => `<option value="${k}"${(c.metric || "best3") === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`) }
+        <h4>Quick presets</h4>
+        <div class="ng-presets">
+          ${button("cut-preset", "Top 4", ' data-preset="top4"')}${button("cut-preset", "Top 8", ' data-preset="top8"')}
+          ${button("cut-preset", "Top 12", ' data-preset="top12"')}${button("cut-preset", "Top 16", ' data-preset="top16"')}
+          ${button("cut-preset", "#5–#8", ' data-preset="r58"')}${button("cut-preset", "#9–#12", ' data-preset="r912"')}
+        </div>
+        ${field("Slice mode", `<select data-ng-field="cut-mode">
+          <option value="top_n"${mode === "top_n" ? " selected" : ""}>Top N advance</option>
+          <option value="seed_range"${mode === "seed_range" ? " selected" : ""}>Seed range (#start – #end)</option>
+          <option value="bottom_n"${mode === "bottom_n" ? " selected" : ""}>Bottom N</option></select>`) }
+        ${mode === "seed_range"
+          ? field("Start rank", `<input type="number" min="1" max="64" data-ng-field="cut-start" value="${esc(c.startRank || 1)}">`) +
+            field("End rank", `<input type="number" min="1" max="64" data-ng-field="cut-end" value="${esc(c.endRank || 4)}">`)
+          : field("Pilot count", `<input type="number" min="1" max="64" data-ng-field="cut-count" value="${esc(c.count || 4)}">`) }
+        ${field("Distribution", `<select data-ng-field="cut-seeding"><option value="straight"${c.seeding !== "snake" ? " selected" : ""}>Straight (top seeds together)</option><option value="snake"${c.seeding === "snake" ? " selected" : ""}>Snake (balanced heats)</option></select>`) }
+        <div class="ng-acts">${button("run-cutline", split.hasResults ? "Seed from results" : "Seed provisional", ` class="ng-primary" data-id="${c.id}"`)}</div>
+        <h4>Live cut preview${split.hasResults ? "" : " (provisional)"}</h4>
+        <ul class="ng-cut-list">${split.ranked.slice(0, 12).map((r, i) => {
+          const isAdv = split.advance.some(a => a.pilotId === r.pilotId);
+          return `<li class="${isAdv ? "ng-cut-adv" : "ng-cut-drop"}"><span>#${i + 1} ${esc(pilot(r.pilotId)?.name || "?")}</span><span>${esc(metricValue(r, c.metric || "best3"))}</span></li>`;
+        }).join("") || "<li>No pilots in source yet.</li>"}</ul>
+        <h4>Advance targets</h4>${advTargets.map(gid => `<div class="ng-seat"><button type="button" data-pick="group-${gid}">→ ${esc(group(gid)?.name)}</button><span></span><button type="button" data-uncut="advance:${gid}">×</button></div>`).join("") || "<p>Wire Advance port to a group.</p>"}
+        ${field("Connect Advance group", `<select data-ng-field="cut-connect-adv"><option value="">Choose group</option>${draft.groups.filter(g => !advTargets.includes(g.id)).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select>`) }
+        <h4>Lower / Drop targets</h4>${dropTargets.map(gid => `<div class="ng-seat"><button type="button" data-pick="group-${gid}">↘ ${esc(group(gid)?.name)}</button><span></span><button type="button" data-uncut="drop:${gid}">×</button></div>`).join("") || "<p>Optional: wire Drop port to Redemption / B-Main.</p>"}
+        ${field("Connect Lower group", `<select data-ng-field="cut-connect-drop"><option value="">Choose group</option>${draft.groups.filter(g => !dropTargets.includes(g.id)).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select>`) }
+        <div class="ng-acts">${button("remove-node", "Delete cutline")}</div>`;
     }
     if (kind === "group" && group(id)) {
       const g = group(id);
-      return `<h3>Group</h3>${field("Name", `<input data-ng-field="name" maxlength="40" value="${esc(g.name)}">`)}
-        ${field("Race format", `<select data-ng-field="format">${draft.formats.map(f => `<option value="${f.id}"${f.id === g.formatId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>`)}
+      return `<h3>Group</h3>${field("Name", `<input data-ng-field="name" maxlength="40" value="${esc(g.name)}">`) }
+        ${field("Race format", `<select data-ng-field="format">${draft.formats.map(f => `<option value="${f.id}"${f.id === g.formatId ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>`) }
         <h4>Seats</h4>${g.pilotIds.map((pid, i) => `<div class="ng-seat"><span>${i + 1} · ${esc(pilot(pid)?.name || "?")}</span>
           <select data-ng-field="seat" data-id="${pid}" aria-label="Channel for ${esc(pilot(pid)?.name)}">${api.channelOptions(g.overrides?.[pid] || pilot(pid)?.freq || 0)}</select>
           <button type="button" data-unseat="${pid}" aria-label="Remove ${esc(pilot(pid)?.name)} from ${esc(g.name)}">×</button></div>`).join("") || "<p>No pilots.</p>"}
@@ -303,35 +1017,77 @@ export function mountEventGraph(root, api) {
     }
     if (kind === "format" && format(id)) {
       const f = format(id);
-      return `<h3>Race format</h3>${field("Name", `<input data-ng-field="name" maxlength="30" value="${esc(f.name)}">`)}
-        ${field("Lap limit", `<input type="number" min="0" max="999" data-ng-field="maxLaps" value="${esc(f.maxLaps)}">`)}
-        ${field("Time limit (s, 0 = none)", `<input type="number" min="0" max="3600" step="30" data-ng-field="timeLimitS" value="${esc(f.timeLimitS || 0)}">`)}
-        ${field("Minimum lap (s)", `<input type="number" min="0" max="60" data-ng-field="minLapS" value="${esc(f.minLapS ?? 3)}">`)}
+      return `<h3>Race format</h3>
+        <div class="ng-presets">
+          ${button("fmt-preset", "Qualifier 2m", ' data-preset="qual"')}${button("fmt-preset", "Race 3L", ' data-preset="race"')}
+          ${button("fmt-preset", "Finals 5L", ' data-preset="finals"')}${button("fmt-preset", "Practice 2m", ' data-preset="practice"')}
+        </div>
+        ${field("Name", `<input data-ng-field="name" maxlength="30" value="${esc(f.name)}">`) }
+        ${field("Win condition", `<select data-ng-field="win">${Object.entries(WIN_MODES).map(([k, v]) => `<option value="${k}"${(f.win || "first_to") === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`) }
+        ${field("Start mode", `<select data-ng-field="countdown"><option value="1"${f.countdown !== 0 ? " selected" : ""}>Heads-up countdown</option><option value="0"${f.countdown === 0 ? " selected" : ""}>Staggered start</option></select>`) }
+        ${field("Lap limit (0 = unlimited)", `<input type="number" min="0" max="63" data-ng-field="maxLaps" value="${esc(f.maxLaps)}">`) }
+        ${field("Time limit (s, 0 = none)", `<input type="number" min="0" max="1800" step="30" data-ng-field="timeLimitS" value="${esc(f.timeLimitS || 0)}">`) }
+        ${field("Minimum lap (s)", `<input type="number" min="0.5" max="20" step="0.5" data-ng-field="minLapS" value="${esc(f.minLapS ?? 3)}">`) }
         <div class="ng-acts">${button("remove-node", "Delete format", draft.groups.some(g => g.formatId === f.id) || draft.formats.length < 2 ? " disabled" : "")}</div>`;
     }
     if (kind === "block" && block(id)) {
-      const b = block(id);
-      return `<h3>Schedule block</h3>
-        ${field("Run groups", `<select data-ng-field="kind"><option value="rotate"${b.kind !== "each" ? " selected" : ""}>Rotation: A → B → A → B</option><option value="each"${b.kind === "each" ? " selected" : ""}>Repeat: A → A → B → B</option></select>`)}
-        ${field("Rounds", `<input type="number" min="1" max="50" data-ng-field="times" value="${esc(b.times)}">`)}
+      const b = block(id), st = stageType(b), m = stageMeta(b) || {};
+      let stageHtml = "";
+      if (st === "qualifying") {
+        const { rows, hasResults } = rankSource("block-" + b.id, m.rankingMetric || "best3");
+        stageHtml = field("Qualifying metric", `<select data-ng-field="stage-metric">${Object.entries(METRICS).map(([k, v]) => `<option value="${k}"${(m.rankingMetric || "best3") === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`) +
+          `<h4>Qualifying standings${hasResults ? "" : " (pending)"}</h4><ul class="ng-cut-list">${rows.slice(0, 8).map((r, i) =>
+            `<li><span>#${i + 1} ${esc(pilot(r.pilotId)?.name || "?")}</span><span>${esc(metricValue(r, m.rankingMetric || "best3"))}</span></li>`).join("") || "<li>No pilots yet.</li>"}</ul>`;
+      } else if (st === "open_qualifier") {
+        const oq = openQualSummary(b);
+        stageHtml = field("Max packs per pilot", `<input type="number" min="1" max="20" data-ng-field="stage-max-packs" value="${esc(oq.maxPacks)}">`) +
+          `<label class="ng-check"><input type="checkbox" data-ng-field="stage-sticky"${oq.sticky ? " checked" : ""}>Sticky VTX channels (ZippyQ)</label>
+          <div class="ng-acts">${button("queue-heat", "＋ Queue heat", ` class="ng-primary" data-id="${b.id}"`)}</div>
+          <h4>Packs flown</h4><ul class="ng-cut-list">${oq.rows.map(r => `<li><span>${esc(r.name)}</span><span>${r.count} / ${oq.maxPacks}</span></li>`).join("") || "<li>No pilots yet.</li>"}</ul>`;
+      } else if (st === "single_elim") {
+        stageHtml = field("Advance per heat", `<input type="number" min="1" max="4" data-ng-field="stage-advance" value="${esc(m.advancePerHeat || 2)}">`);
+      } else if (st === "double_elim") {
+        stageHtml = field("Advance to Winners", `<input type="number" min="1" max="4" data-ng-field="stage-advance" value="${esc(m.advancePerHeat || 2)}">`) +
+          field("Drop to Redemption", `<input type="number" min="1" max="4" data-ng-field="stage-drop" value="${esc(m.dropToRedemption || 2)}">`);
+      } else if (st === "ladder_mains") {
+        stageHtml = field("Bump-ups per main", `<input type="number" min="1" max="4" data-ng-field="stage-bump" value="${esc(m.bumpCount || 1)}">`) +
+          `<p class="ng-hint">Order inputs from lowest main to highest (e.g. 1: C-Main, 2: B-Main, 3: A-Main).</p>
+          <div class="ng-acts">${button("bump-ladder", "Bump winners up", ` class="ng-primary" data-id="${b.id}"`)}</div>`;
+      } else if (st === "chase_the_ace") {
+        const ace = aceSummary(b);
+        stageHtml = field("Aces required to win", `<input type="number" min="1" max="5" data-ng-field="stage-aces" value="${esc(ace.target)}">`) +
+          `<label class="ng-check"><input type="checkbox" data-ng-field="stage-adv-ace"${m.winnersAdvantageAce ? " checked" : ""}>Winners bracket advantage (+1 starting Ace to #1 seed)</label>
+          <h4>Ace standings (${ace.heatsRun} heat${ace.heatsRun === 1 ? "" : "s"} run)</h4>
+          <ul class="ng-cut-list">${ace.rows.map(r => `<li class="${r.aces >= ace.target ? "ng-cut-adv" : ""}"><span>${esc(r.name)}${r.advantage ? " <small>(+1 adv)</small>" : ""}</span><span>${"★".repeat(r.aces) || "—"} (${r.aces}/${ace.target})</span></li>`).join("") || "<li>No pilots yet.</li>"}</ul>
+          ${ace.winner ? `<p class="ng-hint">🏆 ${esc(ace.winner.name)} clinched Chase the Ace!</p>` : `<div class="ng-acts">${button("add-ace-heat", "＋ Add Ace heat", ` class="ng-primary" data-id="${b.id}"`)}</div>`}`;
+      }
+      return `<h3>${esc(STAGES[st].label)}</h3>
+        ${field("Stage type", `<select data-ng-field="stage-type">${Object.entries(STAGES).map(([k, v]) => `<option value="${k}"${st === k ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</select>`) }
+        ${field("Stage title (optional)", `<input data-ng-field="stage-label" maxlength="32" placeholder="${esc(STAGES[st].label)}" value="${esc(m.label || "")}">`) }
+        ${field("Run groups", `<select data-ng-field="kind"><option value="rotate"${b.kind !== "each" ? " selected" : ""}>Rotation: A → B → A → B</option><option value="each"${b.kind === "each" ? " selected" : ""}>Repeat: A → A → B → B</option></select>`) }
+        ${field("Rounds", `<input type="number" min="1" max="50" data-ng-field="times" value="${esc(b.times)}">`) }
+        ${stageHtml}
         <h4>Input order</h4>${b.groupIds.map((gid, i) => `<div class="ng-seat"><button type="button" data-pick="group-${gid}">${i + 1} · ${esc(group(gid)?.name || "Missing group")}</button>
           <button type="button" data-move="${i}" data-by="-1" aria-label="Move input ${i + 1} up"${i ? "" : " disabled"}>↑</button>
           <button type="button" data-unwire="${i}" aria-label="Disconnect input ${i + 1}">×</button></div>`).join("") || "<p>No inputs.</p>"}
-        ${field("Connect group", `<select data-ng-field="connect"><option value="">Choose group</option>${draft.groups.filter(g => !b.groupIds.includes(g.id)).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select>`)}
+        ${field("Connect group", `<select data-ng-field="connect"><option value="">Choose group</option>${draft.groups.filter(g => !b.groupIds.includes(g.id)).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("")}</select>`) }
         <div class="ng-acts">${button("remove-node", "Delete block")}</div>`;
     }
-    return `<h3>Heat schedule</h3>${field("Event name", `<input data-ng-field="event-name" maxlength="40" value="${esc(draft.name)}">`)}
+    return `<h3>Heat schedule</h3>${field("Event name", `<input data-ng-field="event-name" maxlength="40" value="${esc(draft.name)}">`) }
       <p>${heats().length} heats from ${draft.schedule.blocks.length} block${draft.schedule.blocks.length === 1 ? "" : "s"}.</p>
       <h4>Block order</h4>${draft.schedule.blocks.map((b, i) => `<div class="ng-seat"><button type="button" data-pick="block-${b.id}">${i + 1} · ${esc(blockLabel(b))}</button>
-        <button type="button" data-move-block="${i}" aria-label="Move block ${i + 1} earlier"${i ? "" : " disabled"}>↑</button></div>`).join("") || "<p>Add a rotation from the library.</p>"}`;
+        <button type="button" data-move-block="${i}" aria-label="Move block ${i + 1} earlier"${i ? "" : " disabled"}>↑</button></div>`).join("") || "<p>Add a stage or template from the library.</p>"}`;
   }
 
   // ---- refresh ------------------------------------------------------------------------------
 
   function refresh() {
-    if (!group(idOf(selected)) && kindOf(selected) === "group") selected = "schedule";
-    if (!block(idOf(selected)) && kindOf(selected) === "block") selected = "schedule";
-    if (!format(idOf(selected)) && kindOf(selected) === "format") selected = "schedule";
+    const sk = kindOf(selected), sid = idOf(selected);
+    if (sk === "group" && !group(sid)) selected = "schedule";
+    if (sk === "block" && !block(sid)) selected = "schedule";
+    if (sk === "format" && !format(sid)) selected = "schedule";
+    if (sk === "seeder" && !seeder(sid)) selected = "schedule";
+    if (sk === "cutline" && !cutline(sid)) selected = "schedule";
     shell.classList.toggle("ng-library-open", libraryOpen);
     shell.classList.toggle("ng-inspector-open", inspectorOpen);
     shell.classList.toggle("ng-readonly", !canEdit());
@@ -341,14 +1097,15 @@ export function mountEventGraph(root, api) {
     graph(check.marks);
     const focused = document.activeElement && inspector.contains(document.activeElement) ? document.activeElement.dataset.ngField : null;
     inspector.innerHTML = settings();
-    if (!canEdit()) inspector.querySelectorAll("input, textarea, select, button:not([data-pick]):not([data-ng-act=prepare])").forEach(el => { el.disabled = true; });
+    if (!canEdit()) inspector.querySelectorAll("input, textarea, select, button:not([data-pick]):not([data-ng-act=prepare]):not([data-ng-act=run-cutline]):not([data-ng-act=bump-ladder]):not([data-ng-act=add-ace-heat]):not([data-ng-act=queue-heat])").forEach(el => { el.disabled = true; });
+    if (!canEdit() && !canProgress()) root.querySelectorAll('[data-ng-act="run-cutline"], [data-ng-act="bump-ladder"], [data-ng-act="add-ace-heat"], [data-ng-act="queue-heat"]').forEach(el => { el.disabled = true; });
     if (focused) inspector.querySelector(`[data-ng-field="${focused}"]`)?.focus();
     const seq = heats(), s = focusStep();
     find(".ng-name").textContent = draft.name || "Event";
     find(".ng-count").textContent = `${seq.length} heat${seq.length === 1 ? "" : "s"}`;
     find(".ng-preview").innerHTML = seq.slice(0, MAX_HEATS).map((gid, i) =>
       `<button type="button" class="ng-chip ng-${heatState(i)}" data-ng-heat="${i}" aria-pressed="${selected === "heat" && s === i}" title="Heat ${i + 1}: ${esc(group(gid)?.name)} · ${STATE[heatState(i)]}"><small>${i + 1}</small>${esc(group(gid)?.name)}</button>`
-    ).join('<span class="ng-arrow" aria-hidden="true">→</span>') || "<p>No heats yet. Wire groups into a block and the block into the schedule.</p>";
+    ).join('<span class="ng-arrow" aria-hidden="true">→</span>') || "<p>No heats yet. Wire groups into a stage or pick a template from the library.</p>";
     const badge = find(".ng-badge");
     badge.textContent = stale() ? "Out of date" : api.running ? "Race running" : api.locked ? "Read only" : dirty() ? "Draft" : "Saved";
     badge.className = "ng-badge ng-" + (stale() ? "stale" : api.running || api.locked ? "locked" : dirty() ? "draft" : "saved");
@@ -378,19 +1135,22 @@ export function mountEventGraph(root, api) {
     fitted = true;
   }
   function zoom(factor, x, y) {
+    dropMenu = null;
     const p = toWorld(x, y), next = Math.min(2.5, Math.max(0.2, scale * factor));
     pan.x += p.x * (scale - next); pan.y += p.y * (scale - next); scale = next;
     transform();
+    renderDropMenu();
   }
   function sizeToTab() {
     const top = root.getBoundingClientRect().top;
     root.style.height = Math.max(420, window.innerHeight - Math.max(0, top) - 8) + "px";
   }
 
-  // ---- editing ------------------------------------------------------------------------------
+  // ---- editing & wiring ---------------------------------------------------------------------
 
   function pick(key) {
-    selected = key;
+    dropMenu = null;
+    selected = baseKey(key);
     inspectorOpen = true;
     if (narrow()) libraryOpen = false;
     refresh();
@@ -398,13 +1158,11 @@ export function mountEventGraph(root, api) {
   function edit(fn) {
     if (!canEdit()) return false;
     message = "";
+    dropMenu = null;
     fn();
     return true;
   }
 
-  // Connect an output to an input. Group → block inputs are ordered: dropping
-  // a group already in the block on another input swaps the two, which is
-  // how swapping wires changes race order.
   function connect(from, to, index) {
     const f = kindOf(from), t = kindOf(to);
     if (f === "group" && t === "block") {
@@ -414,11 +1172,18 @@ export function mountEventGraph(root, api) {
       else ids[index] = gid;
     } else if (f === "format" && t === "group" && index === 1) {
       group(idOf(to)).formatId = idOf(from);
+    } else if ((f === "seeder" || f === "cutline") && t === "group" && index === 0) {
+      attachGroupPilotSource(from, idOf(to));
+    } else if ((f === "roster" || f === "cutline") && t === "seeder" && index === 0) {
+      seeder(idOf(to)).source = from;
+    } else if ((f === "block" || f === "group" || f === "roster") && t === "cutline" && index === 0) {
+      cutline(idOf(to)).source = baseKey(from);
     } else if (f === "block" && to === "schedule") {
       const list = draft.schedule.blocks, old = list.findIndex(b => b.id === idOf(from));
       const target = Math.min(index, list.length - 1);
       [list[old], list[target]] = [list[target], list[old]];
     } else if (f === "roster" && t === "group" && index === 0) {
+      detachGroupPilotSource(idOf(to));
       pick(to); message = "Choose pilots for this group in the inspector."; return true;
     } else if (f === "schedule" && to === "heat") {
       return true;
@@ -426,38 +1191,264 @@ export function mountEventGraph(root, api) {
       message = "Those ports don't fit together. Outputs go into inputs of the next stage.";
       return false;
     }
-    message = ""; selected = to;
+    message = ""; selected = baseKey(to);
     return true;
   }
-  // Dropping a dragged wire end on empty canvas disconnects it.
+
   function disconnect(to, index) {
-    if (kindOf(to) === "block") { block(idOf(to)).groupIds.splice(index, 1); selected = to; return true; }
-    message = kindOf(to) === "group" ? "A group always needs a format; connect a different one instead." : "This input can't be left empty.";
+    const t = kindOf(to), id = idOf(to);
+    if (t === "block") { block(id).groupIds.splice(index, 1); selected = to; return true; }
+    if (t === "group" && index === 0) {
+      const src = groupPilotSource(id);
+      if (kindOf(src) === "seeder" || kindOf(src) === "cutline") { detachGroupPilotSource(id); selected = to; return true; }
+    }
+    if (t === "seeder" && index === 0) { seeder(id).source = ""; selected = to; return true; }
+    if (t === "cutline" && index === 0) { cutline(id).source = ""; selected = to; return true; }
+    message = t === "group" ? "A group always needs a format; connect a different one instead." : "This input can't be left empty.";
     return false;
   }
 
-  function addNode(kind) {
-    const id = draft.nextId++;
-    if (kind === "group") draft.groups.push({ id, name: "Group " + String.fromCharCode(65 + draft.groups.length % 26), pilotIds: [], formatId: draft.formats[0]?.id, overrides: {} });
-    else if (kind === "format") draft.formats.push({ ...(draft.formats[0] || { win: "first_to", countdown: 1, minLapS: 3, timeLimitS: 0 }), id, name: "New format", maxLaps: 3 });
-    else draft.schedule.blocks.push({ id, kind, times: 3, groupIds: [] });
-    const key = (kind === "rotate" || kind === "each" ? "block" : kind) + "-" + id;
-    // New nodes go to the foot of their column so they never cover existing work.
-    const x = COL[kindOf(key)], below = [...nodes.children].filter(c => Math.abs(c.offsetLeft - x) < 130);
+  function placeNode(key, pos) {
+    if (pos) {
+      (draft.graphLayout ||= {})[key] = { x: Math.round(pos.x), y: Math.round(pos.y) };
+      return;
+    }
+    const x = COL[kindOf(key)] ?? (kindOf(key) === "seeder" ? 260 : 800);
+    const below = [...nodes.children].filter(c => Math.abs(c.offsetLeft - x) < 130);
     (draft.graphLayout ||= {})[key] = { x, y: below.length ? Math.max(...below.map(c => c.offsetTop + c.offsetHeight)) + 24 : 0 };
+  }
+
+  function addNode(kind, pos = null) {
+    const id = draft.nextId++;
+    let key;
+    if (kind === "group") {
+      draft.groups.push({ id, name: "Group " + String.fromCharCode(65 + draft.groups.length % 26), pilotIds: [], formatId: draft.formats[0]?.id, overrides: {} });
+      key = "group-" + id;
+    } else if (kind === "format") {
+      draft.formats.push({ ...(draft.formats[0] || { win: "first_to", countdown: 1, minLapS: 3, timeLimitS: 0 }), id, name: "New format", maxLaps: 3 });
+      key = "format-" + id;
+    } else if (kind === "seeder") {
+      const flow = ensureFlow();
+      flow.seeders.push({ id, name: "Snake Seeder", source: "roster", method: "snake", groupSize: draft.groupSize || 4, autoChannels: true, targetGroupIds: [] });
+      key = "seeder-" + id;
+    } else if (kind === "cutline") {
+      const flow = ensureFlow();
+      const lastBlock = draft.schedule.blocks[draft.schedule.blocks.length - 1];
+      flow.cutlines.push({
+        id, name: "Top 4 Cut", source: lastBlock ? "block-" + lastBlock.id : "", metric: "best3",
+        mode: "top_n", count: 4, startRank: 1, endRank: 4, seeding: "straight", advanceGroupIds: [], dropGroupIds: [],
+      });
+      key = "cutline-" + id;
+    } else {
+      const def = STAGES[kind] || STAGES.rotate;
+      draft.schedule.blocks.push({ id, kind: def.kind, times: def.times, groupIds: [] });
+      if (kind !== "rotate" && kind !== "each") {
+        const flow = ensureFlow();
+        const meta = { type: kind };
+        if (kind === "qualifying") meta.rankingMetric = "best3";
+        if (kind === "open_qualifier") { meta.maxPacks = 3; meta.stickyChannels = true; }
+        if (kind === "single_elim") meta.advancePerHeat = 2;
+        if (kind === "double_elim") { meta.advancePerHeat = 2; meta.dropToRedemption = 2; }
+        if (kind === "ladder_mains") meta.bumpCount = 1;
+        if (kind === "chase_the_ace") { meta.aceWinsRequired = 2; meta.winnersAdvantageAce = false; }
+        flow.stages[String(id)] = meta;
+      }
+      key = "block-" + id;
+    }
+    placeNode(key, pos);
     return key;
   }
+
   function removeNode(key) {
     const id = idOf(key), kind = kindOf(key);
-    if (kind === "block") draft.schedule.blocks = draft.schedule.blocks.filter(b => b.id !== id);
+    if (kind === "block") {
+      draft.schedule.blocks = draft.schedule.blocks.filter(b => b.id !== id);
+      if (draft.graphFlow?.stages) delete draft.graphFlow.stages[String(id)];
+      for (const c of cutlines()) if (c.source === key) c.source = "";
+    }
     if (kind === "group") {
       if (api.hasRaces?.(id)) { message = "This group has recorded races and stays in the event."; return; }
       draft.groups = draft.groups.filter(g => g.id !== id);
       draft.schedule.blocks.forEach(b => { b.groupIds = b.groupIds.filter(g => g !== id); });
+      detachGroupPilotSource(id);
+      for (const c of cutlines()) if (c.source === key) c.source = "";
     }
     if (kind === "format") draft.formats = draft.formats.filter(f => f.id !== id);
+    if (kind === "seeder" && draft.graphFlow) {
+      draft.graphFlow.seeders = seeders().filter(s => s.id !== id);
+    }
+    if (kind === "cutline" && draft.graphFlow) {
+      draft.graphFlow.cutlines = cutlines().filter(c => c.id !== id);
+      for (const s of seeders()) if (baseKey(s.source) === key) s.source = "roster";
+    }
     if (draft.graphLayout) delete draft.graphLayout[key];
+    pruneFlow();
     selected = "schedule";
+  }
+
+  // ---- SlapRF wire-drop menu options --------------------------------------------------------
+
+  function dropOptionsFor(source) {
+    const k = kindOf(source);
+    if (k === "roster") {
+      return [
+        { label: "＋ Snake Seeder", kind: "seeder", index: 0 },
+        { label: "＋ Group", kind: "group", index: 0 },
+        { label: "＋ Cutline / Advance", kind: "cutline", index: 0 },
+      ];
+    }
+    if (k === "format") return [{ label: "＋ Group (this format)", kind: "group", index: 1 }];
+    if (k === "seeder") return [{ label: "＋ Group", kind: "group", index: 0 }];
+    if (k === "cutline") {
+      return [
+        { label: "＋ Group (seeded here)", kind: "group", index: 0 },
+        { label: "＋ Seeder (split heats)", kind: "seeder", index: 0 },
+      ];
+    }
+    if (k === "group") {
+      return [
+        { label: "＋ Qualifier", kind: "qualifying", index: 0 },
+        { label: "＋ Open Qual (ZippyQ)", kind: "open_qualifier", index: 0 },
+        { label: "＋ Single Elim", kind: "single_elim", index: 0 },
+        { label: "＋ Double Elim", kind: "double_elim", index: 0 },
+        { label: "＋ Ladder Mains", kind: "ladder_mains", index: 0 },
+        { label: "＋ Chase the Ace", kind: "chase_the_ace", index: 0 },
+        { label: "＋ Rotation", kind: "rotate", index: 0 },
+        { label: "＋ Repeat", kind: "each", index: 0 },
+        { label: "＋ Cutline / Advance", kind: "cutline", index: 0 },
+      ];
+    }
+    if (k === "block") return [{ label: "＋ Cutline / Advance", kind: "cutline", index: 0 }];
+    return [];
+  }
+
+  // ---- SlapRF one-click event templates -----------------------------------------------------
+
+  function applyTemplate(tpl) {
+    if (draft.races.length) {
+      message = "Templates only apply before races are recorded. Add individual nodes from the library instead.";
+      return;
+    }
+    const next = () => draft.nextId++;
+    const size = Math.max(2, Math.min(SLOTS, draft.groupSize || 4));
+    const pilotCount = draft.pilots.length;
+    const starterGroups = Math.max(2, Math.min(6, Math.ceil(Math.max(pilotCount, 8) / size)));
+    const makeFmt = preset => ({ id: next(), ...FORMAT_PRESETS[preset] });
+    const makeGroup = (name, formatId) => {
+      const g = { id: next(), name, pilotIds: [], formatId, overrides: {} };
+      draft.groups.push(g);
+      return g;
+    };
+
+    draft.groups = [];
+    draft.formats = [];
+    draft.schedule.blocks = [];
+    draft.graphLayout = {};
+    draft.graphFlow = { seeders: [], cutlines: [], stages: {} };
+    const flow = draft.graphFlow;
+
+    if (tpl === "tpl-qual-finals") {
+      const fQual = makeFmt("qual"), fFin = makeFmt("finals");
+      draft.formats.push(fQual, fFin);
+      const qGroups = Array.from({ length: starterGroups }, (_, i) => makeGroup(`Qual ${String.fromCharCode(65 + i)}`, fQual.id));
+      const sObj = { id: next(), name: "Snake Seeder", source: "roster", method: "snake", groupSize: size, autoChannels: true, targetGroupIds: qGroups.map(g => g.id) };
+      flow.seeders.push(sObj);
+      const qBlk = { id: next(), kind: "rotate", times: 3, groupIds: qGroups.map(g => g.id) };
+      flow.stages[String(qBlk.id)] = { type: "qualifying", label: "Qualifying", rankingMetric: "best3" };
+      const gFin = makeGroup("A-Main Finals", fFin.id);
+      flow.cutlines.push({
+        id: next(), name: "Top 4 Cut", source: "block-" + qBlk.id, metric: "best3",
+        mode: "top_n", count: Math.min(4, size), startRank: 1, endRank: 4, seeding: "straight",
+        advanceGroupIds: [gFin.id], dropGroupIds: [],
+      });
+      const fBlk = { id: next(), kind: "each", times: 3, groupIds: [gFin.id] };
+      flow.stages[String(fBlk.id)] = { type: "chase_the_ace", label: "Chase the Ace", aceWinsRequired: 2, winnersAdvantageAce: false };
+      draft.schedule.blocks.push(qBlk, fBlk);
+      if (pilotCount) runSeeder(sObj);
+      selected = "block-" + fBlk.id;
+      message = "Loaded Qualifying → Chase the Ace Finals template.";
+    } else if (tpl === "tpl-double-elim") {
+      const fQual = makeFmt("qual"), fRace = makeFmt("race");
+      draft.formats.push(fQual, fRace);
+      const qGroups = Array.from({ length: starterGroups }, (_, i) => makeGroup(`Qual ${String.fromCharCode(65 + i)}`, fQual.id));
+      const sObj = { id: next(), name: "Snake Seeder", source: "roster", method: "snake", groupSize: size, autoChannels: true, targetGroupIds: qGroups.map(g => g.id) };
+      flow.seeders.push(sObj);
+      const qBlk = { id: next(), kind: "rotate", times: 2, groupIds: qGroups.map(g => g.id) };
+      flow.stages[String(qBlk.id)] = { type: "qualifying", label: "Seeding", rankingMetric: "best3" };
+      const gWin = makeGroup("Winners", fRace.id), gRed = makeGroup("Redemption", fRace.id);
+      flow.cutlines.push({
+        id: next(), name: "Bracket Split", source: "block-" + qBlk.id, metric: "best3",
+        mode: "top_n", count: Math.min(4, size), startRank: 1, endRank: 4, seeding: "snake",
+        advanceGroupIds: [gWin.id], dropGroupIds: [gRed.id],
+      });
+      const dBlk = { id: next(), kind: "rotate", times: 2, groupIds: [gWin.id, gRed.id] };
+      flow.stages[String(dBlk.id)] = { type: "double_elim", label: "Double Elim", advancePerHeat: 2, dropToRedemption: 2 };
+      draft.schedule.blocks.push(qBlk, dBlk);
+      if (pilotCount) runSeeder(sObj);
+      selected = "block-" + dBlk.id;
+      message = "Loaded Qualifying → Double Elimination template.";
+    } else if (tpl === "tpl-ladder-mains") {
+      const fQual = makeFmt("qual"), fMain = makeFmt("race");
+      draft.formats.push(fQual, fMain);
+      const qGroups = Array.from({ length: starterGroups }, (_, i) => makeGroup(`Qual ${String.fromCharCode(65 + i)}`, fQual.id));
+      const sObj = { id: next(), name: "Snake Seeder", source: "roster", method: "snake", groupSize: size, autoChannels: true, targetGroupIds: qGroups.map(g => g.id) };
+      flow.seeders.push(sObj);
+      const qBlk = { id: next(), kind: "rotate", times: 3, groupIds: qGroups.map(g => g.id) };
+      flow.stages[String(qBlk.id)] = { type: "qualifying", label: "Qualifying", rankingMetric: "best3" };
+      const gC = makeGroup("C-Main", fMain.id), gB = makeGroup("B-Main", fMain.id), gA = makeGroup("A-Main", fMain.id);
+      flow.cutlines.push({
+        id: next(), name: "A / Lower Split", source: "block-" + qBlk.id, metric: "best3",
+        mode: "top_n", count: Math.min(4, size), startRank: 1, endRank: 4, seeding: "straight",
+        advanceGroupIds: [gA.id], dropGroupIds: [gB.id, gC.id],
+      });
+      const lBlk = { id: next(), kind: "each", times: 1, groupIds: [gC.id, gB.id, gA.id] };
+      flow.stages[String(lBlk.id)] = { type: "ladder_mains", label: "Ladder Mains", bumpCount: 1 };
+      draft.schedule.blocks.push(qBlk, lBlk);
+      if (pilotCount) runSeeder(sObj);
+      selected = "block-" + lBlk.id;
+      message = "Loaded Qualifying → C/B/A Ladder Mains template.";
+    } else if (tpl === "tpl-single-elim") {
+      const fRace = makeFmt("race"), fFin = makeFmt("finals");
+      draft.formats.push(fRace, fFin);
+      const heatsG = Array.from({ length: starterGroups }, (_, i) => makeGroup(`Heat ${i + 1}`, fRace.id));
+      const sObj = { id: next(), name: "Bracket Seeder", source: "roster", method: "snake", groupSize: size, autoChannels: true, targetGroupIds: heatsG.map(g => g.id) };
+      flow.seeders.push(sObj);
+      const eBlk = { id: next(), kind: "rotate", times: 1, groupIds: heatsG.map(g => g.id) };
+      flow.stages[String(eBlk.id)] = { type: "single_elim", label: "Single Elim", advancePerHeat: 2 };
+      const gFin = makeGroup("Final", fFin.id);
+      flow.cutlines.push({
+        id: next(), name: "Finalists", source: "block-" + eBlk.id, metric: "points",
+        mode: "top_n", count: Math.min(4, size), startRank: 1, endRank: 4, seeding: "straight",
+        advanceGroupIds: [gFin.id], dropGroupIds: [],
+      });
+      const fBlk = { id: next(), kind: "each", times: 1, groupIds: [gFin.id] };
+      flow.stages[String(fBlk.id)] = { type: "single_elim", label: "Grand Final", advancePerHeat: 1 };
+      draft.schedule.blocks.push(eBlk, fBlk);
+      if (pilotCount) runSeeder(sObj);
+      selected = "block-" + eBlk.id;
+      message = "Loaded Single Elimination template.";
+    } else if (tpl === "tpl-open-qual") {
+      const fQual = makeFmt("qual"), fFin = makeFmt("race");
+      draft.formats.push(fQual, fFin);
+      const qGroups = Array.from({ length: starterGroups }, (_, i) => makeGroup(`Flight ${i + 1}`, fQual.id));
+      const sObj = { id: next(), name: "Queue Seeder", source: "roster", method: "roster", groupSize: size, autoChannels: true, targetGroupIds: qGroups.map(g => g.id) };
+      flow.seeders.push(sObj);
+      const oqBlk = { id: next(), kind: "each", times: 3, groupIds: qGroups.map(g => g.id) };
+      flow.stages[String(oqBlk.id)] = { type: "open_qualifier", label: "Open Qual (ZippyQ)", maxPacks: 3, stickyChannels: true };
+      const gFin = makeGroup("Finals", fFin.id);
+      flow.cutlines.push({
+        id: next(), name: "Top 4 Cut", source: "block-" + oqBlk.id, metric: "best3",
+        mode: "top_n", count: Math.min(4, size), startRank: 1, endRank: 4, seeding: "straight",
+        advanceGroupIds: [gFin.id], dropGroupIds: [],
+      });
+      const fBlk = { id: next(), kind: "each", times: 2, groupIds: [gFin.id] };
+      flow.stages[String(fBlk.id)] = { type: "chase_the_ace", label: "Finals", aceWinsRequired: 2, winnersAdvantageAce: false };
+      draft.schedule.blocks.push(oqBlk, fBlk);
+      if (pilotCount) runSeeder(sObj);
+      selected = "block-" + oqBlk.id;
+      message = "Loaded Open Qualifier (ZippyQ) template.";
+    }
+    requestAnimationFrame(fit);
   }
 
   // ---- pointer and touch --------------------------------------------------------------------
@@ -468,6 +1459,8 @@ export function mountEventGraph(root, api) {
     return el.closest(".ng-port") || el.closest(".ng-row")?.querySelector(".ng-in") || null;
   }
   function onDown(e) {
+    if (e.target.closest(".ng-drop-menu")) return;
+    if (dropMenu) { dropMenu = null; renderDropMenu(); }
     if (e.button !== undefined && e.button !== 0 && e.button !== 1) return;
     if (e.target.closest("button:not(.ng-port):not(.ng-title), input, select, textarea")) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -483,8 +1476,6 @@ export function mountEventGraph(root, api) {
     const type = port ? "wire" : cardEl && e.button !== 1 ? "move" : "pan";
     gesture = { type, port, card: cardEl, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false,
       left: cardEl?.offsetLeft || 0, top: cardEl?.offsetTop || 0, px: pan.x, py: pan.y,
-      // From an output: a new wire. From a connected input: pick that wire up
-      // by its end. From an empty input: draw a wire back to an output.
       source: port?.dataset.ngOut || port?.dataset.from || null, detach: port?.dataset.ngIn && port.dataset.from ? port : null };
     if (port && !gesture.source) gesture.reverse = true;
   }
@@ -518,7 +1509,6 @@ export function mountEventGraph(root, api) {
     if (!g) return;
     if (e.type === "pointercancel") { refresh(); return; }
     if (!g.moved) {
-      // A tap follows a connection: tapping a connected input selects its source.
       if (g.port) pick(g.port.dataset.from || g.card?.dataset.ngNode);
       else if (g.card) pick(g.card.dataset.ngNode);
       else {
@@ -533,21 +1523,28 @@ export function mountEventGraph(root, api) {
       const dest = portAt(e.clientX, e.clientY);
       const input = dest?.dataset.ngIn ? dest : null;
       if (g.detach) {
-        // Picked up the end of an existing wire.
         const from = g.source, to = g.detach.dataset.ngIn, i = +g.detach.dataset.index;
         if (!input) disconnect(to, i);
-        else if (input === g.detach) { /* dropped back where it was */ }
+        else if (input === g.detach) { /* dropped back */ }
         else if (input.dataset.ngIn === to) connect(from, to, +input.dataset.index);
         else if (connect(from, input.dataset.ngIn, +input.dataset.index) && kindOf(to) === "block" && kindOf(input.dataset.ngIn) === "block") {
           const ids = block(idOf(to)).groupIds, at = ids.indexOf(idOf(from));
           if (at >= 0) ids.splice(at, 1);
         }
       } else if (input && g.port.dataset.ngOut) {
-        if (input.dataset.ngIn === g.port.dataset.ngOut) message = "A node can't feed itself.";
-        else
-        connect(g.source, input.dataset.ngIn, +input.dataset.index);
+        if (baseKey(input.dataset.ngIn) === baseKey(g.port.dataset.ngOut)) message = "A node can't feed itself.";
+        else connect(g.source, input.dataset.ngIn, +input.dataset.index);
       } else if (dest?.dataset.ngOut && g.port.dataset.ngIn) {
-        connect(dest.dataset.ngOut, g.port.dataset.ngIn, +g.port.dataset.index);
+        if (baseKey(dest.dataset.ngOut) === baseKey(g.port.dataset.ngIn)) message = "A node can't feed itself.";
+        else connect(dest.dataset.ngOut, g.port.dataset.ngIn, +g.port.dataset.index);
+      } else if (!dest && g.port.dataset.ngOut) {
+        const items = dropOptionsFor(g.source);
+        if (items.length) {
+          const vr = view.getBoundingClientRect();
+          const x = Math.max(8, Math.min(vr.width - 230, e.clientX - vr.left));
+          const y = Math.max(8, Math.min(vr.height - Math.min(300, items.length * 34 + 34), e.clientY - vr.top));
+          dropMenu = { source: g.source, x, y, world: toWorld(e.clientX, e.clientY), items };
+        }
       }
     }
     refresh();
@@ -581,6 +1578,32 @@ export function mountEventGraph(root, api) {
       return;
     }
     let ok = true;
+    if (!canEdit() && canProgress() && /^(run-cutline|bump-ladder|add-ace-heat|queue-heat)$/.test(action)) {
+      const savedDraft = clone(draft);
+      message = "";
+      if (action === "run-cutline") { const c = cutline(Number(el?.dataset.id) || idOf(selected)); if (c) runCutline(c); }
+      else if (action === "bump-ladder") { const b = block(Number(el?.dataset.id) || idOf(selected)); if (b) bumpLadderMains(b); }
+      else if (action === "queue-heat" || action === "add-ace-heat") {
+        const b = block(Number(el?.dataset.id) || idOf(selected));
+        if (b && b.times < 50) {
+          b.times++;
+          message = action === "add-ace-heat" ? `Added Ace heat (${b.times} heats total).` : `Queued flight heat (${b.times} rounds).`;
+        }
+      }
+      if (!same(draft, savedDraft)) {
+        const noteMsg = message;
+        pending = true; refresh();
+        try {
+          const error = await api.progress(clone(draft), version);
+          if (error) throw new Error(error);
+          reset(null);
+          message = noteMsg || "Bracket updated on the gate.";
+        } catch (error) { draft = savedDraft; message = error.message; }
+        pending = false;
+      }
+      refresh();
+      return;
+    }
     if (action === "add-pilots-node") { pick("roster"); inspectorOpen = true; refresh(); find("[data-ng-names]")?.focus(); return; }
     if (action === "import") {
       if (!canEdit()) return;
@@ -595,10 +1618,39 @@ export function mountEventGraph(root, api) {
         if (!draft.pilots.length) { selected = "roster"; message = "Add pilots first."; return; }
         if (api.buildGroups(draft) === false) return;
         selected = "group-" + draft.groups[0]?.id;
-      } else if (action === "add-group") selected = addNode("group");
-      else if (action === "add-format") selected = addNode("format");
-      else if (action === "add-rotate" || action === "add-each") selected = addNode(action.slice(4));
-      else if (action === "remove-node") removeNode(selected);
+      } else if (action.startsWith("add-")) {
+        selected = addNode(action.slice(4));
+      } else if (action.startsWith("tpl-")) {
+        applyTemplate(action);
+      } else if (action === "run-seeder") {
+        const s = seeder(Number(el?.dataset.id) || idOf(selected));
+        if (s) runSeeder(s);
+      } else if (action === "run-cutline") {
+        const c = cutline(Number(el?.dataset.id) || idOf(selected));
+        if (c) runCutline(c);
+      } else if (action === "queue-heat" || action === "add-ace-heat") {
+        const b = block(Number(el?.dataset.id) || idOf(selected));
+        if (b && b.times < 50) {
+          b.times++;
+          message = action === "add-ace-heat" ? `Added Ace heat (${b.times} heats total).` : `Queued flight heat (${b.times} rounds).`;
+        }
+      } else if (action === "bump-ladder") {
+        const b = block(Number(el?.dataset.id) || idOf(selected));
+        if (b) bumpLadderMains(b);
+      } else if (action === "fmt-preset") {
+        const f = format(idOf(selected)), p = FORMAT_PRESETS[el?.dataset.preset];
+        if (f && p) Object.assign(f, p);
+      } else if (action === "cut-preset") {
+        const c = cutline(idOf(selected)), p = el?.dataset.preset;
+        if (c && p) {
+          if (p === "top4") Object.assign(c, { mode: "top_n", count: 4, name: "Top 4 Cut" });
+          else if (p === "top8") Object.assign(c, { mode: "top_n", count: 8, name: "Top 8 Cut" });
+          else if (p === "top12") Object.assign(c, { mode: "top_n", count: 12, name: "Top 12 Cut" });
+          else if (p === "top16") Object.assign(c, { mode: "top_n", count: 16, name: "Top 16 Cut" });
+          else if (p === "r58") Object.assign(c, { mode: "seed_range", startRank: 5, endRank: 8, name: "Seeds #5–#8" });
+          else if (p === "r912") Object.assign(c, { mode: "seed_range", startRank: 9, endRank: 12, name: "Seeds #9–#12" });
+        }
+      } else if (action === "remove-node") removeNode(selected);
       else if (action === "remove-pilot") {
         const pid = Number(el?.dataset.id);
         if (!pid) return;
@@ -610,7 +1662,7 @@ export function mountEventGraph(root, api) {
         requestAnimationFrame(fit);
       }
     });
-    if (ok !== false) { if (narrow() && /^add-(group|format|rotate|each)$/.test(action)) libraryOpen = false; refresh(); }
+    if (ok !== false) { if (narrow() && /^(add|tpl)-/.test(action)) libraryOpen = false; refresh(); }
   }
 
   // ---- DOM events ---------------------------------------------------------------------------
@@ -618,9 +1670,16 @@ export function mountEventGraph(root, api) {
   root.addEventListener("click", e => {
     const el = e.target.closest("button");
     if (!el || el.disabled) return;
+    if (el.dataset.ngDrop !== undefined && dropMenu) {
+      const idx = +el.dataset.ngDrop, item = dropMenu.items[idx], src = dropMenu.source, pos = dropMenu.world;
+      if (item && edit(() => {
+        const newKey = addNode(item.kind, pos);
+        connect(src, newKey, item.index);
+        selected = newKey;
+      })) refresh();
+      return;
+    }
     if (el.closest(".ng-nodes")) {
-      // Buttons inside a node run their action. Ports and titles take part in
-      // pointer gestures, so only their keyboard activation (detail 0) lands here.
       if (el.dataset.ngAct) { void command(el.dataset.ngAct, el); return; }
       if (e.detail !== 0) return;
       if (el.dataset.pick) { pick(el.dataset.pick); return; }
@@ -631,44 +1690,100 @@ export function mountEventGraph(root, api) {
     if (el.dataset.ngHeat !== undefined) { step = +el.dataset.ngHeat; pick("heat"); return; }
     if (el.dataset.pick) { pick(el.dataset.pick); return; }
     const done = edit(() => {
-      const b = block(idOf(selected)), g = group(idOf(selected));
+      const id = idOf(selected), b = block(id), g = group(id), s = seeder(id), c = cutline(id);
       if (el.dataset.unwire !== undefined && b) b.groupIds.splice(+el.dataset.unwire, 1);
       else if (el.dataset.move !== undefined && b) { const i = +el.dataset.move; [b.groupIds[i - 1], b.groupIds[i]] = [b.groupIds[i], b.groupIds[i - 1]]; }
       else if (el.dataset.moveBlock !== undefined) { const l = draft.schedule.blocks, i = +el.dataset.moveBlock; [l[i - 1], l[i]] = [l[i], l[i - 1]]; }
-      else if (el.dataset.unseat !== undefined && g) { const pid = +el.dataset.unseat; g.pilotIds = g.pilotIds.filter(id => id !== pid); delete g.overrides?.[pid]; }
+      else if (el.dataset.unseat !== undefined && g) { const pid = +el.dataset.unseat; g.pilotIds = g.pilotIds.filter(x => x !== pid); delete g.overrides?.[pid]; }
+      else if (el.dataset.unseed !== undefined && s) { const gid = +el.dataset.unseed; s.targetGroupIds = (s.targetGroupIds || []).filter(x => x !== gid); }
+      else if (el.dataset.uncut !== undefined && c) {
+        const [br, gidStr] = el.dataset.uncut.split(":"), gid = +gidStr;
+        if (br === "drop") c.dropGroupIds = (c.dropGroupIds || []).filter(x => x !== gid);
+        else c.advanceGroupIds = (c.advanceGroupIds || []).filter(x => x !== gid);
+      }
     });
     if (done) refresh();
   });
+
   root.addEventListener("change", e => {
     const el = e.target, k = el.dataset.ngField;
     if (!k) return;
     const ok = edit(() => {
-      const id = idOf(selected), value = el.value, num = Number(value), g = group(id), f = format(id), b = block(id);
+      const id = idOf(selected), kind = kindOf(selected), value = el.value, num = Number(value);
+      const g = group(id), f = format(id), b = block(id), s = seeder(id), c = cutline(id);
       const int = (lo, hi) => Math.min(hi, Math.max(lo, Math.round(num) || 0));
+      const flt = (lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(num) ? num : lo));
       if (k === "size") draft.groupSize = int(1, SLOTS);
       else if (k === "event-name") draft.name = value.trim().slice(0, 40);
-      else if (k === "name" && value.trim()) (kindOf(selected) === "format" ? f : g).name = value.trim().slice(0, 40);
+      else if (k === "name" && value.trim()) {
+        const target = kind === "format" ? f : kind === "group" ? g : kind === "seeder" ? s : kind === "cutline" ? c : null;
+        if (target) target.name = value.trim().slice(0, 40);
+      }
       else if (k === "pilot-name" && value.trim()) pilot(+el.dataset.id).name = value.trim().slice(0, 20);
       else if (k === "pilot-channel") pilot(+el.dataset.id).freq = num;
       else if (k === "seat" && g) { const pid = +el.dataset.id; g.overrides ||= {}; if (num === pilot(pid)?.freq) delete g.overrides[pid]; else g.overrides[pid] = num; }
       else if (k === "member" && g && num && !g.pilotIds.includes(num) && g.pilotIds.length < SLOTS) g.pilotIds.push(num);
       else if (k === "format" && g) g.formatId = num;
-      else if (k === "maxLaps" && f) f.maxLaps = int(0, 999);
-      else if (k === "timeLimitS" && f) f.timeLimitS = int(0, 3600);
-      else if (k === "minLapS" && f) f.minLapS = int(0, 60);
+      else if (k === "maxLaps" && f) f.maxLaps = int(0, 63);
+      else if (k === "timeLimitS" && f) f.timeLimitS = int(0, 1800);
+      else if (k === "minLapS" && f) f.minLapS = Math.round(flt(0.5, 20) * 10) / 10;
+      else if (k === "win" && f && WIN_MODES[value]) f.win = value;
+      else if (k === "countdown" && f) f.countdown = num === 0 ? 0 : 1;
       else if (k === "times" && b) b.times = int(1, 50);
       else if (k === "kind" && b) b.kind = value === "each" ? "each" : "rotate";
       else if (k === "connect" && b && num) connect("group-" + num, selected, b.groupIds.length);
+      else if (k === "stage-type" && b && STAGES[value]) {
+        const def = STAGES[value];
+        b.kind = def.kind;
+        if (value === "rotate" || value === "each") {
+          if (draft.graphFlow?.stages) { delete draft.graphFlow.stages[String(b.id)]; pruneFlow(); }
+        } else {
+          const st = ensureStage(b);
+          st.type = value;
+          if (value === "qualifying") st.rankingMetric ||= "best3";
+          if (value === "open_qualifier") { st.maxPacks ||= 3; if (st.stickyChannels == null) st.stickyChannels = true; }
+          if (value === "single_elim") st.advancePerHeat ||= 2;
+          if (value === "double_elim") { st.advancePerHeat ||= 2; st.dropToRedemption ||= 2; }
+          if (value === "ladder_mains") st.bumpCount ||= 1;
+          if (value === "chase_the_ace") st.aceWinsRequired ||= 2;
+        }
+      }
+      else if (k === "stage-label" && b) { const st = ensureStage(b); st.label = value.trim().slice(0, 32); }
+      else if (k === "stage-metric" && b && METRICS[value]) ensureStage(b).rankingMetric = value;
+      else if (k === "stage-max-packs" && b) ensureStage(b).maxPacks = int(1, 20);
+      else if (k === "stage-sticky" && b) ensureStage(b).stickyChannels = !!el.checked;
+      else if (k === "stage-advance" && b) ensureStage(b).advancePerHeat = int(1, 4);
+      else if (k === "stage-drop" && b) ensureStage(b).dropToRedemption = int(1, 4);
+      else if (k === "stage-bump" && b) ensureStage(b).bumpCount = int(1, 4);
+      else if (k === "stage-aces" && b) ensureStage(b).aceWinsRequired = int(1, 5);
+      else if (k === "stage-adv-ace" && b) ensureStage(b).winnersAdvantageAce = !!el.checked;
+      else if (k === "seeder-source" && s) s.source = value;
+      else if (k === "seeder-method" && s && SEED_METHODS[value]) s.method = value;
+      else if (k === "seeder-size" && s) s.groupSize = int(1, SLOTS);
+      else if (k === "seeder-auto-ch" && s) s.autoChannels = !!el.checked;
+      else if (k === "seeder-connect" && s && num) attachGroupPilotSource(selected, num);
+      else if (k === "cut-source" && c) c.source = value;
+      else if (k === "cut-metric" && c && METRICS[value]) c.metric = value;
+      else if (k === "cut-mode" && c) c.mode = value;
+      else if (k === "cut-count" && c) c.count = int(1, 64);
+      else if (k === "cut-start" && c) c.startRank = int(1, 64);
+      else if (k === "cut-end" && c) c.endRank = int(1, 64);
+      else if (k === "cut-seeding" && c) c.seeding = value === "snake" ? "snake" : "straight";
+      else if (k === "cut-connect-adv" && c && num) attachGroupPilotSource(`${selected}:advance`, num);
+      else if (k === "cut-connect-drop" && c && num) attachGroupPilotSource(`${selected}:drop`, num);
     });
     if (ok) refresh();
   });
+
   root.addEventListener("keydown", e => {
+    if (e.key === "Escape" && dropMenu) { dropMenu = null; renderDropMenu(); e.preventDefault(); return; }
     if (e.target.closest("input, textarea, select")) return;
     if (e.key === "f" || e.key === "F") { fit(); e.preventDefault(); }
-    else if ((e.key === "Delete" || e.key === "Backspace") && /^(group|format|block)-/.test(selected) && canEdit()) { removeNode(selected); refresh(); e.preventDefault(); }
+    else if ((e.key === "Delete" || e.key === "Backspace") && /^(group|format|block|seeder|cutline)-/.test(selected) && canEdit()) { removeNode(selected); refresh(); e.preventDefault(); }
     else if (e.key === "+" || e.key === "=") void command("in");
     else if (e.key === "-") void command("out");
   });
+
   view.addEventListener("pointerdown", onDown);
   view.addEventListener("pointermove", onMove);
   view.addEventListener("pointerup", onUp);
@@ -676,7 +1791,10 @@ export function mountEventGraph(root, api) {
   view.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY); draw(); }, { passive: false });
   const observer = new ResizeObserver(() => {
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => { sizeToTab(); if (!fitted) fit(); else draw(); });
+    frame = requestAnimationFrame(() => {
+      if (!sized && root.clientWidth > 0) { sized = true; libraryOpen = root.clientWidth > NARROW; inspectorOpen = root.clientWidth > NARROW; refresh(); }
+      sizeToTab(); if (!fitted) fit(); else draw();
+    });
   });
   observer.observe(view);
   window.addEventListener("resize", sizeToTab);
@@ -687,8 +1805,6 @@ export function mountEventGraph(root, api) {
   return {
     update(next) {
       api = next;
-      // A clean draft follows the gate. A dirty one stays put and is shown as
-      // out of date so the director decides when to discard it.
       if (!pending && version !== api.version) message = "";
       if (!pending && !dirty() && version !== api.version) reset(null);
       refresh();
@@ -700,7 +1816,6 @@ export function mountEventGraph(root, api) {
       cancelAnimationFrame(frame);
       root.replaceChildren();
     },
-    // For tests and diagnostics.
     state: () => ({ draft: clone(draft), version, dirty: dirty(), stale: stale(), selected, scale }),
   };
 }

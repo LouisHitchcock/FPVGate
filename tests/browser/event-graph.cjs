@@ -325,6 +325,158 @@ async function run() {
     await shot(p3, "node-editor-phone-inspector.png");
     await phone.context.close();
 
+
+    // ---- 6. SlapRF-inspired Node Editor options: Templates, Snake Seeder, Cutline, Ace, Ladder, ZippyQ, Wire-Drop ----
+    event = empty();
+    event.pilots = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"].map((name, i) => ({
+      id: i + 10, name, phonetic: "", color: "#4cc9f0", freq: 0, enter: 120, exit: 100,
+    }));
+    event.nextId = 30;
+    writes.length = 0;
+    const slap = await newPage();
+    const ps = slap.page, gs = ui(ps);
+    await ps.addInitScript(() => localStorage.setItem("fpvgate.eventDirector.ui.v1", JSON.stringify({ preset: "node" })));
+    await openApp(ps);
+    await openEvent(ps);
+    await gs.work.waitFor();
+
+    // 6a. Load Qualifying -> Finals template: Snake Seeder + Qualifier + Top 4 Cut + Chase the Ace
+    await gs.act("tpl-qual-finals").click();
+    await ps.waitForTimeout(150);
+    const tBoxes = await gs.work.locator(".ng-card").evaluateAll(cards => cards.map(c => c.getBoundingClientRect()).map(r => [r.left, r.top, r.right, r.bottom]));
+    for (let i = 0; i < tBoxes.length; i++) for (let j = i + 1; j < tBoxes.length; j++) {
+      const [a, b] = [tBoxes[i], tBoxes[j]];
+      assert(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], "Template layout overlaps nodes");
+    }
+    const qualA = await gs.keyOf("Qual A"), qualB = await gs.keyOf("Qual B"), aMain = await gs.keyOf("A-Main Finals");
+    assert(qualA && qualB && aMain, "Template did not create Qual A, Qual B, A-Main Finals");
+    assert.match(await gs.node(qualA).textContent(), /4 pilots: P1, P4, P5, P8/, "Snake seeding Qual A mismatch");
+    assert.match(await gs.node(qualB).textContent(), /4 pilots: P2, P3, P6, P7/, "Snake seeding Qual B mismatch");
+    assert.equal(await gs.act("apply").isDisabled(), false, "Qualifying -> Finals template blocked from Apply");
+    await gs.act("apply").click();
+    await ps.waitForFunction(() => document.querySelector("#eventPanel .ng-badge")?.textContent === "Saved");
+    assert(event.graphFlow?.seeders?.length === 1 && event.graphFlow?.cutlines?.length === 1, "graphFlow did not persist on Apply");
+    const gQualA = event.groups.find(x => x.name === "Qual A");
+    const gQualB = event.groups.find(x => x.name === "Qual B");
+    const nameOf = pid => event.pilots.find(x => x.id === pid)?.name;
+    assert.deepEqual(gQualA.pilotIds.map(nameOf), ["P1", "P4", "P5", "P8"], "Applied Snake seeding Qual A mismatch");
+    assert.deepEqual(gQualB.pilotIds.map(nameOf), ["P2", "P3", "P6", "P7"], "Applied Snake seeding Qual B mismatch");
+    await shot(ps, "node-editor-template-qual-finals.png");
+
+    // 6b. Record qualifying results where P8, P7, P5, P6 are fastest (Best 3) -> Cutline seeds A-Main accurately!
+    const fastLaps = ms => [1200, ms, ms + 100, ms + 200];
+    const qFmtId = event.formats[0].id;
+    event = {
+      ...event, gateRevision: event.gateRevision + 1,
+      races: [
+        { id: 201, groupId: gQualA.id, step: 0, timestamp: 1765001000, formatId: qFmtId,
+          results: [
+            { pilotId: 17, slot: 0, freq: 5658, laps: fastLaps(15000) },
+            { pilotId: 14, slot: 1, freq: 5732, laps: fastLaps(16000) },
+            { pilotId: 13, slot: 2, freq: 5806, laps: fastLaps(22000) },
+            { pilotId: 10, slot: 3, freq: 5880, laps: fastLaps(25000) },
+          ] },
+        { id: 202, groupId: gQualB.id, step: 1, timestamp: 1765001200, formatId: qFmtId,
+          results: [
+            { pilotId: 16, slot: 0, freq: 5658, laps: fastLaps(15500) },
+            { pilotId: 15, slot: 1, freq: 5732, laps: fastLaps(16500) },
+            { pilotId: 12, slot: 2, freq: 5806, laps: fastLaps(21000) },
+            { pilotId: 11, slot: 3, freq: 5880, laps: fastLaps(24000) },
+          ] },
+      ],
+    };
+    await ps.evaluate(() => RaceEvent.reload({ force: true }));
+    await ps.waitForFunction(() => document.querySelector('#eventPanel .ng-cutline [data-ng-act="run-cutline"]')?.textContent.includes("Seed from results"));
+    await gs.work.locator('.ng-cutline [data-ng-act="run-cutline"]').click();
+    await ps.waitForFunction(k => /4 pilots: P8, P7, P5, P6/.test(document.querySelector(`#eventPanel [data-ng-node="${k}"]`)?.textContent || ""), aMain);
+
+    // 6c. Chase the Ace: + Add Ace heat increments rounds, and 2 Ace wins clinches championship!
+    const aceCard = gs.work.locator(".ng-stage-ace");
+    assert.match(await aceCard.locator(".ng-title b").textContent(), /Chase the Ace × 3/);
+    await aceCard.locator('[data-ng-act="add-ace-heat"]').click();
+    await ps.waitForFunction(() => /Chase the Ace × 4/.test(document.querySelector("#eventPanel .ng-stage-ace .ng-title b")?.textContent || ""));
+    const seededFinals = event.groups.find(x => x.name === "A-Main Finals");
+    assert.deepEqual(seededFinals.pilotIds.map(nameOf), ["P8", "P7", "P5", "P6"], "Applied A-Main pilots mismatch");
+    const finFmtId = event.formats[1].id;
+    event = {
+      ...event, gateRevision: event.gateRevision + 1,
+      races: [
+        ...event.races,
+        { id: 203, groupId: seededFinals.id, step: 6, timestamp: 1765002000, formatId: finFmtId,
+          results: [{ pilotId: 17, slot: 0, freq: 5658, laps: [1000, 14000, 14100, 14200, 14300, 14400] }, { pilotId: 16, slot: 1, freq: 5732, laps: [1000, 16000, 16100, 16200, 16300, 16400] }] },
+        { id: 204, groupId: seededFinals.id, step: 7, timestamp: 1765002300, formatId: finFmtId,
+          results: [{ pilotId: 17, slot: 0, freq: 5658, laps: [1000, 13900, 14000, 14100, 14200, 14300] }, { pilotId: 16, slot: 1, freq: 5732, laps: [1000, 15900, 16000, 16100, 16200, 16300] }] },
+      ],
+    };
+    await ps.evaluate(() => RaceEvent.reload({ force: true }));
+    await ps.waitForFunction(() => /P8 \(2\/2 Aces\)/.test(document.querySelector("#eventPanel .ng-stage-ace")?.textContent || ""));
+    assert.equal(await aceCard.locator('[data-ng-act="add-ace-heat"]').count(), 0, "Add Ace heat button should hide once clinched");
+
+    // 6d. Format win condition & countdown + Wire-Drop Quick-Add Menu + Open Qual (pre-race editing)
+    event = empty();
+    event.pilots = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"].map((name, i) => ({
+      id: i + 10, name, phonetic: "", color: "#4cc9f0", freq: 0, enter: 120, exit: 100,
+    }));
+    event.nextId = 30;
+    await ps.evaluate(() => RaceEvent.reload({ force: true }));
+    await gs.act("tpl-qual-finals").click();
+    await ps.waitForTimeout(100);
+    const qualA2 = await gs.keyOf("Qual A");
+    const fNode = gs.work.locator(".ng-card.ng-format").first();
+    await fNode.locator(".ng-title").click();
+    await gs.work.locator('.ng-inspector [data-ng-act="fmt-preset"][data-preset="practice"]').click();
+    assert.equal(await gs.field("win").inputValue(), "fastest_lap");
+    assert.equal(await gs.field("countdown").inputValue(), "0");
+
+    const blocksBeforeDrop = await gs.work.locator(".ng-card.ng-block").count();
+    const outBox = await gs.out(qualA2).boundingBox();
+    const viewBox = await gs.work.locator(".ng-view").boundingBox();
+    await ps.mouse.move(outBox.x + outBox.width / 2, outBox.y + outBox.height / 2);
+    await ps.mouse.down();
+    await ps.mouse.move(viewBox.x + viewBox.width - 60, viewBox.y + viewBox.height - 60, { steps: 10 });
+    await ps.mouse.up();
+    await gs.work.locator(".ng-drop-menu").waitFor();
+    await gs.work.locator('.ng-drop-menu button', { hasText: "Open Qual (ZippyQ)" }).click();
+    assert.equal(await gs.work.locator(".ng-card.ng-block").count(), blocksBeforeDrop + 1, "Wire-drop menu did not spawn block");
+    const oqCard = gs.work.locator(".ng-stage-openqual").last();
+    assert.match(await oqCard.textContent(), /1 · Qual A/, "Wire-drop menu did not auto-connect source group");
+    await oqCard.locator('[data-ng-act="queue-heat"]').click();
+    assert.match(await oqCard.locator(".ng-title b").textContent(), /Open Qualifier × 4/, "Queue heat did not increment Open Qualifier rounds");
+
+    // 6e. Ladder Mains bump-up & Double Elim / Single Elim / Open Qual templates sanity check
+    event = empty();
+    event.pilots = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"].map((name, i) => ({
+      id: i + 10, name, phonetic: "", color: "#4cc9f0", freq: 0, enter: 120, exit: 100,
+    }));
+    event.nextId = 30;
+    await ps.evaluate(() => RaceEvent.reload({ force: true }));
+    await gs.act("tpl-double-elim").click();
+    assert.equal(await gs.work.locator(".ng-stage-elim").count(), 1, "Double Elim template missing stage");
+    await gs.act("tpl-single-elim").click();
+    assert.equal(await gs.work.locator(".ng-stage-elim").count(), 2, "Single Elim template missing stages");
+    await gs.act("tpl-open-qual").click();
+    assert.equal(await gs.work.locator(".ng-stage-openqual").count(), 1, "Open Qual template missing stage");
+    await gs.act("tpl-ladder-mains").click();
+    await gs.work.locator('.ng-cutline [data-ng-act="run-cutline"]').click();
+    await gs.act("apply").click();
+    await ps.waitForFunction(() => document.querySelector("#eventPanel .ng-badge")?.textContent === "Saved");
+    const cMainG = event.groups.find(x => x.name === "C-Main");
+    const bMainG = event.groups.find(x => x.name === "B-Main");
+    const cWinnerId = cMainG.pilotIds[0];
+    const cWinnerName = event.pilots.find(x => x.id === cWinnerId)?.name;
+    assert(cWinnerId && !bMainG.pilotIds.includes(cWinnerId), "C-Main should have a distinct pilot to bump");
+    event = {
+      ...event, gateRevision: event.gateRevision + 1,
+      races: [{ id: 301, groupId: cMainG.id, step: 6, timestamp: 1765003000, formatId: cMainG.formatId,
+        results: cMainG.pilotIds.map((pid, idx) => ({ pilotId: pid, slot: idx, freq: 5658, laps: [1000, 15000 + idx * 1000, 15000 + idx * 1000, 15000 + idx * 1000] })) }],
+    };
+    await ps.evaluate(() => RaceEvent.reload({ force: true }));
+    const bMainKey = await gs.keyOf("B-Main");
+    await gs.work.locator('.ng-stage-ladder [data-ng-act="bump-ladder"]').click();
+    await ps.waitForFunction(({ k, n }) => (document.querySelector(`#eventPanel [data-ng-node="${k}"]`)?.textContent || "").includes(n), { k: bMainKey, n: cWinnerName });
+    await shot(ps, "node-editor-ladder-mains.png");
+    await slap.context.close();
+
     assert.deepEqual(errors, []);
 
     if (evidence) {
@@ -337,7 +489,7 @@ async function run() {
         } catch (error) { console.warn("ffmpeg conversion skipped:", error.message); }
       }
     }
-    console.log("Node Editor passed: lazy load, 8 pilots → A/B, format and rotation wired by mouse, swap and move, apply/reload layout, prepare and results, Guided/Club parity, Guided graph, stale draft, phone touch rewire.");
+    console.log("Node Editor passed: lazy load, 8 pilots → A/B, format and rotation wired by mouse, swap and move, apply/reload layout, prepare and results, Guided/Club parity, Guided graph, stale draft, phone touch rewire, SlapRF templates/seeder/cutline/ace/ladder/zippyq/wire-drop.");
   } finally {
     await browser.close();
   }
