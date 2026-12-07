@@ -131,9 +131,8 @@
 }
 .ng-card > .ng-head {
   position: relative; display: flex; align-items: stretch;
-  background: color-mix(in srgb, var(--ng-kind, var(--ng-accent)) 10%, var(--ng-card));
+  background: color-mix(in srgb, var(--ng-kind, var(--ng-accent)) 14%, var(--ng-card));
   border-bottom: 1px solid var(--ng-line-soft); border-radius: 7px 7px 0 0;
-  border-top: 3px solid var(--ng-kind, var(--ng-accent));
 }
 .ng-roster { --ng-kind: var(--ng-pilots); } .ng-format { --ng-kind: var(--ng-format); } .ng-group { --ng-kind: var(--ng-group); }
 .ng-block { --ng-kind: var(--ng-block); } .ng-schedule, .ng-heat { --ng-kind: var(--ng-heat); }
