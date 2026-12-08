@@ -37,6 +37,7 @@ async function frame(type) {
 // an event or carry several complete events.
 const abortSse = new AbortController();
 const response = await fetch(new URL('/api/v1/events', base), {
+  headers: {Accept:'text/event-stream'},
   signal: AbortSignal.any([abortSse.signal, AbortSignal.timeout(30000)])
 });
 assert.equal(response.status, 200);
