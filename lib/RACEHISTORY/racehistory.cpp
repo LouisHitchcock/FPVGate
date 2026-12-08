@@ -498,6 +498,10 @@ bool RaceHistory::clearAll() {
     return true;
 }
 
+const std::vector<RaceSession>& RaceHistory::getRaces() {
+    return races;
+}
+
 bool RaceHistory::writeTraceIndex(JsonArray traces) {
     HistoryLock lock(0);
     if (!lock.acquired) return false;
@@ -509,10 +513,6 @@ bool RaceHistory::writeTraceIndex(JsonArray traces) {
         trace["truncated"] = race.rssiMeta.truncated;
     }
     return true;
-}
-
-const std::vector<RaceSession>& RaceHistory::getRaces() {
-    return races;
 }
 
 uint32_t RaceHistory::latestTimestamp() const {
