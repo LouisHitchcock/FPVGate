@@ -13,6 +13,8 @@ const header = fs.readFileSync(path.join(root, 'lib/CONFIG/config.h'), 'utf8')
 function method(signature) {
     const start = source.indexOf(signature);
     if (start < 0) throw new Error(`Missing production method ${signature}`);
+    const lineEnd = source.indexOf('\n', start);
+    if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd);
     const end = source.indexOf('\n}', start);
     return source.slice(start, end + 2);
 }
@@ -40,6 +42,10 @@ using std::min; using std::max;
 #define DEBUG(...) ((void)0)
 class JsonObject {}; class JsonDocument {}; class AsyncResponseStream {};
 using SemaphoreHandle_t = void*;
+struct portMUX_TYPE {};
+#define portMUX_INITIALIZER_UNLOCKED {}
+#define portENTER_CRITICAL(lock) ((void)(lock))
+#define portEXIT_CRITICAL(lock) ((void)(lock))
 ${header}
 static size_t strlcpy(char* dst, const char* src, size_t n) {
     size_t len = strlen(src); if (n) { size_t k = std::min(len, n - 1); memcpy(dst, src, k); dst[k] = 0; } return len;
@@ -51,6 +57,19 @@ ${method('void Config::setDefaults(void)')}
 ${method('void Config::load(void)')}
 ${method('uint8_t Config::getReceiverRadio()')}
 ${method('void Config::setReceiverRadio(uint8_t radio)')}
+${method('uint16_t Config::getC5Frequency')}
+${method('uint8_t Config::getC5EnterRssi')}
+${method('uint8_t Config::getC5ExitRssi')}
+${method('uint8_t Config::getC5Gain')}
+${method('void Config::setC5PilotCount')}
+${method('void Config::setC5Profile')}
+${method('void Config::setC5PilotIdentity')}
+${method('void Config::setC5Gain')}
+${method('void Config::setEnterRssi')}
+${method('void Config::setExitRssi')}
+${method('void Config::readC5TimingProfiles')}
+${method('void Config::applyTimingBatch')}
+${method('void Config::applyTimingSlot')}
 bool Config::write() { EEPROM.image = conf; modified = false; return true; }
 bool Config::loadFromSD() { return false; }
 int main() {
@@ -84,6 +103,20 @@ int main() {
         assert(c.getReceiverRadio() == (${defaultRadio} == 2 ? 2 : saved <= 2 ? saved : 0));
         assert(c.conf.frequency == 5695 && strcmp(c.conf.pilotName, "Preserve") == 0);
     }
+    c.setReceiverRadio(2);
+    c.modified = false;
+    const auto savedProfile = c.conf;
+    Config::TimingSlot slots[8]{};
+    slots[0] = {5658, 80, 65, "Pilot A", "", 0, true};
+    slots[1] = {0, 77, 62, "Pilot B", "", 0, false};
+    c.applyTimingBatch(slots, 3, 40, false);
+    Config::TimingProfile active[8]{};
+    c.readC5TimingProfiles(active);
+    assert(active[0].frequency == 5658 && active[0].enter == 80 && active[0].exit == 65);
+    assert(active[1].frequency == 0 && active[1].enter == 77 && active[1].exit == 62);
+    assert(c.getC5Gain() == 40);
+    assert(!c.modified);
+    assert(memcmp(&savedProfile, &c.conf, sizeof(c.conf)) == 0);
     puts("receiver defaults, 256 setter inputs, saved-config enforcement and pin map passed");
 }
 `;

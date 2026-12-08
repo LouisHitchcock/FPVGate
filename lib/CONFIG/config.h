@@ -639,8 +639,12 @@ class Config {
         bool racing;
     };
     TimingSlot timingSlot(uint8_t slot);
-    void applyTimingSlot(uint8_t slot, const TimingSlot& settings, bool persist);
-    void applyTimingGain(uint8_t gain, bool persist);
+    struct TimingProfile {
+        uint16_t frequency;
+        uint8_t enter, exit;
+    };
+    void readC5TimingProfiles(TimingProfile (&out)[8]);
+    void applyTimingBatch(const TimingSlot (&slots)[8], uint8_t mask, int gain, bool persist);
     uint8_t getC5PilotCount();
     uint16_t getC5Frequency(uint8_t pilot);
     uint8_t getC5EnterRssi(uint8_t pilot);
@@ -668,6 +672,8 @@ class Config {
 
    private:
     void writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMonitor);
+    portMUX_TYPE timingMux_ = portMUX_INITIALIZER_UNLOCKED;
+    void applyTimingSlot(uint8_t slot, const TimingSlot& settings, bool persist);
     TimingSlot timingOverlay_[9] = {};
     bool timingActive_[9] = {};
     int16_t timingGain_ = -1;

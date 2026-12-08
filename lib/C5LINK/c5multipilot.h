@@ -32,6 +32,7 @@ struct C5Pass {
     uint16_t peak;         // filtered peak, 0..1023
     uint32_t enterUs, exitUs;
     uint16_t frequency;
+    uint16_t floorRaw;
 };
 
 // The highest filtered value over a stretch of samples and the micros() of
@@ -179,6 +180,8 @@ private:
     uint16_t filtered_[C5Link::C5_MAX_PILOTS] = {};
     volatile uint16_t peakHold_[C5Link::C5_MAX_PILOTS] = {};
     C5Peak v1Peak_[C5Link::C5_MAX_PILOTS] = {};
+    uint16_t floorRaw_[C5Link::C5_MAX_PILOTS] = {};
+    uint16_t passFloor_[C5Link::C5_MAX_PILOTS] = {};
     uint32_t enterUs_[C5Link::C5_MAX_PILOTS] = {}, exitUs_[C5Link::C5_MAX_PILOTS] = {};
     C5EdgeEvent edges_[32] = {};
     uint8_t edgeRead_ = 0, edgeCount_ = 0;

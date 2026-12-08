@@ -66,3 +66,53 @@ Saved race results continue to use the existing paginated endpoint. [Race result
 | `GET /api/v1/traces/{timestamp}` | Saved Marshal RSSI trace. The response uses the receiver capture format, binary for v2 and JSON for legacy traces. Check Content-Type before decoding. |
 
 The trace endpoint exports saved RSSI samples at the recorder's interval and resolution. The live WebSocket remains the source for 10-bit C5 peaks and threshold edges.
+
+## SlapRF WebSocket extensions
+
+All commands use the same WebSocket and accept `op` or `cmd`. Send
+`{"cmd":"ping","clientTs":12345}` to get `clientTs` echoed with `gateUs`,
+`bootId` and the latest pass sequence. Existing `t` and `us` fields are
+available. The gate disables Nagle's algorithm for WebSocket connections.
+Measure clock offsets on the target network before relying on a sync tolerance.
+
+Subscribe using `{"cmd":"subscribe","sampleHz":100,"batchSize":4,"rssiHz":0}`.
+The sampled stream supports 50 Hz with two rows or 100 Hz with two to four rows
+per frame. It is independent of the peak-bucket stream. Each `rssiBatch`
+contains `seq`, `seqStep`, `bootId`, `gateUs`, nominal `dtUs`, measured
+`offsetUs[]`, per-row `enabledMask[]` and `samples[][]`. Add each row's offset
+to `gateUs` for its gate-clock timestamp. A row is a snapshot of the latest
+filtered receiver values. Disabled slots report zero. Use `rawMax` to select
+the scale.
+
+Send `{"cmd":"rssi_replay","since":123}` after subscribing to the sampled
+stream. The gate retains 256 rows, about 2.6 seconds at 100 Hz. The reply
+ends with `rssiReplayEnd`. A batch with `truncated:true` indicates skipped
+rows. Resume with the last row's sequence, computed from `seq` and `seqStep`.
+Pass replay is independent of RSSI replay.
+
+Send `set_nodes` with a `nodes` array containing one entry per receiver
+slot. Each can specify `slot` (defaults to array index), `freqMhz`,
+`enabled`, `enter` and `exit`. `enabled:false` or frequency zero parks a slot.
+Top-level `gain` sets C5 gain. Settings are volatile unless `persist:true`.
+The acknowledgement includes `ok` and an HTTP-style `status`. When present,
+`id` is echoed on command acknowledgements. Antenna and dBm are unavailable.
+Passes include `node`, `freqMhz`, `peakUs` and nullable `floorRaw` aliases
+or additions to the existing event. C5 floor is an estimate from filtered
+readings outside the crossing.
+
+Hello and info include the stable MAC-derived `uid` and the gate's display
+name. On the local subnet send UDP payload `FPVGATE_DISCOVER_V1` to port
+39491. The gate unicasts a JSON reply with `uid`, `gateId`, `gateName`,
+`bootId`, `httpPort` and `wsPath`. Use the source address of the reply.
+
+`{"cmd":"health"}` returns C5 connection and firmware status, scan-record
+rate, Ethernet link, Wi-Fi station RSSI, battery millivolts, heap and uptime.
+`sweepHz` is null on this firmware.
+
+`identify` with boolean `on` toggles local LED pulses and short buzzer chirps.
+Identify expires after 15 seconds. `race_state` accepts `countdown`, `running`,
+`finished` and `idle` to cue supported local hardware. `lap_fx` flashes the
+lap LEDs and accepts an optional `lapMs` for audio. These commands acknowledge
+queue acceptance and leave lap counts and saved results under the race
+controller's control. A timing client or WLED bridge can opt in to the `effect` subscription to
+receive accepted identify, race and lap cue requests.

@@ -78,6 +78,8 @@ void C5MultiPilot::update(uint32_t nowMs) {
     (void)nowMs;
     if (!config_ || !link_) return;
     xSemaphoreTake(updateMutex_, portMAX_DELAY);
+    Config::TimingProfile profiles[8];
+    config_->readC5TimingProfiles(profiles);
     // The race roster is frozen by start(), including after stop for history.
 
     portENTER_CRITICAL(&lapMux_);
@@ -93,15 +95,16 @@ void C5MultiPilot::update(uint32_t nowMs) {
 #if defined(C5_SHARED_MEDIAN_MS) && C5_SHARED_MEDIAN_MS > 0
     bool filterRosterChanged = false;
     for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i)
-        filterRosterChanged |= filterFrequency_[i] != config_->getC5Frequency(i);
+        filterRosterChanged |= filterFrequency_[i] != profiles[i].frequency;
     if (filterRosterChanged) {
         filterSettleUntilMs_ = nowMs + 100u; // native USB topology-settle interval
         for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
             levelFilter_[i].reset();
-            const uint8_t nadir=filterFrequency_[i] == config_->getC5Frequency(i) ? admission_[i].nadir : 254;
+            const uint8_t nadir=filterFrequency_[i] == profiles[i].frequency ? admission_[i].nadir : 254;
             admission_[i]=Admission{};
             admission_[i].nadir=nadir;
-            filterFrequency_[i] = config_->getC5Frequency(i);
+            if (filterFrequency_[i] != profiles[i].frequency) floorRaw_[i] = 0;
+            filterFrequency_[i] = profiles[i].frequency;
             filtered_[i] = 0;
             inside_[i] = false;
             belowUs_[i] = 0;
@@ -110,14 +113,14 @@ void C5MultiPilot::update(uint32_t nowMs) {
     }
 #endif
     for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
-        if (!config_->getC5Frequency(i)) {   // slot switched off
+        if (!profiles[i].frequency) {   // slot switched off
             filtered_[i] = 0;
             inside_[i] = false;
             belowUs_[i] = 0;
             continue;
         }
-        const uint16_t enterHi = (uint16_t)config_->getC5EnterRssi(i) * 4u;
-        const uint16_t exitHi = (uint16_t)config_->getC5ExitRssi(i) * 4u;
+        const uint16_t enterHi = (uint16_t)profiles[i].enter * 4u;
+        const uint16_t exitHi = (uint16_t)profiles[i].exit * 4u;
         uint16_t value = 0;
         uint32_t sampleUs = 0;
         while (link_->takeSample(i, value, sampleUs)) {
@@ -178,6 +181,7 @@ void C5MultiPilot::update(uint32_t nowMs) {
                 if (validGate && !inside_[i] && !a.held && a.jumping && value>=enterHi) {
                     a.held=true;
                     enterUs_[i]=sampleUs;
+                    passFloor_[i]=floorRaw_[i];
                     a.enterValue=value;
                     a.keptPeak=peak_[i];
                     peak_[i].start(value,sampleUs);
@@ -239,8 +243,11 @@ void C5MultiPilot::update(uint32_t nowMs) {
                     inside_[i] = true;
                     peak_[i].start(f, sampleUs);
                     enterUs_[i] = sampleUs;
+                    passFloor_[i] = floorRaw_[i];
                     edge(i, true, sampleUs, f, enterHi / 4);
                     belowUs_[i] = 0;
+                } else {
+                    floorRaw_[i] = floorRaw_[i] ? (7u * floorRaw_[i] + f) / 8u : f;
                 }
                 continue;
             }
@@ -276,7 +283,7 @@ void C5MultiPilot::endPass(uint8_t pilot) {
         portENTER_CRITICAL(&lapMux_);
         if (passCount_ < PASS_QUEUE)
             passes_[passCount_++] = {pilot, peak_[pilot].middleUs(), peak_[pilot].levelMiddleUs(), peak_[pilot].value,
-                                     enterUs_[pilot], exitUs_[pilot], config_->getC5Frequency(pilot)};
+                                     enterUs_[pilot], exitUs_[pilot], config_->getC5Frequency(pilot), uint16_t(passFloor_[pilot] ? passFloor_[pilot] : UINT16_MAX)};
         else
             passQueueFull_ = passQueueFull_ + 1;
         portEXIT_CRITICAL(&lapMux_);

@@ -1962,9 +1962,22 @@ Config::TimingSlot Config::timingSlot(uint8_t i) {
     return slot;
 }
 
-void Config::applyTimingGain(uint8_t gain, bool persist) {
-    timingGain_ = persist ? -1 : gain;
-    if (persist) setC5Gain(gain);
+void Config::readC5TimingProfiles(TimingProfile (&out)[8]) {
+    portENTER_CRITICAL(&timingMux_);
+    for (unsigned i = 0; i < 8; ++i)
+        out[i] = {getC5Frequency(i), getC5EnterRssi(i), getC5ExitRssi(i)};
+    portEXIT_CRITICAL(&timingMux_);
+}
+
+void Config::applyTimingBatch(const TimingSlot (&slots)[8], uint8_t mask, int gain, bool persist) {
+    portENTER_CRITICAL(&timingMux_);
+    if (gain >= 0) {
+        timingGain_ = persist ? -1 : gain;
+        if (persist) setC5Gain(gain);
+    }
+    for (uint8_t i = 0; i < 8; ++i)
+        if (mask & (1u << i)) applyTimingSlot(i, slots[i], persist);
+    portEXIT_CRITICAL(&timingMux_);
 }
 
 void Config::applyTimingSlot(uint8_t i, const TimingSlot& slot, bool persist) {

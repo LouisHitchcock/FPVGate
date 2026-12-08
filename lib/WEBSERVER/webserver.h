@@ -97,6 +97,9 @@ class Webserver : public TransportInterface {
 
    private:
     void startServices();
+    void serviceApiEffects(uint32_t now);
+    bool queueApiEffect(const char* command, JsonVariantConst args);
+    QueueHandle_t apiEffects_ = nullptr;
 
     Config *conf;
     LapTimer *timer;

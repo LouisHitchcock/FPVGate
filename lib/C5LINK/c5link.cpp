@@ -222,10 +222,12 @@ bool C5Link::slotsChanged() const {
 }
 
 void C5Link::sendSlots(uint32_t nowMs) {
+    Config::TimingProfile profiles[8];
+    config_->readC5TimingProfiles(profiles);
     char command[8 * 6 + 4] = "P";
     size_t n = 1;
     for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) {
-        sentSlots_[i] = config_->getC5Frequency(i);
+        sentSlots_[i] = profiles[i].frequency;
         n += snprintf(command + n, sizeof(command) - n, ",%u", sentSlots_[i]);
     }
     sendPayload(command);

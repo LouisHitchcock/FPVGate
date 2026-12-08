@@ -3,6 +3,10 @@
 #include "Arduino.h"
 class Config {
 public:
+    struct TimingProfile { uint16_t frequency; uint8_t enter, exit; };
+    void readC5TimingProfiles(TimingProfile (&out)[8]) {
+        for (unsigned i=0; i<8; ++i) out[i]={frequencies[i],enter,exit};
+    }
     bool persistOk = true;
     unsigned persistCalls = 0;
     bool write() { ++persistCalls; return persistOk; }

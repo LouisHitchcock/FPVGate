@@ -62,6 +62,11 @@ int main() {
     {
         Fixture f;
         f.detector.setPassStream(true);
+        for (int i = 0; i < 20; ++i) {
+            g_nowUs += 1000;
+            f.link.samples[0].push_back({120, micros()});
+            f.detector.update(millis());
+        }
         f.rfPass(0, 10);
         C5EdgeEvent enter, exit;
         C5Pass pass;
@@ -70,6 +75,7 @@ int main() {
         assert(enter.raw >= 4 * enter.threshold && exit.raw <= 4 * exit.threshold);
         assert(f.detector.takePass(pass) && pass.frequency == enter.frequency);
         assert(pass.enterUs == enter.us && pass.exitUs == exit.us);
+        assert(pass.floorRaw > 0 && pass.floorRaw < pass.peak);
         assert(pass.crossingUs >= enter.us && pass.crossingUs <= exit.us);
         assert(f.detector.takePeakHold(0) == exit.peak);
         assert(f.detector.takeRhPeak(0).value == exit.peak);

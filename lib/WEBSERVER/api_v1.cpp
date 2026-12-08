@@ -14,6 +14,11 @@
 #include <atomic>
 #include <mutex>
 #include <map>
+#include <WiFi.h>
+#include <lwip/sockets.h>
+#ifdef FPVGATE_ETH_W5500
+#include "ethnet.h"
+#endif
 
 namespace ApiV1 {
 namespace {
@@ -23,6 +28,12 @@ Config *conf;
 LapTimer *timer;
 C5MultiPilot *multi;
 C5Link *receiverLink;
+BatteryMonitor *boardBattery;
+EffectHandler effectHandler;
+int discoverySocket = -1;
+uint32_t lastDiscoveryMs;
+bool discoveryAnswered;
+
 uint32_t scanRateHz, scanSampleMs, scanSampleRecords;
 EventDirector *director;
 Config::TimingSlot observed[8]{};
@@ -30,7 +41,7 @@ uint8_t observedGain;
 bool observedReady;
 uint32_t checkedSlots;
 
-char boot[9], gate[24];
+char boot[9], gate[24], uid[13];
 HistorySnapshotAllocator jsonAllocator;
 std::recursive_mutex mutex;
 using Lock = std::lock_guard<std::recursive_mutex>;
@@ -38,12 +49,16 @@ std::atomic<uint32_t> leaseMs{0};
 std::atomic<uint32_t> latest{0};
 QueueHandle_t connections;
 const char *raceState = "idle";
-enum Kind { RSSI, ENTER, EXIT, PASS, RACE, SLOT };
-const char *const names[] = {"rssi", "enter", "exit", "pass", "race", "slot"};
+enum Kind { RSSI, ENTER, EXIT, PASS, RACE, SLOT, EFFECT, KIND_COUNT };
+const char *const names[] = {"rssi", "enter", "exit", "pass", "race", "slot", "effect"};
 struct Subscription {
     uint8_t hz = 30, mask = 63;
     int64_t last = 0;
     String command;
+    uint8_t sampleHz = 0, batchSize = 4;
+    uint32_t nextSample = 0, replayUntil = 0;
+    bool sampleReplay = false, sampleReplayLost = false;
+
     bool replaying = false, lost = false;
     uint32_t replayNext = 0, replayLast = 0;
     C5Peak peaks[8]{};
@@ -57,6 +72,40 @@ struct Record {
     uint8_t divisor;
 };
 Record ring[64];
+constexpr uint32_t SampleCapacity = 256;
+struct SampleRow {
+    int64_t us;
+    uint16_t raw[8];
+    uint8_t enabled;
+};
+SampleRow samples[SampleCapacity];
+uint32_t sampleSeq;
+int64_t nextSampleUs;
+std::atomic<uint8_t> rxValue{0};
+int slotUpdate(JsonVariant body, int single);
+
+void identity(JsonDocument &doc) {
+    doc["gateId"] = gate;
+    doc["uid"] = uid;
+    doc["gateName"] = String("FPVGate ") + String(conf->getTimerNumber());
+}
+void health(JsonDocument &doc) {
+    const bool online = receiverLink && receiverLink->online(millis());
+    doc["c5Online"] = online;
+    doc["c5Connected"] = online;
+    doc["c5Version"] = receiverLink ? receiverLink->version() : "";
+    doc["scanRateHz"] = scanRateHz;
+    doc["sweepHz"] = nullptr;
+    doc["wifiRssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+#ifdef FPVGATE_ETH_W5500
+    doc["ethLink"] = ethnet_link_up();
+#else
+    doc["ethLink"] = false;
+#endif
+    doc["vbatMv"] = boardBattery ? boardBattery->getBatteryVoltage() * 100u : 0u;
+    doc["heapFree"] = ESP.getFreeHeap();
+    doc["uptimeS"] = esp_timer_get_time() / 1000000;
+}
 int nodes() { return conf->getReceiverRadio() == 2 ? 8 : 1; }
 int64_t expand(uint32_t stamp, int64_t now) { return now + int32_t(stamp - uint32_t(now)); }
 void refresh() { leaseMs = millis() | 1u; }
@@ -75,7 +124,14 @@ String hello() {
     clockFields(doc);
     doc["type"] = "hello";
     doc["schemaVersion"] = 1;
-    doc["gateId"] = gate;
+    identity(doc);
+    doc["sampleHzMax"] = 100;
+    doc["capabilities"].add("rssiBatch");
+    doc["capabilities"].add("rssiReplay");
+    doc["capabilities"].add("set_nodes");
+    doc["capabilities"].add("identify");
+    doc["capabilities"].add("health");
+    doc["discoveryPort"] = 39491;
     doc["nodesMax"] = nodes();
     doc["rawMax"] = nodes() == 8 ? 1023 : 255;
     doc["rssiHz"] = 30;
@@ -104,6 +160,13 @@ void fields(JsonObject obj, const Record &record) {
     obj["exitUs"] = expand(p.exitUs, record.us);
     obj["peak"] = p.peak / record.divisor;
     obj["rawPeak"] = p.peak;
+    obj["node"] = p.pilot;
+    obj["freqMhz"] = p.frequency;
+    obj["peakUs"] = record.us;
+    if (p.floorRaw != UINT16_MAX)
+        obj["floorRaw"] = p.floorRaw;
+    else
+        obj["floorRaw"] = nullptr;
 }
 void edge(const C5EdgeEvent &e) {
     JsonDocument doc;
@@ -132,6 +195,7 @@ portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
 C5Peak rxBucket{};
 std::atomic<bool> rxInside{false};
 void rxSample(uint8_t value, uint32_t us) {
+    rxValue = value;
     static C5Peak peak{};
     static bool active = false, below = false;
     static uint32_t enterUs, exitUs;
@@ -151,7 +215,8 @@ void rxSample(uint8_t value, uint32_t us) {
     if (active && below && us - exitUs >= 300000) {
         RxRecord rec{};
         rec.pass = true;
-        rec.crossing = {0, peak.middleUs(), peak.middleUs(), peak.value, enterUs, exitUs, frequency};
+        rec.crossing = {0,       peak.middleUs(), peak.middleUs(), peak.value,
+                        enterUs, exitUs,          frequency,       UINT16_MAX};
         xQueueSend(rxQueue, &rec, 0);
         active = below = false;
     }
@@ -197,6 +262,7 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
             client->close(1013);
             return;
         }
+        client->client()->setNoDelay(true);
         refresh();
         client->text(hello());
     } else if (type == WS_EVT_DATA) {
@@ -205,7 +271,7 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
         auto &message = streams[id].command;
         if (frame->opcode == WS_TEXT && frame->index == 0)
             message = "";
-        if ((frame->opcode != WS_TEXT && frame->opcode != WS_CONTINUATION) || message.length() + len > 1024) {
+        if ((frame->opcode != WS_TEXT && frame->opcode != WS_CONTINUATION) || message.length() + len > 4096) {
             client->close(1003);
             return;
         }
@@ -222,13 +288,77 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
             client->close(1007);
             return;
         }
-        const String op = cmd["op"] | "";
-        if (op == "ping") {
+        const char *op = cmd["op"] | (cmd["cmd"] | "");
+        if (strcmp(op, "ping") == 0) {
             refresh();
             clockFields(out);
             out["type"] = "pong";
             out["t"] = cmd["t"];
-        } else if (op == "replay" && cmd["since"].is<uint32_t>()) {
+            out["clientTs"] = cmd["clientTs"].is<JsonVariant>() ? cmd["clientTs"] : cmd["t"];
+            out["gateUs"] = out["us"];
+        } else if (strcmp(op, "health") == 0) {
+            out["type"] = "health";
+            health(out);
+        } else if (strcmp(op, "set_nodes") == 0) {
+            auto list = cmd["nodes"].as<JsonArray>();
+            int status = 400;
+            if (list.size() == size_t(nodes()) && !cmd["antenna"].is<JsonVariant>()) {
+                bool valid = true;
+                for (size_t i = 0; i < list.size(); ++i) {
+                    auto node = list[i].as<JsonObject>();
+                    if (!node || (node["enabled"].is<JsonVariant>() && !node["enabled"].is<bool>()) ||
+                        (node["freqMhz"].is<JsonVariant>() && !node["freqMhz"].is<uint16_t>()) ||
+                        node["antenna"].is<JsonVariant>()) {
+                        valid = false;
+                        break;
+                    }
+                    if (!node["slot"].is<JsonVariant>())
+                        node["slot"] = i;
+                    if (node["freqMhz"].is<JsonVariant>())
+                        node["frequencyMhz"] = node["freqMhz"];
+                    if (!(node["enabled"] | true))
+                        node["frequencyMhz"] = 0;
+                    if ((node["enabled"] | false) && !(node["frequencyMhz"] | 0)) {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (valid) {
+                    cmd["slots"] = list;
+                    status = slotUpdate(cmd.as<JsonVariant>(), -1);
+                }
+            }
+            out["type"] = "set_nodes";
+            out["ok"] = status == 200;
+            out["status"] = status;
+        } else if (strcmp(op, "rssi_replay") == 0 && cmd["since"].is<uint32_t>()) {
+            auto &sub = streams[id];
+            if (sub.sampleHz) {
+                sub.sampleReplay = true;
+                sub.sampleReplayLost = false;
+                sub.replayUntil = sampleSeq;
+                sub.nextSample = std::min(cmd["since"].as<uint32_t>(), sampleSeq) + 1;
+                return;
+            }
+            out["type"] = "error";
+        } else if (strcmp(op, "identify") == 0 || strcmp(op, "race_state") == 0 ||
+                   strcmp(op, "lap_fx") == 0) {
+            out["type"] = op;
+            const bool accepted = effectHandler && effectHandler(op, cmd.as<JsonVariantConst>());
+            out["ok"] = accepted;
+            if (accepted) {
+                JsonDocument event;
+                event["command"] = op;
+                event["gateUs"] = esp_timer_get_time();
+                if (strcmp(op, "identify") == 0)
+                    event["on"] = cmd["on"];
+                else if (strcmp(op, "lap_fx") == 0)
+                    event["lapMs"] = cmd["lapMs"];
+                else
+                    event["state"] = cmd["state"];
+                publish(EFFECT, event);
+            }
+        } else if (strcmp(op, "replay") == 0 && cmd["since"].is<uint32_t>()) {
             uint32_t since = cmd["since"];
             auto &sub = streams[id];
             sub.replaying = true;
@@ -236,19 +366,25 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
             sub.replayLast = latest.load();
             sub.replayNext = sub.lost ? sub.replayLast - 63 : std::min(since, sub.replayLast) + 1;
             return;
-        } else if (op == "subscribe") {
+        } else if (strcmp(op, "subscribe") == 0) {
             auto &sub = streams[id];
             int hz = cmd["rssiHz"] | int(sub.hz);
+            int sampleHz = cmd["sampleHz"] | int(sub.sampleHz);
+            int batchSize = cmd["batchSize"] | (sampleHz == 50 ? 2 : int(sub.batchSize));
             unsigned mask = sub.mask;
             bool valid = hz >= 0 && hz <= 50 && (!cmd["rssiHz"].is<JsonVariant>() || cmd["rssiHz"].is<int>());
+            valid &= (sampleHz == 0 || sampleHz == 50 || sampleHz == 100) && batchSize >= 2 &&
+                     batchSize <= 4 && (sampleHz != 50 || batchSize == 2);
+            valid &= !cmd["sampleHz"].is<JsonVariant>() || cmd["sampleHz"].is<int>();
+            valid &= !cmd["batchSize"].is<JsonVariant>() || cmd["batchSize"].is<int>();
             if (cmd["events"].is<JsonVariant>()) {
                 mask = 0;
                 valid &= cmd["events"].is<JsonArray>();
                 for (JsonVariant event : cmd["events"].as<JsonArray>()) {
                     unsigned bit = 0;
-                    for (; bit < 6 && event != names[bit]; ++bit) {
+                    for (; bit < KIND_COUNT && event != names[bit]; ++bit) {
                     }
-                    valid &= bit < 6;
+                    valid &= bit < KIND_COUNT;
                     mask |= 1 << bit;
                 }
             }
@@ -258,12 +394,129 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
                         peak = {};
                 sub.mask = mask;
                 sub.hz = hz;
+                if (sub.sampleHz != sampleHz) {
+                    sub.nextSample = sampleSeq + 1;
+                    sub.sampleReplay = false;
+                }
+                sub.sampleHz = sampleHz;
+                sub.batchSize = batchSize;
                 return;
             }
             out["type"] = "error";
         } else
             out["type"] = "error";
+        if (cmd["id"].is<JsonVariant>())
+            out["id"] = cmd["id"];
         client->text(encode(out));
+    }
+}
+void collectSamples(int64_t now) {
+    if (now < nextSampleUs)
+        return;
+    if (!nextSampleUs || now - nextSampleUs >= 10000)
+        nextSampleUs = now;
+    nextSampleUs += 10000;
+    auto &row = samples[sampleSeq++ % SampleCapacity];
+    row.us = now;
+    row.enabled = 0;
+    for (int i = 0; i < nodes(); ++i) {
+        const bool enabled = nodes() == 8 ? conf->getC5Frequency(i) != 0 : conf->getFrequency() != 0;
+        if (enabled)
+            row.enabled |= 1u << i;
+        row.raw[i] = enabled ? (nodes() == 8 && multi ? multi->rssi(i) : rxValue.load()) : 0;
+    }
+}
+void sendSamples(uint32_t id, Subscription &sub) {
+    if (!sub.sampleHz || !ws.availableForWrite(id))
+        return;
+    const uint32_t oldest = sampleSeq > SampleCapacity ? sampleSeq - SampleCapacity + 1 : 1;
+    const uint32_t end = sub.sampleReplay ? sub.replayUntil : sampleSeq;
+    const uint32_t stride = sub.sampleHz == 100 ? 1 : 2;
+    bool truncated = sub.nextSample < oldest;
+    if (sub.sampleReplay && truncated)
+        sub.sampleReplayLost = true;
+    if (!sub.sampleReplay && sampleSeq >= sub.nextSample && sampleSeq - sub.nextSample > 16) {
+        sub.nextSample = sampleSeq - (sub.batchSize - 1) * stride;
+        truncated = true;
+    }
+    uint32_t first = std::max(sub.nextSample, oldest);
+    uint32_t count = first <= end ? (end - first) / stride + 1 : 0;
+    if (!sub.sampleReplay && count < sub.batchSize)
+        return;
+    if (!count) {
+        JsonDocument doc;
+        doc["type"] = "rssiReplayEnd";
+        doc["latestSeq"] = end;
+        doc["truncated"] = sub.sampleReplayLost;
+        if (ws.text(id, encode(doc))) {
+            sub.sampleReplay = false;
+            sub.nextSample = end + 1;
+        }
+        return;
+    }
+    count = std::min(count, uint32_t(sub.batchSize));
+    const auto &initial = samples[(first - 1) % SampleCapacity];
+    JsonDocument doc;
+    doc["type"] = "rssiBatch";
+    doc["rawMax"] = nodes() == 8 ? 1023 : 255;
+    doc["bootId"] = boot;
+    doc["gateUs"] = initial.us;
+    doc["dtUs"] = 10000 * stride;
+    doc["seq"] = first;
+    doc["seqStep"] = stride;
+    doc["truncated"] = truncated;
+    doc["replay"] = sub.sampleReplay;
+    auto rows = doc["samples"].to<JsonArray>();
+    for (uint32_t offset = 0; offset < count * stride; offset += stride) {
+        const auto &row = samples[(first + offset - 1) % SampleCapacity];
+        doc["offsetUs"].add(row.us - initial.us);
+        doc["enabledMask"].add(row.enabled);
+        auto values = rows.add<JsonArray>();
+        for (int i = 0; i < nodes(); ++i)
+            values.add(row.raw[i]);
+    }
+    if (ws.text(id, encode(doc)))
+        sub.nextSample = first + count * stride;
+}
+void discover(uint32_t now) {
+    constexpr uint16_t port = 39491;
+    constexpr char query[] = "FPVGATE_DISCOVER_V1";
+    static uint32_t retryMs;
+    if (discoverySocket < 0) {
+        if (retryMs && now - retryMs < 1000)
+            return;
+        retryMs = now;
+        const int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (fd < 0)
+            return;
+        sockaddr_in local{};
+        local.sin_family = AF_INET;
+        local.sin_port = htons(port);
+        local.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (bind(fd, reinterpret_cast<const sockaddr *>(&local), sizeof(local)) != 0) {
+            close(fd);
+            return;
+        }
+        discoverySocket = fd;
+    }
+    sockaddr_in source{};
+    socklen_t length = sizeof(source);
+    char message[sizeof(query)];
+    const int size = recvfrom(discoverySocket, message, sizeof(message), MSG_DONTWAIT,
+                              reinterpret_cast<sockaddr *>(&source), &length);
+    if (size != sizeof(query) - 1 || memcmp(message, query, sizeof(query) - 1) != 0 ||
+        (discoveryAnswered && now - lastDiscoveryMs < 20))
+        return;
+    JsonDocument doc;
+    identity(doc);
+    doc["bootId"] = boot;
+    doc["wsPath"] = "/api/v1/ws";
+    doc["httpPort"] = 80;
+    const auto payload = encode(doc);
+    if (sendto(discoverySocket, payload.c_str(), payload.length(), MSG_DONTWAIT,
+               reinterpret_cast<const sockaddr *>(&source), length) > 0) {
+        lastDiscoveryMs = now;
+        discoveryAnswered = true;
     }
 }
 void stream(Subscription &sub, uint32_t id, const C5Peak peaks[], uint8_t inside, int64_t now) {
@@ -336,6 +589,7 @@ void slotFields(JsonObject obj, int i) {
     auto s = conf->timingSlot(i);
     obj["slot"] = i;
     obj["frequencyMhz"] = s.frequency;
+    obj["enabled"] = s.frequency != 0;
     obj["enter"] = s.enter;
     obj["exit"] = s.exit;
     obj["name"] = String(s.name);
@@ -351,11 +605,12 @@ void info(AsyncWebServerRequest *req) {
     JsonDocument doc;
     clockFields(doc);
     doc["schemaVersion"] = 1;
-    doc["gateId"] = gate;
+    identity(doc);
     doc["hostname"] = "fpvgate.local";
     doc["version"] = FPVGATE_VERSION_STRING();
     doc["board"] = FPVGATE_BOARD_ID;
-    for (auto name : {"ws", "sse", "passes", "edges", "rssi", "replay", "volatileSlots", "raceResults", "raceControl", "eventDirector", "diagnostics", "traces"})
+    for (auto name : {"ws", "sse", "passes", "edges", "rssi", "replay", "volatileSlots", "raceResults",
+                      "raceControl", "eventDirector", "diagnostics", "traces"})
         doc["capabilities"].add(name);
     auto r = doc["radio"].to<JsonObject>();
     bool c5 = nodes() == 8;
@@ -378,6 +633,7 @@ void info(AsyncWebServerRequest *req) {
         r["filter"]["kind"] = "novacore";
     if (c5)
         r["filter"]["medianMs"] = C5MultiPilot::medianWindowMs();
+    r["maxSampleHz"] = 100;
     for (int i = 0; i < nodes(); ++i)
         slotFields(doc["slots"].add<JsonObject>(), i);
     doc["race"]["state"] = raceState;
@@ -443,13 +699,10 @@ int slotUpdate(JsonVariant body, int single) {
         }
     if (!mask)
         return 400;
-    if (body["gain"].is<JsonVariant>())
-        conf->applyTimingGain(body["gain"], persist);
-    bool gainChanged = body["gain"].is<JsonVariant>() && observedGain != conf->getC5Gain();
+    const int gain = body["gain"] | -1;
+    const bool gainChanged = gain >= 0 && gain != conf->getC5Gain();
+    conf->applyTimingBatch(slots, mask, gain, persist);
     observedGain = conf->getC5Gain();
-    for (int i = 0; i < nodes(); ++i)
-        if (mask & (1 << i))
-            conf->applyTimingSlot(i, slots[i], persist);
     const bool saved = persist && conf->write();
     for (int i = 0; i < nodes(); ++i)
         if (gainChanged || (mask & (1 << i))) {
@@ -502,6 +755,9 @@ void update() {
     Lock lock(mutex);
     if (!conf)
         return;
+    collectSamples(esp_timer_get_time());
+    if (nowMs % 5 == 0)
+        discover(nowMs);
     if (receiverLink && nowMs - scanSampleMs >= 1000) {
         const uint32_t records = receiverLink->scanRecords();
         scanRateHz = uint64_t(records - scanSampleRecords) * 1000 / (nowMs - scanSampleMs);
@@ -557,6 +813,7 @@ void update() {
     bool sample = sse.count() && due(httpStream);
     for (auto &entry : streams) {
         sendReplay(entry.first, entry.second);
+        sendSamples(entry.first, entry.second);
         sample |= due(entry.second);
     }
     if (!sample)
@@ -585,11 +842,14 @@ void update() {
     }
 }
 void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPilot *receiver,
-           EventDirector *events, C5Link *link, BatteryMonitor *battery, RaceHistory *history, Storage *storage) {
+           EventDirector *events, C5Link *link, BatteryMonitor *battery, RaceHistory *history,
+           Storage *storage, EffectHandler effects) {
     conf = config;
     timer = lapTimer;
     multi = receiver;
     receiverLink = link;
+    boardBattery = battery;
+    effectHandler = effects;
     scanSampleMs = millis();
     scanSampleRecords = link ? link->scanRecords() : 0;
     raceState = timer->isRaceRunning() ? "running" : "idle";
@@ -599,7 +859,8 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
     if (rxQueue)
         timer->observeSamples(rxSample);
     snprintf(boot, sizeof(boot), "%08lx", (unsigned long)esp_random());
-    snprintf(gate, sizeof(gate), "fpvgate-%012llx", ESP.getEfuseMac());
+    snprintf(uid, sizeof(uid), "%012llx", ESP.getEfuseMac());
+    snprintf(gate, sizeof(gate), "fpvgate-%s", uid);
     ws.onEvent(socketEvent);
     server.addHandler(&ws);
     sse.onConnect([](AsyncEventSourceClient *c) {
@@ -608,7 +869,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         c->send(hello(), "hello");
     });
     server.addHandler(&sse);
-    server.on("/api/v1/race", HTTP_GET, [](AsyncWebServerRequest* request) {
+    server.on("/api/v1/race", HTTP_GET, [](AsyncWebServerRequest *request) {
         Lock lock(mutex);
         JsonDocument doc(&jsonAllocator);
         doc["state"] = raceState;
@@ -619,31 +880,32 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         doc["heatStep"] = doc["activeStep"];
         auto slots = doc["slots"].to<JsonArray>();
         std::vector<uint32_t> single;
-        if (nodes() == 1) timer->getLapTimesForSave(single);
+        if (nodes() == 1)
+            timer->getLapTimesForSave(single);
         for (int i = 0; i < nodes(); ++i) {
             auto slot = slots.add<JsonObject>();
             slot["slot"] = i;
             auto laps = slot["laps"].to<JsonArray>();
             uint32_t times[C5MultiPilot::MAX_RACE_LAPS];
             const bool c5 = nodes() == 8;
-            const size_t count = c5 && multi ? multi->copyLaps(i, times, C5MultiPilot::MAX_RACE_LAPS)
-                                           : single.size();
+            const size_t count =
+                c5 && multi ? multi->copyLaps(i, times, C5MultiPilot::MAX_RACE_LAPS) : single.size();
             uint32_t best = 0, last = 0;
             for (size_t n = c5 ? 1 : 0; n < count; ++n) {
                 last = c5 ? times[n] : single[n];
                 laps.add(last);
-                if (!best || last < best) best = last;
+                if (!best || last < best)
+                    best = last;
             }
             slot["bestLapMs"] = best;
             slot["lastLapMs"] = last;
         }
         request->send(200, "application/json", encode(doc));
     });
-    server.on("/api/v1/diagnostics", HTTP_GET, [link,battery](AsyncWebServerRequest* request) {
+    server.on("/api/v1/diagnostics", HTTP_GET, [link, battery](AsyncWebServerRequest *request) {
         Lock lock(mutex);
         JsonDocument doc;
-        doc["c5Online"] = link && link->online(millis());
-        doc["c5Version"] = link ? link->version() : "";
+        health(doc);
         doc["scanRecords"] = link ? link->scanRecords() : 0;
         doc["scanRateHz"] = scanRateHz;
         if (link) {
@@ -660,14 +922,21 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         doc["linkedClients"]["lease"] = linked();
         request->send(200, "application/json", encode(doc));
     });
-    server.on("/api/v1/event", HTTP_GET, [storage](AsyncWebServerRequest* request) {
+    server.on("/api/v1/event", HTTP_GET, [storage](AsyncWebServerRequest *request) {
         const auto lease = director ? director->readLease() : nullptr;
-        if (!lease) { request->send(503); return; }
+        if (!lease) {
+            request->send(503);
+            return;
+        }
         size_t length = 0;
-        if (!storage->fileSize(EventDirector::PATH, length) || !length) { request->send(404); return; }
+        if (!storage->fileSize(EventDirector::PATH, length) || !length) {
+            request->send(404);
+            return;
+        }
         const String prefix = String("{\"schemaVersion\":1,\"gateId\":\"") + gate + "\",\"event\":";
-        request->send(request->beginResponse("application/json", prefix.length() + length + 1,
-            [storage,lease,prefix,length](uint8_t* buffer, size_t max, size_t index) -> size_t {
+        request->send(request->beginResponse(
+            "application/json", prefix.length() + length + 1,
+            [storage, lease, prefix, length](uint8_t *buffer, size_t max, size_t index) -> size_t {
                 if (index < prefix.length()) {
                     const size_t count = std::min(max, size_t(prefix.length()) - index);
                     memcpy(buffer, prefix.c_str() + index, count);
@@ -675,21 +944,28 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
                 }
                 index -= prefix.length();
                 if (index < length)
-                    return storage->readBinaryRange(EventDirector::PATH, index, buffer, std::min(max, length-index));
-                if (index == length && max) { *buffer = '}'; return 1; }
+                    return storage->readBinaryRange(EventDirector::PATH, index, buffer,
+                                                    std::min(max, length - index));
+                if (index == length && max) {
+                    *buffer = '}';
+                    return 1;
+                }
                 return 0;
             }));
     });
-    server.on("/api/v1/traces", HTTP_GET, [history](AsyncWebServerRequest* request) {
-        JsonDocument doc(&jsonAllocator);
-        doc["schemaVersion"] = 1;
-        doc["gateId"] = gate;
-        if (!history->writeTraceIndex(doc["traces"].to<JsonArray>()) || doc.overflowed()) {
-            request->send(503);
-            return;
-        }
-        request->send(200, "application/json", encode(doc));
-    }).setFilter([](AsyncWebServerRequest* request) { return request->url() == "/api/v1/traces"; });
+    server
+        .on("/api/v1/traces", HTTP_GET,
+            [history](AsyncWebServerRequest *request) {
+                JsonDocument doc(&jsonAllocator);
+                doc["schemaVersion"] = 1;
+                doc["gateId"] = gate;
+                if (!history->writeTraceIndex(doc["traces"].to<JsonArray>()) || doc.overflowed()) {
+                    request->send(503);
+                    return;
+                }
+                request->send(200, "application/json", encode(doc));
+            })
+        .setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/traces"; });
     server.on("/api/v1/info", HTTP_GET, info);
     server.on("/api/v1/clock", HTTP_GET, [](AsyncWebServerRequest *r) {
         Lock lock(mutex);
@@ -747,7 +1023,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         uint16_t peak = nodes() == 8 ? level * 4 : level;
         uint32_t us = micros();
         edge({i, slot.enter, true, us, peak, peak, slot.frequency});
-        pass({i, us, us, peak, us, us, slot.frequency});
+        pass({i, us, us, peak, us, us, slot.frequency, UINT16_MAX});
         edge({i, slot.exit, false, us, 0, peak, slot.frequency});
         r->send(200, "application/json", "{\"ok\":true}");
     });

@@ -1,5 +1,6 @@
 // Run on an idle gate with Phase 1 firmware: node tests/api-v1-live.mjs http://192.168.7.1
 import assert from 'node:assert/strict';
+import {createSocket} from 'node:dgram';
 
 const base = new URL(process.argv[2]);
 const api = async (path, body) => {
@@ -32,6 +33,19 @@ if (process.argv.includes('--phase2')) {
     assert.equal(event.schemaVersion, 1);
     assert.ok(event.event);
   }
+}
+if (process.argv.includes('--slaprf')) {
+  const udp = createSocket('udp4');
+  try {
+    const reply = await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Discovery timed out')), 3000);
+      udp.once('message', data => { clearTimeout(timeout); resolve(JSON.parse(data)); });
+      udp.once('error', error => { clearTimeout(timeout); reject(error); });
+      udp.send('FPVGATE_DISCOVER_V1', 39491, base.hostname);
+    });
+    assert.equal(reply.uid, info.uid);
+    assert.equal(reply.wsPath, '/api/v1/ws');
+  } finally { udp.close(); }
 }
 const original = info.slots.at(-1);
 const savedProfile = async () => {
@@ -82,6 +96,38 @@ let changed = false;
 try {
   assert.equal((await frame('hello')).bootId, info.bootId);
   assert.equal((await sseEvent('hello')).bootId, info.bootId);
+  if (process.argv.includes('--slaprf')) {
+    assert.match(info.uid, /^[0-9a-f]{12}$/);
+    ws.send(JSON.stringify({cmd:'ping', clientTs:1234, id:'clock'}));
+    const clock = await frame('pong');
+    assert.equal(clock.id, 'clock');
+    assert.equal(clock.clientTs, 1234);
+    assert.equal(clock.gateUs, clock.us);
+    ws.send(JSON.stringify({cmd:'health'}));
+    const health = await frame('health');
+    assert.equal(typeof health.c5Connected, 'boolean');
+    assert.equal(typeof health.vbatMv, 'number');
+    ws.send(JSON.stringify({cmd:'subscribe', sampleHz:100, batchSize:4}));
+    const batch = await frame('rssiBatch');
+    assert.equal(batch.samples.length, 4);
+    assert.equal(batch.offsetUs[0], 0);
+    assert.equal(batch.samples[0].length, info.radio.nodesMax);
+    assert.equal(batch.dtUs, 10000);
+    assert.equal(batch.rawMax, info.radio.rawMax);
+    ws.send(JSON.stringify({cmd:'rssi_replay', since:batch.seq - 1}));
+    assert.equal((await frame('rssiReplayEnd')).truncated, false);
+    assert.ok(frames.some(row => row.type === 'rssiBatch' && row.replay && row.seq === batch.seq));
+    ws.send(JSON.stringify({cmd:'subscribe', sampleHz:0}));
+    ws.send(JSON.stringify({cmd:'set_nodes', nodes:info.slots.map(s => ({
+      slot:s.slot, freqMhz:s.frequencyMhz, enabled:s.frequencyMhz !== 0
+    }))}));
+    assert.equal((await frame('set_nodes')).ok, true);
+    assert.deepEqual(await savedProfile(), saved);
+    for (let i=frames.length-1;i>=0;--i)
+      if (frames[i].type === 'slot') frames.splice(i,1);
+    ws.send(JSON.stringify({cmd:'identify', on:false}));
+    assert.equal((await frame('identify')).ok, true);
+  }
   const rssi = await frame('rssi');
   assert.equal(rssi.raw.length, info.radio.nodesMax);
   assert.equal(rssi.peakAge.length, rssi.raw.length);

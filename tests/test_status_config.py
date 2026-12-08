@@ -15,6 +15,8 @@ class StatusConfigTests(unittest.TestCase):
 #include <ArduinoJson.h>
 #include "history_snapshot.h"
 using AsyncResponseStream = std::ostringstream;
+struct portMUX_TYPE {};
+#define portMUX_INITIALIZER_UNLOCKED {}
 #define FPVGATE_C5MK_AIO 1
 '''+header+'\n'+method+'''
 int main() {
@@ -60,6 +62,8 @@ int main() {
 #include <ArduinoJson.h>
 #include "history_snapshot.h"
 using AsyncResponseStream = std::ostringstream;
+struct portMUX_TYPE {};
+#define portMUX_INITIALIZER_UNLOCKED {}
 #define FPVGATE_C5MK_AIO 1
 #define DEBUG(...) ((void)0)
 '''+header+r'''

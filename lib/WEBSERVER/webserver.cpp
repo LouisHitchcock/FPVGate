@@ -624,6 +624,90 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
     c5Image_.ok = true;
 }
 
+namespace {
+enum class ApiEffect : uint8_t { IdentifyOn, IdentifyOff, Countdown, Start, Stop, Clear, Lap };
+struct ApiEffectRequest { ApiEffect effect; uint32_t lapMs; };
+}
+
+bool Webserver::queueApiEffect(const char* command, JsonVariantConst args) {
+    ApiEffectRequest request{};
+    if (strcmp(command, "identify") == 0) {
+        if (!args["on"].is<bool>()) return false;
+        request.effect = args["on"].as<bool>() ? ApiEffect::IdentifyOn : ApiEffect::IdentifyOff;
+    } else if (strcmp(command, "lap_fx") == 0) {
+        if (args["lapMs"].is<JsonVariantConst>() && !args["lapMs"].is<uint32_t>()) return false;
+        request.effect = ApiEffect::Lap;
+        request.lapMs = args["lapMs"] | 0u;
+    } else {
+        const char* state = args["state"] | "";
+        if (strcmp(state, "countdown") == 0) request.effect = ApiEffect::Countdown;
+        else if (strcmp(state, "running") == 0) request.effect = ApiEffect::Start;
+        else if (strcmp(state, "finished") == 0) request.effect = ApiEffect::Stop;
+        else if (strcmp(state, "idle") == 0) request.effect = ApiEffect::Clear;
+        else return false;
+    }
+    return apiEffects_ && xQueueSend(apiEffects_, &request, 0) == pdTRUE;
+}
+
+void Webserver::serviceApiEffects(uint32_t now) {
+    static bool identifying;
+    static uint32_t identifyStarted, lastSignal;
+    ApiEffectRequest request;
+    while (apiEffects_ && xQueueReceive(apiEffects_, &request, 0) == pdTRUE) {
+        switch (request.effect) {
+        case ApiEffect::IdentifyOn:
+            identifying = true;
+            identifyStarted = now;
+            lastSignal = now - 500;
+            break;
+        case ApiEffect::IdentifyOff:
+            identifying = false;
+            break;
+        case ApiEffect::Countdown:
+            setPendingLcdEvent(PendingLcdEvent::Countdown);
+            break;
+        case ApiEffect::Start:
+            if (led) led->on(200);
+#ifdef HAS_RGB_LED
+            if (g_rgbLed) g_rgbLed->flashGreen();
+#endif
+#ifdef HAS_I2S_AUDIO
+            if (g_audioAnnouncer) g_audioAnnouncer->announceRaceStart();
+#endif
+            break;
+        case ApiEffect::Stop:
+            setPendingLcdEvent(PendingLcdEvent::ShowFinish);
+#ifdef HAS_I2S_AUDIO
+            if (g_audioAnnouncer) g_audioAnnouncer->announceRaceStop();
+#endif
+            break;
+        case ApiEffect::Clear:
+#ifdef HAS_RGB_LED
+            if (g_rgbLed) g_rgbLed->flashReset();
+#endif
+            break;
+        case ApiEffect::Lap:
+            if (led) led->on(150);
+#ifdef HAS_RGB_LED
+            if (g_rgbLed) g_rgbLed->flashLap();
+#endif
+#ifdef HAS_I2S_AUDIO
+            if (g_audioAnnouncer && request.lapMs) g_audioAnnouncer->announceLap(request.lapMs);
+#endif
+            break;
+        }
+    }
+    if (identifying && now - identifyStarted >= 15000) identifying = false;
+    if (identifying && now - lastSignal >= 500) {
+        lastSignal = now;
+        if (led) led->on(170);
+        if (buz) buz->beep(40);
+#ifdef HAS_RGB_LED
+        if (g_rgbLed) g_rgbLed->flashLap();
+#endif
+    }
+}
+
 void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     if (const uint32_t free = lowHeapPending) {
         lowHeapPending = 0;
@@ -640,7 +724,10 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             lowHeap.wifiRssi = WiFi.RSSI();
         }
     }
-    if (servicesStarted) ApiV1::update();
+    if (servicesStarted) {
+        ApiV1::update();
+        serviceApiEffects(currentTimeMs);
+    }
     sendRhUpdates(currentTimeMs);
     static uint32_t lastC5EventMs = 0;
     if (c5Link && c5MultiPilot && servicesStarted && conf->getReceiverRadio() == 2 &&
@@ -2497,7 +2584,9 @@ EEPROM:\n";
     server.onNotFound(handleNotFound);
 
     server.addHandler(&events);
-    ApiV1::begin(server, conf, timer, c5MultiPilot, eventDirector, c5Link, monitor, history, storage);
+    apiEffects_ = xQueueCreate(8, sizeof(ApiEffectRequest));
+    ApiV1::begin(server, conf, timer, c5MultiPilot, eventDirector, c5Link, monitor, history, storage,
+        [this](const char* command, JsonVariantConst args) { return queueApiEffect(command, args); });
     server.addHandler(&rhEvents);
     server.addHandler(configJsonHandler);
 
