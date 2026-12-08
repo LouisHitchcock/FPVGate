@@ -94,3 +94,97 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal #voicePackStatus{font-size:13px!important;line-height:1.5;margin:8px 0}
 @media(max-width:800px){#settingsModal .cfg-row>.cfg-row-help{grid-column:1/-1}}
 #settingsModal .cfg-group>:is(#eventDirectorPreferences,#c5FwSection)>h3{display:none}
+/* Concept A: 8-pilot C5 Pit-Board Table in Pilot & channel */
+#settingsModal .c5b-root{display:flex;flex-direction:column;gap:12px;min-width:0}
+#settingsModal .c5b-root[hidden]{display:none!important}
+#settingsModal .c5b-head-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#settingsModal .c5b-mode-pill{font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;background:color-mix(in srgb,var(--cfg-accent) 16%,transparent);color:var(--cfg-accent)}
+#settingsModal .c5b-save-note{font-size:12px;color:var(--cfg-muted)}
+#settingsModal .c5b-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--cfg-side) 65%,transparent);min-width:0}
+#settingsModal .c5b-tb-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+#settingsModal .c5b-lbl{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--cfg-muted)}
+#settingsModal .c5b-chip{min-height:30px!important;padding:4px 10px!important;font-size:12px!important;font-weight:500;border-radius:6px;background:color-mix(in srgb,var(--cfg-strong) 8%,transparent)!important;color:var(--cfg-strong)!important;border:1px solid transparent!important;margin:0!important}
+#settingsModal .c5b-chip:hover:not(:disabled){background:color-mix(in srgb,var(--cfg-strong) 14%,transparent)!important;filter:none}
+#settingsModal .c5b-chip-active{background:color-mix(in srgb,var(--cfg-accent) 22%,transparent)!important;color:var(--cfg-accent)!important;font-weight:600}
+#settingsModal .c5b-cal-jump{margin-left:auto!important}
+#settingsModal .c5b-sel-sm{width:auto!important;max-width:150px;min-height:30px!important;padding:4px 8px!important;font-size:12px!important;border-radius:6px}
+#settingsModal .c5b-stepper{display:inline-flex;align-items:center;gap:2px;background:var(--cfg-field);border-radius:6px;padding:2px}
+#settingsModal .c5b-step-btn{min-height:26px!important;width:26px;padding:0!important;font-size:14px!important;font-weight:600;border-radius:4px;background:color-mix(in srgb,var(--cfg-strong) 9%,transparent)!important;margin:0!important}
+#settingsModal .c5b-gain-val{width:46px!important;min-width:46px;min-height:26px!important;padding:2px 4px!important;text-align:center;font-size:12px!important;font-weight:600;border:0!important;background:transparent!important}
+#settingsModal .c5b-tbl{display:flex;flex-direction:column;gap:5px;min-width:0}
+#settingsModal .c5b-tbl-head,#settingsModal .c5b-row{display:grid;grid-template-columns:22px 30px minmax(0,1.2fr) minmax(0,1fr) 124px 74px 48px;align-items:center;gap:8px;padding:0 10px;min-width:0}
+#settingsModal .c5b-tbl-head{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--cfg-muted);padding-bottom:3px}
+#settingsModal .c5b-col-r{text-align:right}
+#settingsModal .c5b-rows{display:flex;flex-direction:column;gap:5px}
+#settingsModal .c5b-row{min-height:46px;padding-top:6px;padding-bottom:6px;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--cfg-strong) 3%,transparent);transition:background .15s}
+#settingsModal .c5b-row.c5b-off{opacity:.58;background:color-mix(in srgb,var(--cfg-strong) 2%,transparent)}
+#settingsModal .c5b-slot-num{font-size:12px;font-weight:700;color:var(--cfg-muted);font-variant-numeric:tabular-nums}
+#settingsModal .c5b-color{width:26px!important;min-width:26px;height:26px!important;padding:0!important;border:0!important;border-radius:6px;background:transparent!important;cursor:pointer;overflow:hidden}
+#settingsModal .c5b-color::-webkit-color-swatch-wrapper{padding:0}
+#settingsModal .c5b-color::-webkit-color-swatch{border:0;border-radius:6px}
+#settingsModal .c5b-inp,#settingsModal .c5b-sel{width:100%!important;min-width:0;min-height:32px!important;padding:4px 8px!important;font-size:13px!important;border-radius:6px;border:1px solid transparent!important;background:var(--cfg-field)!important;color:var(--cfg-strong)!important}
+#settingsModal .c5b-sel{font-variant-numeric:tabular-nums}
+#settingsModal .c5b-th-pill{min-height:26px!important;padding:2px 8px!important;font-size:11px!important;font-variant-numeric:tabular-nums;border-radius:99px!important;background:color-mix(in srgb,var(--cfg-strong) 7%,transparent)!important;color:var(--cfg-muted)!important;margin:0!important;white-space:nowrap}
+#settingsModal .c5b-th-pill:hover{color:var(--cfg-strong)!important}
+#settingsModal .c5b-race-cell{display:flex;justify-content:flex-end}
+#settingsModal .c5b-event-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--cfg-accent) 11%,transparent);color:var(--cfg-body);font-size:12px;line-height:1.45}
+#settingsModal .c5b-event-banner[hidden]{display:none!important}
+#settingsModal .c5b-event-banner strong{color:var(--cfg-strong)}
+
+/* Receiver Tuning (Live Signals + Waterfall) */
+#settingsModal .rt-host{min-width:0}
+#settingsModal .rt-root{display:flex;flex-direction:column;gap:14px;min-width:0}
+#settingsModal .rt-head-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#settingsModal .rt-live-pill{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:var(--cfg-strong);padding:5px 11px;border-radius:99px;background:color-mix(in srgb,var(--cfg-side) 75%,transparent)}
+#settingsModal .rt-dot{width:8px;height:8px;border-radius:50%;background:var(--cfg-muted);flex:none}
+#settingsModal .rt-dot.on{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.22)}
+#settingsModal .rt-gain-ctl{display:inline-flex;align-items:center;gap:8px}
+#settingsModal .rt-gain-ctl[hidden]{display:none!important}
+#settingsModal .rt-ctl-lbl{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--cfg-muted)}
+#settingsModal .rt-card{background:color-mix(in srgb,var(--cfg-side) 55%,transparent);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;border:1px solid transparent;min-width:0}
+#settingsModal .rt-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+#settingsModal .rt-card-title{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+#settingsModal .rt-card-title h4{margin:0!important;font-size:15px!important;font-weight:600;color:var(--cfg-strong)!important}
+#settingsModal .rt-eyebrow{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--cfg-muted)}
+#settingsModal .rt-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+#settingsModal .rt-inline-sel{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--cfg-muted);max-width:100%}
+#settingsModal .rt-inline-sel select{width:auto!important;max-width:100%;min-height:30px!important;padding:4px 8px!important;font-size:12px!important;border-radius:6px}
+#settingsModal .rt-chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--cfg-strong);cursor:pointer;white-space:nowrap}
+#settingsModal .rt-chk input{margin:0!important}
+#settingsModal .rt-btn{min-height:30px!important;padding:4px 11px!important;font-size:12px!important;font-weight:500;border-radius:6px;background:color-mix(in srgb,var(--cfg-strong) 9%,transparent)!important;color:var(--cfg-strong)!important;border:1px solid transparent!important;margin:0!important}
+#settingsModal .rt-btn:hover:not(:disabled){background:color-mix(in srgb,var(--cfg-strong) 16%,transparent)!important;filter:none}
+#settingsModal .rt-btn-active{background:color-mix(in srgb,var(--cfg-accent) 24%,transparent)!important;color:var(--cfg-accent)!important;font-weight:600}
+#settingsModal .rt-legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--cfg-muted)}
+#settingsModal .rt-legend span{display:inline-flex;align-items:center;gap:6px}
+#settingsModal .rt-leg-line{display:inline-block;width:14px;height:0;border-top:2px solid #4cc9f0}
+#settingsModal .rt-leg-peak{border-top:2px dashed #f7b32b}
+#settingsModal .rt-leg-meta{margin-left:auto;font-variant-numeric:tabular-nums}
+#settingsModal .rt-canvas-wrap{width:100%;border-radius:8px;overflow:hidden;min-width:0}
+#settingsModal .rt-canvas-wrap canvas{display:block;width:100%;cursor:pointer}
+#settingsModal .rt-strongest{font-size:12px;font-weight:600;color:var(--cfg-strong);font-variant-numeric:tabular-nums}
+#settingsModal .rt-inspect{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:8px;font-size:12px;color:var(--cfg-body)}
+#settingsModal .rt-inspect[hidden]{display:none!important}
+#settingsModal .rt-insp-main{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+#settingsModal .rt-insp-dot{width:10px;height:10px;border-radius:50%;flex:none}
+#settingsModal .rt-insp-name{color:var(--cfg-strong);font-weight:600}
+#settingsModal .rt-insp-stat{color:var(--cfg-muted);font-variant-numeric:tabular-nums}
+#settingsModal .rt-insp-stat b{color:var(--cfg-strong)}
+#settingsModal .rt-caption{font-size:11px;color:var(--cfg-muted)}
+
+/* Responsive collapse for Concept A Pit-Board Table (zero horizontal overflow down to 320px) */
+@media(max-width:920px){
+  #settingsModal .c5b-tbl-head{display:none}
+  #settingsModal .c5b-row{grid-template-columns:20px 28px minmax(0,1fr) auto;grid-template-areas:"num col freq race" "name name phon th";gap:7px 8px;padding:9px 10px}
+  #settingsModal .c5b-slot-num{grid-area:num}
+  #settingsModal .c5b-color{grid-area:col}
+  #settingsModal .c5b-freq{grid-area:freq}
+  #settingsModal .c5b-race-cell{grid-area:race}
+  #settingsModal .c5b-name{grid-area:name}
+  #settingsModal .c5b-phon{grid-area:phon}
+  #settingsModal .c5b-th-pill{grid-area:th;justify-self:end}
+  #settingsModal .c5b-cal-jump{margin-left:0!important}
+}
+@media(max-width:480px){
+  #settingsModal .c5b-row{grid-template-columns:18px 26px minmax(0,1fr) auto;grid-template-areas:"num col freq race" "name name name name" "phon phon th th"}
+  #settingsModal .rt-card{padding:10px 11px}
+}

@@ -54,6 +54,9 @@ const C5UI = (() => {
   let calib = { phase: "idle", ambient: [], samples: [], results: [] };
   let lastCards = 0;
   let geom = null;           // chart geometry from the last draw
+  const listeners = new Set();
+  let lastRaceState = false;
+  const emitChange = () => { listeners.forEach(fn => { try { fn(); } catch (_) {} }); };
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const now = () => performance.now() / 1000;
@@ -299,10 +302,12 @@ const C5UI = (() => {
       } else if (t.classList.contains("c5p-pname") || t.classList.contains("c5p-pphon")) {
         pilots[i][t.classList.contains("c5p-pname") ? "name" : "phonetic"] = t.value.trim().slice(0, 20);
         scheduleSave();
+        emitChange();
       } else if (t.classList.contains("c5p-racechk")) {
         pilots[i].race = t.checked;
         refreshCardStates();
         scheduleSave();
+        emitChange();
       }
     });
     // Sliders and colours preview live; sliders save on change.
@@ -316,6 +321,7 @@ const C5UI = (() => {
       pilots[+t.dataset.i].color = t.value;
       refreshCardStates();
       scheduleSave();
+      emitChange();
     });
 
     const cv = document.getElementById("c5pChart");
@@ -360,6 +366,7 @@ const C5UI = (() => {
     const inp = $("#c5pGain");
     if (inp) inp.value = v;
     scheduleSave();
+    emitChange();
   }
 
   function setFreq(i, f, bandIndex) {
@@ -371,6 +378,7 @@ const C5UI = (() => {
     calib.results[i] = undefined;
     refreshCardStates();
     scheduleSave();
+    emitChange();
   }
 
   // Keeps exit below enter: moving one past the other pushes it along.
@@ -387,6 +395,7 @@ const C5UI = (() => {
     }
     refreshCardStates();
     if (!dragging) scheduleSave();
+    emitChange();
   }
 
   function fillFromBand() {
@@ -412,6 +421,7 @@ const C5UI = (() => {
         : `Filled pilots 1–8 from ${b.label}.`;
     }
     scheduleSave();
+    emitChange();
   }
 
   // ---- saving ------------------------------------------------------------------------
@@ -462,6 +472,7 @@ const C5UI = (() => {
       }
     }
     recordCalibrationSample(rssi, d);
+    if (live.race !== lastRaceState) { lastRaceState = live.race; emitChange(); }
     if (built) {
       document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pGain, [data-gain], #c5pFill, #c5pBand").forEach(el => { el.disabled = live.race; });
       $("#c5pCalStart").disabled = live.race || calib.phase === "ambient" || calib.phase === "recording";
@@ -1044,6 +1055,7 @@ const C5UI = (() => {
     }
     const inp = $("#c5pGain");
     if (inp && document.activeElement !== inp) inp.value = gain;
+    emitChange();
   }
 
   function getProfilesForSave() {
@@ -1096,6 +1108,7 @@ const C5UI = (() => {
     }
     if (built) buildCards();
     scheduleSave();
+    emitChange();
     return noChannel;
   }
 
@@ -1124,6 +1137,116 @@ const C5UI = (() => {
   }
   requestAnimationFrame(frame);
 
-  return { load, getProfilesForSave, getGain: () => gain, onRssi, onLap, setVisible, saveState: () => saveState, channelName,
-           getRacePilots, getSlots, applyHeat, marshalThresholdTarget, saveMarshalThresholds };
+  const PRESETS = {
+    r8: [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],
+    imd6: [5658, 5695, 5760, 5800, 5880, 5917, 0, 0],
+    r4: [5658, 5732, 5843, 5917, 0, 0, 0, 0],
+  };
+
+  function setSlot(i, patch) {
+    if (i < 0 || i >= SLOTS || !patch) return;
+    const p = pilots[i];
+    let changed = false;
+    if ("freq" in patch && !live.race) {
+      const f = patch.freq && inRange(+patch.freq) ? +patch.freq : 0;
+      if (f !== p.freq) {
+        p.freq = f;
+        hist[i].t.length = hist[i].v.length = 0;
+        laps[i] = { count: 0, last: null, best: null, flashUntil: 0 };
+        calib.results[i] = undefined;
+        changed = true;
+      }
+      if (Number.isInteger(patch.bandIndex)) p.bandIndex = patch.bandIndex;
+    }
+    if ("name" in patch) { p.name = String(patch.name || "").trim().slice(0, 20); changed = true; }
+    if ("phonetic" in patch) { p.phonetic = String(patch.phonetic || "").trim().slice(0, 20); changed = true; }
+    if ("color" in patch && /^#[0-9a-fA-F]{6}$/.test(patch.color)) { p.color = patch.color; changed = true; }
+    if ("race" in patch && !live.race) { p.race = !!patch.race; changed = true; }
+    if (!changed) return;
+    if (built) {
+      const sel = document.querySelector(`.c5p-freq[data-i="${i}"]`);
+      if (sel && "freq" in patch) sel.innerHTML = freqOptions(p.freq, p.bandIndex);
+      refreshCardStates();
+    }
+    scheduleSave();
+    emitChange();
+  }
+
+  function applyBand(idx) {
+    if (live.race) return null;
+    const b = bandTables().find(x => x.index === +idx);
+    if (!b) return null;
+    const skipped = [];
+    for (let i = 0; i < SLOTS; i++) {
+      const f = b.freqs[i] || 0;
+      if (f && !inRange(f)) skipped.push(`${b.value}${i + 1} (${f} MHz)`);
+      pilots[i].freq = f && inRange(f) ? f : 0;
+      pilots[i].bandIndex = b.index;
+      hist[i].t.length = hist[i].v.length = 0;
+      laps[i] = { count: 0, last: null, best: null, flashUntil: 0 };
+    }
+    calib.results = [];
+    if (built) {
+      const bandSel = $("#c5pBand");
+      if (bandSel) bandSel.value = String(b.index);
+      buildCards();
+    }
+    scheduleSave();
+    emitChange();
+    return { label: b.label, skipped };
+  }
+
+  function applyPreset(id) {
+    if (live.race) return false;
+    const freqs = PRESETS[id];
+    if (!freqs) return false;
+    for (let i = 0; i < SLOTS; i++) {
+      const f = freqs[i] || 0;
+      if (f !== pilots[i].freq) {
+        hist[i].t.length = hist[i].v.length = 0;
+        laps[i] = { count: 0, last: null, best: null, flashUntil: 0 };
+      }
+      pilots[i].freq = f;
+      pilots[i].race = f > 0;
+    }
+    calib.results = [];
+    if (built) buildCards();
+    scheduleSave();
+    emitChange();
+    return true;
+  }
+
+  function focusSlot(i) {
+    focus = clamp(i | 0, 0, SLOTS - 1);
+    if (built) refreshCardStates();
+  }
+
+  function getState() {
+    return {
+      pilots: pilots.map((p, slot) => ({
+        slot, freq: p.freq, bandIndex: p.bandIndex, enter: p.enter, exit: p.exit,
+        name: p.name, phonetic: p.phonetic, color: colorOf(slot), race: p.race,
+        channel: channelName(p.freq, p.bandIndex), label: pilotLabel(slot),
+      })),
+      gain,
+      live: { ...live },
+      saveState,
+      minMhz: MIN_MHZ,
+      maxMhz: MAX_MHZ,
+    };
+  }
+
+  function getHistory() {
+    return { hist, now, pilots, live, gain, channelName, colorOf, pilotLabel };
+  }
+
+  function subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  return { load, getProfilesForSave, getGain: () => gain, setGain, onRssi, onLap, setVisible, saveState: () => saveState, channelName,
+           getRacePilots, getSlots, applyHeat, marshalThresholdTarget, saveMarshalThresholds,
+           getState, getHistory, getBandTables: () => bandTables().map(b => ({ ...b, usable: b.freqs.filter(f => f && inRange(f)).length })),
+           getFreqOptions: freqOptions, setSlot, applyBand, applyPreset, focusSlot, subscribe };
 })();

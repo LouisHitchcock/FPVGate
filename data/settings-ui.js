@@ -8,10 +8,10 @@ const SettingsUI = (() => {
     ['system','hardware','Receiver & battery','Device'], ['wifi','connections','Connections','Device'],
     ['elrs','elrs','Radio control (ELRS)','Device'], ['led','lighting','LEDs & gate control','Device'],
     ['ui','ui','User Interface','Interface'], ['osd','overlays','Streaming & overlays','Interface'],
-    ['maintenance','maintenance','Firmware & backup','Maintenance'], ['diagnostics','diagnostics','Diagnostics','Maintenance']
+    ['tuning','tuning','Receiver Tuning','Maintenance'], ['maintenance','maintenance','Firmware & backup','Maintenance'], ['diagnostics','diagnostics','Diagnostics','Maintenance']
   ];
   const aliases = { webhooks:'led', race:'general', hardware:'system', connections:'wifi', lighting:'led', display:'osd' };
-  let modal, content, categorySelect, status, previousFocus, active = 'general', timer, c5El, c5Group;
+  let modal, content, categorySelect, status, previousFocus, active = 'general', timer, c5El, c5Group, singlePilotGroup, c5Board, renderC5Board, tuningHost, tuningApi, tuningLoading = false;
   const proxies = [];
   let saveSequence=0;
   const tr = (key, fallback) => {
@@ -141,6 +141,217 @@ const SettingsUI = (() => {
     const voice = $('settingsVoiceEnabled');
     if (voice && document.activeElement !== voice && typeof audioEnabled !== 'undefined') voice.checked = audioEnabled;
     if (c5Group && c5El) c5Group.hidden = c5El.style.display === 'none';
+    if (singlePilotGroup && c5Board) {
+      const isC5 = $('receiverRadio')?.value === '2' && typeof C5UI !== 'undefined';
+      singlePilotGroup.hidden = isC5;
+      c5Board.hidden = !isC5;
+      if (isC5 && renderC5Board) renderC5Board();
+    }
+  }
+  function syncTuning() {
+    const on = !!(modal && modal.classList.contains('active') && active === 'tuning');
+    if (on && tuningHost && !tuningApi && !tuningLoading) {
+      tuningLoading = true;
+      import('./receiver-tuning.js').then(mod => {
+        tuningLoading = false;
+        if (!tuningApi && tuningHost) tuningApi = mod.mountReceiverTuning(tuningHost);
+        tuningApi?.setActive(!!(modal && modal.classList.contains('active') && active === 'tuning'));
+      }).catch(err => {
+        tuningLoading = false;
+        if (tuningHost) tuningHost.innerHTML = '<p class="c5p-hint">Could not load Receiver Tuning view.</p>';
+        console.error('[ReceiverTuning]', err);
+      });
+    } else if (tuningApi) {
+      tuningApi.setActive(on);
+    }
+  }
+  function buildC5PilotBoard(host) {
+    if (typeof C5UI === 'undefined') return null;
+    const hexRgba = (hex, a) => {
+      if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return 'rgba(199,146,234,' + a + ')';
+      const n = parseInt(hex.slice(1), 16);
+      return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+    };
+    const PRESET_FREQS = {
+      r8: [5658,5695,5732,5769,5806,5843,5880,5917],
+      imd6: [5658,5695,5760,5800,5880,5917,0,0],
+      r4: [5658,5732,5843,5917,0,0,0,0],
+    };
+    host.innerHTML = `
+      <div class="c5b-head-row">
+        <span class="c5b-mode-pill" id="c5bModePill">ESP32-C5 Multi-Pilot</span>
+        <span class="c5b-save-note" id="c5bSaveNote"></span>
+      </div>
+      <div class="c5b-toolbar">
+        <div class="c5b-tb-group">
+          <span class="c5b-lbl">Preset</span>
+          <button type="button" class="c5b-chip" data-c5b-preset="r8">Raceband 8P</button>
+          <button type="button" class="c5b-chip" data-c5b-preset="imd6">IMD6 (6P)</button>
+          <button type="button" class="c5b-chip" data-c5b-preset="r4">4P Spaced</button>
+        </div>
+        <div class="c5b-tb-group">
+          <span class="c5b-lbl">Band</span>
+          <select id="c5bBand" class="c5b-sel-sm" aria-label="Fill band"></select>
+          <button type="button" class="c5b-chip" id="c5bFill">Fill 1–8</button>
+        </div>
+        <div class="c5b-tb-group">
+          <span class="c5b-lbl">Gain</span>
+          <span class="c5b-stepper">
+            <button type="button" class="c5b-step-btn" data-c5b-gain="-1" aria-label="Decrease gain">−</button>
+            <input type="number" id="c5bGain" class="c5b-gain-val" min="0" max="89" value="30" aria-label="C5 receiver gain" />
+            <button type="button" class="c5b-step-btn" data-c5b-gain="1" aria-label="Increase gain">+</button>
+          </span>
+        </div>
+        <button type="button" class="c5b-chip c5b-cal-jump" id="c5bCalJump">Calibrate RSSI →</button>
+      </div>
+      <div class="c5b-tbl">
+        <div class="c5b-tbl-head">
+          <span>#</span><span>Color</span><span>Pilot Name</span><span>Phonetic (TTS)</span><span>Channel</span><span>Enter / Exit</span><span class="c5b-col-r">Race</span>
+        </div>
+        <div class="c5b-rows" id="c5bRows"></div>
+      </div>
+      <div class="c5b-event-banner" id="c5bEventBanner" hidden>
+        <span><strong>Event Mode is enabled.</strong> Heats in the Event tab temporarily load pilots into these slots while racing; standalone edits here apply outside events.</span>
+        <button type="button" class="c5b-chip" id="c5bEventJump">Open Event →</button>
+      </div>
+    `;
+    const rowsEl = host.querySelector('#c5bRows');
+    const bandSel = host.querySelector('#c5bBand');
+    const gainInp = host.querySelector('#c5bGain');
+    const pillEl = host.querySelector('#c5bModePill');
+    const saveEl = host.querySelector('#c5bSaveNote');
+    const evBanner = host.querySelector('#c5bEventBanner');
+
+    // Build 8 persistent rows once so typing never loses focus
+    for (let i = 0; i < 8; i++) {
+      const r = document.createElement('div');
+      r.className = 'c5b-row';
+      r.dataset.slot = String(i);
+      r.innerHTML = `
+        <span class="c5b-slot-num">${i + 1}</span>
+        <input type="color" class="c5b-color" data-i="${i}" aria-label="Slot ${i + 1} color" />
+        <input type="text" class="c5b-inp c5b-name" data-i="${i}" maxlength="20" placeholder="Unused slot" aria-label="Slot ${i + 1} pilot name" />
+        <input type="text" class="c5b-inp c5b-phon" data-i="${i}" maxlength="20" placeholder="Same as name" aria-label="Slot ${i + 1} phonetic name" />
+        <select class="c5b-sel c5b-freq" data-i="${i}" aria-label="Slot ${i + 1} channel"></select>
+        <button type="button" class="c5b-th-pill" data-c5b-cal-slot="${i}" title="Tune thresholds in Calibration">—</button>
+        <span class="c5b-race-cell"><input type="checkbox" role="switch" class="c5b-race" data-i="${i}" aria-label="Slot ${i + 1} count laps" /></span>
+      `;
+      rowsEl.append(r);
+    }
+
+    let bandsPopulated = false;
+    function populateBands() {
+      const bands = C5UI.getBandTables ? C5UI.getBandTables() : [];
+      if (!bands.length || bandsPopulated) return;
+      bandsPopulated = true;
+      bandSel.innerHTML = bands.map(b => `<option value="${b.index}"${b.value === 'R' ? ' selected' : ''}>${b.label} · ${b.usable}/8</option>`).join('');
+    }
+
+    const lastFreqKey = Array(8).fill('');
+    function render() {
+      populateBands();
+      const st = C5UI.getState();
+      const racing = st.pilots.filter(p => p.freq && p.race).length;
+      const tuned = st.pilots.filter(p => p.freq).length;
+      pillEl.textContent = `ESP32-C5 Multi-Pilot · ${racing} racing / ${tuned} tuned`;
+      saveEl.textContent = st.live.race ? 'Race active — channels locked' : ({ pending: 'Unsaved…', saving: 'Saving…', saved: 'Synced ✓', error: 'Save failed' }[st.saveState] || '');
+      if (document.activeElement !== gainInp) gainInp.value = String(st.gain);
+      const locked = !!st.live.race;
+      gainInp.disabled = locked;
+      host.querySelectorAll('[data-c5b-gain],[data-c5b-preset],#c5bFill,#c5bBand').forEach(el => { el.disabled = locked; });
+
+      // Highlight matching preset chip
+      const curFreqs = st.pilots.map(p => p.freq);
+      host.querySelectorAll('[data-c5b-preset]').forEach(btn => {
+        const target = PRESET_FREQS[btn.dataset.c5bPreset];
+        const match = target && target.every((f, idx) => f === curFreqs[idx]);
+        btn.classList.toggle('c5b-chip-active', !!match);
+      });
+
+      st.pilots.forEach((p, i) => {
+        const rowEl = rowsEl.children[i];
+        const on = p.freq > 0;
+        rowEl.classList.toggle('c5b-off', !on);
+        rowEl.style.background = on ? hexRgba(p.color, 0.085) : '';
+        const colInp = rowEl.querySelector('.c5b-color');
+        const nameInp = rowEl.querySelector('.c5b-name');
+        const phonInp = rowEl.querySelector('.c5b-phon');
+        const freqSel = rowEl.querySelector('.c5b-freq');
+        const thBtn = rowEl.querySelector('.c5b-th-pill');
+        const raceChk = rowEl.querySelector('.c5b-race');
+
+        if (document.activeElement !== colInp) colInp.value = p.color;
+        if (document.activeElement !== nameInp) nameInp.value = p.name;
+        if (document.activeElement !== phonInp) phonInp.value = p.phonetic;
+        const fk = p.freq + ':' + p.bandIndex;
+        if (lastFreqKey[i] !== fk && document.activeElement !== freqSel) {
+          freqSel.innerHTML = C5UI.getFreqOptions(p.freq, p.bandIndex);
+          lastFreqKey[i] = fk;
+        }
+        freqSel.disabled = locked;
+        thBtn.textContent = on ? `${p.enter} / ${p.exit}` : '—';
+        if (document.activeElement !== raceChk) raceChk.checked = p.race;
+        raceChk.disabled = locked;
+      });
+      evBanner.hidden = !$('eventMode')?.checked;
+    }
+
+    // Interactions
+    host.addEventListener('click', e => {
+      const preset = e.target.closest('[data-c5b-preset]');
+      if (preset) { C5UI.applyPreset(preset.dataset.c5bPreset); return; }
+      const gBtn = e.target.closest('[data-c5b-gain]');
+      if (gBtn) { C5UI.setGain(C5UI.getGain() + +gBtn.dataset.c5bGain); return; }
+      if (e.target.closest('#c5bFill')) { C5UI.applyBand(+bandSel.value); return; }
+      const calSlot = e.target.closest('[data-c5b-cal-slot]');
+      if (calSlot) {
+        C5UI.focusSlot(+calSlot.dataset.c5bCalSlot);
+        closeSettingsModal();
+        $('nav-link-calib')?.click();
+        return;
+      }
+      if (e.target.closest('#c5bCalJump')) {
+        closeSettingsModal();
+        $('nav-link-calib')?.click();
+        return;
+      }
+      if (e.target.closest('#c5bEventJump')) {
+        closeSettingsModal();
+        $('nav-link-event')?.click();
+      }
+    });
+
+    host.addEventListener('change', e => {
+      const t = e.target;
+      if (t === gainInp) { C5UI.setGain(+t.value); return; }
+      const i = +t.dataset.i;
+      if (!Number.isInteger(i)) return;
+      if (t.classList.contains('c5b-freq')) {
+        let f = t.value;
+        if (f === 'custom') {
+          const st = C5UI.getState();
+          const v = parseInt(prompt(`Frequency in MHz (${st.minMhz}–${st.maxMhz}):`, st.pilots[i].freq || ''), 10);
+          f = Number.isFinite(v) && v >= st.minMhz && v <= st.maxMhz ? v : st.pilots[i].freq;
+          lastFreqKey[i] = '';
+        }
+        const bi = bandSel.value ? +bandSel.value : undefined;
+        C5UI.setSlot(i, { freq: +f, bandIndex: Number.isInteger(bi) ? bi : undefined });
+      } else if (t.classList.contains('c5b-name')) {
+        C5UI.setSlot(i, { name: t.value });
+      } else if (t.classList.contains('c5b-phon')) {
+        C5UI.setSlot(i, { phonetic: t.value });
+      } else if (t.classList.contains('c5b-race')) {
+        C5UI.setSlot(i, { race: t.checked });
+      }
+    });
+
+    host.addEventListener('input', e => {
+      const t = e.target;
+      if (t.classList.contains('c5b-color')) C5UI.setSlot(+t.dataset.i, { color: t.value });
+    });
+
+    C5UI.subscribe(() => { if (!host.hidden) render(); });
+    return render;
   }
   function setupVoice() {
     const enable = $('EnableAudioButton'), disable = $('DisableAudioButton');
@@ -222,7 +433,9 @@ const SettingsUI = (() => {
     add(pages.general,'Race workflow','workflow',[eventMode]);
     add(pages.general,'Race limits','limits',block(source.general,'settings.race_setup.title'));
     add(pages.general,'Race start','start',[countdown]);
-    add(pages.pilot,'Pilot & channel','pilot',contents(source.pilot));
+    singlePilotGroup=add(pages.pilot,'Pilot & channel','pilot',contents(source.pilot));
+    c5Board=element('div','c5b-root');c5Board.id='cfgC5PilotBoard';c5Board.hidden=true;pages.pilot.append(c5Board);
+    renderC5Board=buildC5PilotBoard(c5Board);
     const audioNodes = block(source.general,'settings.tts.title');
     // Move the original nodes, preserving handlers, values and download status.
     const audioSource = element('div'); audioSource.append(...audioNodes); source.general.append(audioSource);
@@ -256,6 +469,7 @@ const SettingsUI = (() => {
     add(pages.ui,'Race controls & charts','raceDisplay',remaining);
     add(pages.ui,'Event Director','eventDisplay',[prefs]);
     add(pages.osd,'Broadcast overlays','overlays',contents(source.osd));
+    tuningHost=element('div','rt-host');tuningHost.id='cfgReceiverTuning';pages.tuning.append(tuningHost);
     add(pages.maintenance,'Gate firmware','firmware',gateFirmware);
     c5Group=add(pages.maintenance,'C5 receiver firmware','c5Firmware',[c5]);
     add(pages.maintenance,'Configuration backup','backup',backup);
@@ -283,12 +497,12 @@ const SettingsUI = (() => {
     ['maxLaps','minLap','novaStepMax','batteryVoltageDivider','lowBatteryAlarmPerCell'].forEach(numeric);
     proxy('maxHeatTime',30,'s');proxy('novaKalmanQ',.01,'');proxy('novaEmaAlpha',.01,'');
     const legacySwitch=switchSettingsSection;
-    switchSettingsSection=function(event,id){const resolved=aliases[id]||id;legacySwitch(event,resolved);active=resolved;categorySelect.value=resolved;nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.settingsSection===resolved;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});content.scrollTop=0;const heading=$('settings-'+resolved)?.querySelector('h2');if(event||document.activeElement===categorySelect)heading?.focus({preventScroll:true});sync();};
+    switchSettingsSection=function(event,id){const resolved=aliases[id]||id;legacySwitch(event,resolved);active=resolved;categorySelect.value=resolved;nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.settingsSection===resolved;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});content.scrollTop=0;const heading=$('settings-'+resolved)?.querySelector('h2');if(event||document.activeElement===categorySelect)heading?.focus({preventScroll:true});sync();syncTuning();};
     const trigger=$('nav-link-config');
     if(trigger){trigger.tabIndex=0;trigger.setAttribute('role','button');trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls','settingsModal');trigger.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openSettingsModal();}});}
     const legacyOpen=openSettingsModal,legacyClose=closeSettingsModal;
-    openSettingsModal=function(){previousFocus=document.activeElement;document.documentElement.classList.add('configuration-open');legacyOpen();theme();sync();switchSettingsSection(null,active);document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=true);close.focus();};
-    closeSettingsModal=function(){legacyClose();document.documentElement.classList.remove('configuration-open');document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=false);previousFocus?.focus?.();};
+    openSettingsModal=function(){previousFocus=document.activeElement;document.documentElement.classList.add('configuration-open');legacyOpen();theme();sync();switchSettingsSection(null,active);syncTuning();document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=true);close.focus();};
+    closeSettingsModal=function(){legacyClose();syncTuning();document.documentElement.classList.remove('configuration-open');document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=false);previousFocus?.focus?.();};
     const legacySave=saveConfig;
     saveConfig=async function(...args){
       if(modal.classList.contains('active')&&!valid())throw new Error(tr('invalid','Check the highlighted settings.'));
