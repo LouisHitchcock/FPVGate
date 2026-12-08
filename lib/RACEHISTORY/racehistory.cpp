@@ -498,6 +498,19 @@ bool RaceHistory::clearAll() {
     return true;
 }
 
+bool RaceHistory::writeTraceIndex(JsonArray traces) {
+    HistoryLock lock(0);
+    if (!lock.acquired) return false;
+    for (const auto& race : races) {
+        if (!race.rssiMeta.hasHistory) continue;
+        auto trace = traces.add<JsonObject>();
+        trace["timestamp"] = race.timestamp;
+        trace["intervalMs"] = race.rssiMeta.intervalMs;
+        trace["truncated"] = race.rssiMeta.truncated;
+    }
+    return true;
+}
+
 const std::vector<RaceSession>& RaceHistory::getRaces() {
     return races;
 }

@@ -3,6 +3,9 @@
 #include "eventdirector.h"
 #include "history_snapshot.h"
 #include "laptimer.h"
+#include "battery.h"
+#include "racehistory.h"
+#include "storage.h"
 #include "version.h"
 #include "c5profile.h"
 #include <ESPAsyncWebServer.h>
@@ -19,6 +22,8 @@ AsyncEventSource sse("/api/v1/events");
 Config *conf;
 LapTimer *timer;
 C5MultiPilot *multi;
+C5Link *receiverLink;
+uint32_t scanRateHz, scanSampleMs, scanSampleRecords;
 EventDirector *director;
 Config::TimingSlot observed[8]{};
 uint8_t observedGain;
@@ -350,7 +355,7 @@ void info(AsyncWebServerRequest *req) {
     doc["hostname"] = "fpvgate.local";
     doc["version"] = FPVGATE_VERSION_STRING();
     doc["board"] = FPVGATE_BOARD_ID;
-    for (auto name : {"ws", "sse", "passes", "edges", "rssi", "replay", "volatileSlots", "raceResults"})
+    for (auto name : {"ws", "sse", "passes", "edges", "rssi", "replay", "volatileSlots", "raceResults", "raceControl", "eventDirector", "diagnostics", "traces"})
         doc["capabilities"].add(name);
     auto r = doc["radio"].to<JsonObject>();
     bool c5 = nodes() == 8;
@@ -497,6 +502,12 @@ void update() {
     Lock lock(mutex);
     if (!conf)
         return;
+    if (receiverLink && nowMs - scanSampleMs >= 1000) {
+        const uint32_t records = receiverLink->scanRecords();
+        scanRateHz = uint64_t(records - scanSampleRecords) * 1000 / (nowMs - scanSampleMs);
+        scanSampleMs = nowMs;
+        scanSampleRecords = records;
+    }
     uint32_t id;
     while (connections && xQueueReceive(connections, &id, 0) == pdTRUE)
         streams.emplace(id, Subscription{});
@@ -574,10 +585,13 @@ void update() {
     }
 }
 void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPilot *receiver,
-           EventDirector *events) {
+           EventDirector *events, C5Link *link, BatteryMonitor *battery, RaceHistory *history, Storage *storage) {
     conf = config;
     timer = lapTimer;
     multi = receiver;
+    receiverLink = link;
+    scanSampleMs = millis();
+    scanSampleRecords = link ? link->scanRecords() : 0;
     raceState = timer->isRaceRunning() ? "running" : "idle";
     connections = xQueueCreate(16, sizeof(uint32_t));
     director = events;
@@ -594,6 +608,88 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         c->send(hello(), "hello");
     });
     server.addHandler(&sse);
+    server.on("/api/v1/race", HTTP_GET, [](AsyncWebServerRequest* request) {
+        Lock lock(mutex);
+        JsonDocument doc(&jsonAllocator);
+        doc["state"] = raceState;
+        doc["elapsedMs"] = timer->getElapsedRaceTimeMs();
+        doc["maxLaps"] = conf->getMaxLaps();
+        doc["timeLimitS"] = conf->getMaxHeatTime30s() * 30;
+        heat(doc.as<JsonObject>());
+        doc["heatStep"] = doc["activeStep"];
+        auto slots = doc["slots"].to<JsonArray>();
+        std::vector<uint32_t> single;
+        if (nodes() == 1) timer->getLapTimesForSave(single);
+        for (int i = 0; i < nodes(); ++i) {
+            auto slot = slots.add<JsonObject>();
+            slot["slot"] = i;
+            auto laps = slot["laps"].to<JsonArray>();
+            uint32_t times[C5MultiPilot::MAX_RACE_LAPS];
+            const bool c5 = nodes() == 8;
+            const size_t count = c5 && multi ? multi->copyLaps(i, times, C5MultiPilot::MAX_RACE_LAPS)
+                                           : single.size();
+            uint32_t best = 0, last = 0;
+            for (size_t n = c5 ? 1 : 0; n < count; ++n) {
+                last = c5 ? times[n] : single[n];
+                laps.add(last);
+                if (!best || last < best) best = last;
+            }
+            slot["bestLapMs"] = best;
+            slot["lastLapMs"] = last;
+        }
+        request->send(200, "application/json", encode(doc));
+    });
+    server.on("/api/v1/diagnostics", HTTP_GET, [link,battery](AsyncWebServerRequest* request) {
+        Lock lock(mutex);
+        JsonDocument doc;
+        doc["c5Online"] = link && link->online(millis());
+        doc["c5Version"] = link ? link->version() : "";
+        doc["scanRecords"] = link ? link->scanRecords() : 0;
+        doc["scanRateHz"] = scanRateHz;
+        if (link) {
+            doc["uartErrors"]["frame"] = link->uartFrameErrors();
+            doc["uartErrors"]["parity"] = link->uartParityErrors();
+        }
+        doc["passCounts"]["latestSeq"] = latest.load();
+        doc["passCounts"]["c5QueueFull"] = multi ? multi->passQueueFull() : 0;
+        doc["batteryV"] = battery ? battery->getBatteryVoltage() / 10.0f : 0.0f;
+        doc["heapFree"] = ESP.getFreeHeap();
+        doc["uptimeS"] = esp_timer_get_time() / 1000000;
+        doc["linkedClients"]["ws"] = streams.size();
+        doc["linkedClients"]["sse"] = sse.count();
+        doc["linkedClients"]["lease"] = linked();
+        request->send(200, "application/json", encode(doc));
+    });
+    server.on("/api/v1/event", HTTP_GET, [storage](AsyncWebServerRequest* request) {
+        const auto lease = director ? director->readLease() : nullptr;
+        if (!lease) { request->send(503); return; }
+        size_t length = 0;
+        if (!storage->fileSize(EventDirector::PATH, length) || !length) { request->send(404); return; }
+        const String prefix = String("{\"schemaVersion\":1,\"gateId\":\"") + gate + "\",\"event\":";
+        request->send(request->beginResponse("application/json", prefix.length() + length + 1,
+            [storage,lease,prefix,length](uint8_t* buffer, size_t max, size_t index) -> size_t {
+                if (index < prefix.length()) {
+                    const size_t count = std::min(max, size_t(prefix.length()) - index);
+                    memcpy(buffer, prefix.c_str() + index, count);
+                    return count;
+                }
+                index -= prefix.length();
+                if (index < length)
+                    return storage->readBinaryRange(EventDirector::PATH, index, buffer, std::min(max, length-index));
+                if (index == length && max) { *buffer = '}'; return 1; }
+                return 0;
+            }));
+    });
+    server.on("/api/v1/traces", HTTP_GET, [history](AsyncWebServerRequest* request) {
+        JsonDocument doc(&jsonAllocator);
+        doc["schemaVersion"] = 1;
+        doc["gateId"] = gate;
+        if (!history->writeTraceIndex(doc["traces"].to<JsonArray>()) || doc.overflowed()) {
+            request->send(503);
+            return;
+        }
+        request->send(200, "application/json", encode(doc));
+    }).setFilter([](AsyncWebServerRequest* request) { return request->url() == "/api/v1/traces"; });
     server.on("/api/v1/info", HTTP_GET, info);
     server.on("/api/v1/clock", HTTP_GET, [](AsyncWebServerRequest *r) {
         Lock lock(mutex);

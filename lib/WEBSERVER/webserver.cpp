@@ -1224,6 +1224,12 @@ EEPROM:\n";
     };
     
     // OPTIONS handler for CORS preflight
+    // Route v1 race controls through the same audio, LCD and race controller.
+    server.rewrite("/api/v1/race/countdown", "/timer/countdown");
+    server.rewrite("/api/v1/race/start", "/timer/start");
+    server.rewrite("/api/v1/race/stop", "/timer/stop");
+    server.rewrite("/api/v1/race/clear", "/timer/clearLaps");
+
     server.on("/timer/start", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
         AsyncWebServerResponse *response = request->beginResponse(204);
         response->addHeader("Access-Control-Allow-Origin", "*");
@@ -2491,19 +2497,14 @@ EEPROM:\n";
     server.onNotFound(handleNotFound);
 
     server.addHandler(&events);
-    ApiV1::begin(server, conf, timer, c5MultiPilot, eventDirector);
+    ApiV1::begin(server, conf, timer, c5MultiPilot, eventDirector, c5Link, monitor, history, storage);
     server.addHandler(&rhEvents);
     server.addHandler(configJsonHandler);
 
     // Race history endpoints
     // Use /api/marshal/rssi (NOT under /races/*). ESPAsyncWebServer can treat
     // /races as a prefix match, so /races/rssi previously returned the race list.
-    server.on("/api/marshal/rssi", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        if (!request->hasParam("timestamp")) {
-            request->send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing timestamp\"}");
-            return;
-        }
-        uint32_t timestamp = request->getParam("timestamp")->value().toInt();
+    auto sendTrace = [this](AsyncWebServerRequest* request, uint32_t timestamp) {
         RaceSession race;
         if (!history->getRaceByTimestamp(timestamp, race) || !race.rssiMeta.hasHistory) {
             DEBUG("[Marshal] RSSI lookup miss ts=%u hasHistory=%d\n", timestamp, race.rssiMeta.hasHistory ? 1 : 0);
@@ -2559,6 +2560,22 @@ EEPROM:\n";
                 return stream->fill(buffer, maxLen);
             }));
         led->on(200);
+    };
+    server.on("/api/marshal/rssi", HTTP_GET, [sendTrace](AsyncWebServerRequest* request) {
+        if (!request->hasParam("timestamp")) {
+            request->send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing timestamp\"}");
+            return;
+        }
+        sendTrace(request, request->getParam("timestamp")->value().toInt());
+    });
+    server.on("/api/v1/traces/*", HTTP_GET, [sendTrace](AsyncWebServerRequest* request) {
+        const String timestamp = request->url().substring(sizeof("/api/v1/traces/") - 1);
+        const uint64_t value = strtoull(timestamp.c_str(), nullptr, 10);
+        if (!value || value > UINT32_MAX || strspn(timestamp.c_str(), "0123456789") != timestamp.length()) {
+            request->send(400, "application/json", "{\"error\":\"invalid timestamp\"}");
+            return;
+        }
+        sendTrace(request, value);
     });
 
     auto sendRaceSnapshot = [this](AsyncWebServerRequest *request) {

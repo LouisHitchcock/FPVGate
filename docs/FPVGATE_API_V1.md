@@ -50,3 +50,19 @@ Writes default to a RAM overlay. Reboot restores the saved profile. Explicit loc
 `POST /api/v1/passes/test` with `{"slot":0,"peak":120}` publishes enter, pass and exit in that order. Peak uses the 0?255 scale. The synthetic pass takes a sequence number and appears in replay. Local laps and saved race results are unaffected.
 
 Saved race results continue to use the existing paginated endpoint. [Race results API](RACE_RESULTS_API.md)
+
+## Race control, Event Director and RF diagnostics
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /api/v1/race` | Race state, elapsed time in milliseconds, lap and time limits, heat step, group name and per-slot laps, best lap and last lap in milliseconds. |
+| `POST /api/v1/race/countdown` | Request the gate countdown cue. |
+| `POST /api/v1/race/start` | Start the gate race. On C5, HTTP 202 acknowledges the queued request. Watch the race stream for the resulting state. |
+| `POST /api/v1/race/stop` | Stop the race using the gate's normal result-saving path. |
+| `POST /api/v1/race/clear` | Clear the live lap table. A C5 race must be stopped and saved first. |
+| `GET /api/v1/event` | A JSON envelope with `schemaVersion`, `gateId` and the Event Director document in `event`. HTTP 404 indicates that no event is stored. |
+| `GET /api/v1/diagnostics` | C5 link status, scan rate in records per second, UART errors, pass counters, battery voltage, free heap, uptime and active stream counts. |
+| `GET /api/v1/traces` | Index of saved races with RSSI traces, keyed by race timestamp. |
+| `GET /api/v1/traces/{timestamp}` | Saved Marshal RSSI trace. The response uses the receiver capture format, binary for v2 and JSON for legacy traces. Check Content-Type before decoding. |
+
+The trace endpoint exports saved RSSI samples at the recorder's interval and resolution. The live WebSocket remains the source for 10-bit C5 peaks and threshold edges.

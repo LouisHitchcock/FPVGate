@@ -15,6 +15,24 @@ const api = async (path, body) => {
 
 const info = await api('/api/v1/info');
 assert.ok(['idle', 'finished'].includes(info.race.state), 'Run on an idle gate');
+if (process.argv.includes('--phase2')) {
+  const race = await api('/api/v1/race');
+  assert.equal(race.state, info.race.state);
+  assert.equal(race.slots.length, info.radio.nodesMax);
+  const diagnostics = await api('/api/v1/diagnostics');
+  assert.equal(typeof diagnostics.scanRateHz, 'number');
+  assert.ok(diagnostics.heapFree > 0);
+  const index = await api('/api/v1/traces');
+  assert.equal(index.gateId, info.gateId);
+  const eventResponse = await fetch(new URL('/api/v1/event', base), {signal:AbortSignal.timeout(5000)});
+  assert.ok([200,404].includes(eventResponse.status));
+  if (eventResponse.ok) {
+    const event = await eventResponse.json();
+    assert.equal(event.gateId, info.gateId);
+    assert.equal(event.schemaVersion, 1);
+    assert.ok(event.event);
+  }
+}
 const original = info.slots.at(-1);
 const savedProfile = async () => {
   const config = await api('/config');

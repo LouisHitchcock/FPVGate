@@ -73,6 +73,7 @@ class RaceHistory {
                            SnapshotView view = SnapshotView::History);
     bool fromJsonString(const String& json);
     bool fromJson(JsonVariant json);
+    bool writeTraceIndex(JsonArray traces);
     const std::vector<RaceSession>& getRaces();
     size_t getRaceCount() const { return races.size(); }
     bool getRaceByTimestamp(uint32_t timestamp, RaceSession& out) const;
