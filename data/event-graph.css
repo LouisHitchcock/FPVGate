@@ -60,7 +60,8 @@
   display: flex; align-items: center; gap: 6px; padding: 8px 10px;
   background: var(--ng-panel); border-bottom: 1px solid var(--ng-line); flex-wrap: wrap;
 }
-.ng-name { font-size: 15px; font-weight: 700; color: var(--ng-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30ch; }
+.ng-work .ng-name { font-size: 15px; font-weight: 700; color: var(--ng-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30ch; background: transparent; border-color: transparent; padding: 3px 6px; margin: -3px -6px; text-align: left; border-radius: 6px; }
+.ng-work .ng-name:hover:not(:disabled) { background: color-mix(in srgb, var(--ng-accent) 12%, transparent); border-color: transparent; }
 .ng-spacer { flex: 1; }
 .ng-badge {
   font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 12px;

@@ -386,8 +386,9 @@ export function mountReceiverTuning(host) {
   }
 
   function drawSpectrum(state, tok) {
-    const { ctx, w, h } = resizeCanvas(specCanvas, 172);
-    const padL = 42, padR = 16, padT = 22, padB = 28;
+    const estW = specCanvas.parentElement.getBoundingClientRect().width;
+    const { ctx, w, h } = resizeCanvas(specCanvas, estW < 460 ? 152 : 172);
+    const padL = 40, padR = 14, padT = 20, padB = 28;
     const pw = Math.max(40, w - padL - padR);
     const ph = Math.max(40, h - padT - padB);
 
@@ -426,7 +427,6 @@ export function mountReceiverTuning(host) {
 
     // Vertical grid & MHz labels
     const xTickCount = w < 460 ? 4 : 7;
-    ctx.textAlign = "center";
     ctx.textBaseline = "top";
     for (let i = 0; i <= xTickCount; i++) {
       const f = Math.round(fMin + ((fMax - fMin) * i) / xTickCount);
@@ -434,6 +434,7 @@ export function mountReceiverTuning(host) {
       ctx.strokeStyle = tok.grid;
       ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
       ctx.fillStyle = tok.muted;
+      ctx.textAlign = i === 0 ? "left" : i === xTickCount ? "right" : "center";
       ctx.fillText(String(f), x, padT + ph + 7);
     }
     ctx.textAlign = "right";
@@ -448,7 +449,7 @@ export function mountReceiverTuning(host) {
       ctx.fillStyle = tok.muted;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("No pilot channels tuned — assign channels in Pilot & channel.", padL + pw / 2, padT + ph / 2);
+      ctx.fillText(pw < 340 ? "No pilot channels tuned" : "No pilot channels tuned — assign channels in Pilot & channel.", padL + pw / 2, padT + ph / 2);
       return;
     }
 
@@ -518,8 +519,9 @@ export function mountReceiverTuning(host) {
   }
 
   function drawWaterfall(state, nowS, tok) {
-    const { ctx, w, h } = resizeCanvas(wfCanvas, 204);
-    const padL = 42, padR = 46, padT = 8, padB = 28;
+    const estW = wfCanvas.parentElement.getBoundingClientRect().width;
+    const { ctx, w, h } = resizeCanvas(wfCanvas, estW < 460 ? 176 : 204);
+    const padL = 40, padR = 44, padT = 8, padB = 26;
     const pw = Math.max(40, w - padL - padR);
     const ph = Math.max(60, h - padT - padB);
 
@@ -609,18 +611,20 @@ export function mountReceiverTuning(host) {
 
         // Bottom channel label with color square
         const cx = x0 + colW / 2;
-        const ly = padT + ph + 15;
-        ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+        const ly = padT + ph + 14;
+        const compactLbl = colW < 38;
+        ctx.font = compactLbl ? "600 10px system-ui, -apple-system, sans-serif" : "600 11px system-ui, -apple-system, sans-serif";
         const lbl = c.channel;
         const tw = ctx.measureText(lbl).width;
-        const boxW = 7;
-        const startX = cx - (tw + boxW + 4) / 2;
+        const boxW = compactLbl ? 5 : 7;
+        const gap = compactLbl ? 3 : 4;
+        const startX = cx - (tw + boxW + gap) / 2;
         ctx.fillStyle = c.color;
-        ctx.fillRect(startX, ly - 3.5, boxW, 7);
+        ctx.fillRect(startX, ly - boxW / 2, boxW, boxW);
         ctx.fillStyle = inspectedSlot === c.slot ? tok.strong : tok.muted;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(lbl, startX + boxW + 4, ly);
+        ctx.fillText(lbl, startX + boxW + gap, ly);
       }
     }
 

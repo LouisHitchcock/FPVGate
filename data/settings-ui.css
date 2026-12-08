@@ -34,10 +34,10 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .input-with-value>span{font-size:13px;color:var(--cfg-accent);min-width:48px;text-align:right;font-variant-numeric:tabular-nums}
 #settingsModal .input-with-value:has(.cfg-number)>span:not(.cfg-unit){display:none}
 #settingsModal .cfg-unit{min-width:0!important;width:auto;color:var(--cfg-muted)!important;white-space:nowrap;font-size:12px!important}
-#settingsModal input:not([type=checkbox]):not([type=range]):not([type=color]),#settingsModal select,#settingsModal textarea{box-sizing:border-box;min-height:36px;min-width:0;max-width:100%;width:100%;padding:6px 12px!important;border:1px solid transparent!important;border-bottom-color:var(--cfg-line)!important;border-radius:4px 4px 0 0;background:var(--cfg-field)!important;color:var(--cfg-strong)!important;font:inherit;font-size:14px!important;line-height:1.5;box-shadow:none}
-#settingsModal input:hover:not([type=checkbox]):not([type=range]),#settingsModal select:hover{border-bottom-color:var(--cfg-accent)!important}
+#settingsModal input:not([type=checkbox]):not([type=range]):not([type=color]),#settingsModal select,#settingsModal textarea{box-sizing:border-box;min-height:36px;min-width:0;max-width:100%;width:100%;padding:6px 12px!important;border:1px solid color-mix(in srgb,var(--cfg-strong) 13%,transparent)!important;border-radius:7px;background:var(--cfg-field)!important;color:var(--cfg-strong)!important;font:inherit;font-size:14px!important;line-height:1.5;box-shadow:none}
+#settingsModal input:hover:not([type=checkbox]):not([type=range]),#settingsModal select:hover{border-color:color-mix(in srgb,var(--cfg-accent) 55%,transparent)!important}
 #settingsModal input[type=range]{width:100%;min-width:0;min-height:32px;margin:0;accent-color:var(--cfg-accent-fill)}
-#settingsModal input[type=color]{min-height:36px;width:64px!important;max-width:100%;padding:4px;border:0!important;border-bottom:1px solid var(--cfg-line)!important;border-radius:4px 4px 0 0;background:var(--cfg-field)}
+#settingsModal input[type=color]{min-height:36px;width:64px!important;max-width:100%;padding:4px;border:1px solid color-mix(in srgb,var(--cfg-strong) 13%,transparent)!important;border-radius:7px;background:var(--cfg-field)}
 #settingsModal input[type=file]{font-size:12px!important}
 #settingsModal input::file-selector-button{font:inherit;min-height:32px;background:var(--cfg-button);color:var(--cfg-strong);border:0;border-radius:4px;margin-right:8px;padding:4px 8px}
 #settingsModal .switch{width:52px!important;height:32px!important;min-width:52px;display:inline-flex;align-items:center;justify-content:flex-end;vertical-align:middle;margin:0}
@@ -75,7 +75,7 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .cfg-mobile-category{display:none}
 #settingsModal :focus-visible{outline:3px solid var(--cfg-accent)!important;outline-offset:3px}
 @media(max-width:800px){#settingsModal .cfg-body{grid-template-columns:190px minmax(0,1fr)}#settingsModal .settings-content{padding:16px 20px}#settingsModal .cfg-row:not([style*="display: none"]):not([style*="display:none"]):not([hidden]){grid-template-columns:1fr;gap:4px}#settingsModal .cfg-row:has(.switch){grid-template-columns:minmax(0,1fr) 64px!important}#settingsModal .settings-nav-item{font-size:13px}#settingsModal .ev-preference-grid>label:has(select){display:block}#settingsModal .ev-preference-grid>label>select{width:100%;margin-top:6px}}
-@media(max-width:580px){#settingsModal{padding:0;align-items:stretch}#settingsModal .settings-modal-container{width:100%;height:100dvh;max-height:100dvh;border-radius:0}#settingsModal .cfg-titlebar{padding:6px 8px 6px 16px}#settingsModal .cfg-body{display:flex;flex-direction:column}#settingsModal .settings-sidebar{display:none}#settingsModal .cfg-mobile-category{display:block;flex:none;padding:8px 16px;background:var(--cfg-side)}#settingsModal .cfg-mobile-category label{display:block;font-size:12px;color:var(--cfg-side-muted);margin-bottom:4px}#settingsModal .settings-content{flex:1;padding:12px 16px 16px;min-height:0}#settingsModal .settings-section>h2{font-size:20px;margin-bottom:8px}#settingsModal .settings-footer{padding:8px 16px;align-items:center;gap:12px}#settingsModal .settings-footer>.cfg-primary{flex:none;max-width:45%;font-size:12px}#settingsModal .cfg-save-copy small{font-size:11px}#settingsModal .cfg-group button{font-size:12px}#settingsModal .ota-line,#settingsModal .ota-actions{flex-wrap:wrap}#settingsModal .cfg-group #syncDevicesList>div{flex-wrap:wrap;gap:8px}#settingsModal .cfg-group #syncDevicesList>div>div{min-width:0;flex-wrap:wrap}#settingsModal .cfg-group #serialMonitor{height:220px!important;max-width:100%;overflow:auto}#settingsModal .cfg-row>label{white-space:normal}}
+@media(max-width:580px){#settingsModal{padding:0;align-items:stretch}#settingsModal .settings-modal-container{width:100%;height:100dvh;max-height:100dvh;border-radius:0}#settingsModal .cfg-titlebar{padding:4px 6px 4px 14px;border-bottom:1px solid var(--cfg-divider)}#settingsModal .cfg-titlebar h2{font-size:17px}#settingsModal .cfg-body{display:flex;flex-direction:column}#settingsModal .settings-sidebar{display:none}#settingsModal .cfg-mobile-category{display:block;flex:none;padding:7px 14px;background:var(--cfg-side);border-bottom:1px solid var(--cfg-divider)}#settingsModal .cfg-mobile-category label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}#settingsModal .settings-content{flex:1;padding:12px 14px 16px;min-height:0}#settingsModal .settings-section>h2{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}#settingsModal .cfg-group{margin:14px 0 0;padding-bottom:14px}#settingsModal .cfg-row:not([style*="display: none"]):not([style*="display:none"]):not([hidden]){padding:6px 0!important}#settingsModal .settings-footer{padding:8px 14px;padding-bottom:max(8px,env(safe-area-inset-bottom));align-items:center;gap:10px;border-top:1px solid var(--cfg-divider)}#settingsModal .cfg-save-copy{flex:1;min-width:0}#settingsModal .cfg-save-copy small{display:none}#settingsModal .cfg-save-status{margin:0;font-size:12px;line-height:1.3}#settingsModal .settings-footer>.cfg-primary{flex:none;max-width:none;font-size:13px;padding:8px 16px!important}#settingsModal .cfg-group button{font-size:13px}#settingsModal .ota-line,#settingsModal .ota-actions{flex-wrap:wrap}#settingsModal .ota-actions>button,#settingsModal #c5FwSection button,#settingsModal #settings-diagnostics .cfg-group>button,#settingsModal #settings-maintenance .cfg-group>button{width:100%}#settingsModal #settings-diagnostics .cfg-group>button{margin-bottom:10px}#settingsModal .cfg-group #syncDevicesList>div{flex-wrap:wrap;gap:8px}#settingsModal .cfg-group #syncDevicesList>div>div{min-width:0;flex-wrap:wrap}#settingsModal .cfg-group #serialMonitor{height:220px!important;max-width:100%;overflow:auto}#settingsModal .cfg-row>label{white-space:normal}}
 @media(forced-colors:active){#settingsModal button,#settingsModal input,#settingsModal select{border:1px solid ButtonText!important}#settingsModal input[type=checkbox]:checked{background:Highlight}#settingsModal input[type=checkbox]::before{background:ButtonText}#settingsModal .settings-nav-item.active{outline:2px solid Highlight}}
 /* Touch screens: 16px fields stop iOS zooming on focus; every control is at least 40px tall. */
 @media(pointer:coarse){#settingsModal input:not([type=checkbox]):not([type=range]):not([type=color]),#settingsModal select,#settingsModal button,#settingsModal .settings-nav-item{min-height:42px}#settingsModal input:not([type=checkbox]):not([type=range]):not([type=color]):not([type=file]),#settingsModal select,#settingsModal textarea{font-size:16px!important}#settingsModal .switch{height:40px!important}#settingsModal input[type=checkbox]:not(.cfg-checkbox){margin:7px 0!important}#settingsModal label:has(>input[type=checkbox]){display:inline-flex;align-items:center;min-height:40px}#settingsModal .cfg-group a{display:inline-flex;align-items:center;min-height:40px}}
@@ -94,6 +94,8 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal #voicePackStatus{font-size:13px!important;line-height:1.5;margin:8px 0}
 @media(max-width:800px){#settingsModal .cfg-row>.cfg-row-help{grid-column:1/-1}}
 #settingsModal .cfg-group>:is(#eventDirectorPreferences,#c5FwSection)>h3{display:none}
+#settingsModal .cfg-group:is([aria-labelledby="cfg-group-pilot"],[aria-labelledby="cfg-group-tracks"],[aria-labelledby="cfg-group-elrs"],[aria-labelledby="cfg-group-overlays"],[aria-labelledby="cfg-group-diagnostics"])>h3{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+#settingsModal #syncDevicesList>div[style*="border-left"],#settingsModal #slaveModeIndicator{border-left:0!important;background:color-mix(in srgb,var(--cfg-accent) 12%,var(--cfg-side))!important}
 /* Concept A: 8-pilot C5 Pit-Board Table in Pilot & channel */
 #settingsModal .c5b-root{display:flex;flex-direction:column;gap:12px;min-width:0}
 #settingsModal .c5b-root[hidden]{display:none!important}
@@ -110,7 +112,7 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .c5b-sel-sm{width:auto!important;max-width:150px;min-height:30px!important;padding:4px 8px!important;font-size:12px!important;border-radius:6px}
 #settingsModal .c5b-stepper{display:inline-flex;align-items:center;gap:2px;background:var(--cfg-field);border-radius:6px;padding:2px}
 #settingsModal .c5b-step-btn{min-height:26px!important;width:26px;padding:0!important;font-size:14px!important;font-weight:600;border-radius:4px;background:color-mix(in srgb,var(--cfg-strong) 9%,transparent)!important;margin:0!important}
-#settingsModal .c5b-gain-val{width:38px!important;min-width:38px;min-height:26px!important;padding:2px!important;text-align:center;font-size:13px!important;font-weight:600;border:0!important;border-bottom:0!important;background:transparent!important;-moz-appearance:textfield;appearance:textfield}
+#settingsModal .c5b-gain-val{width:48px!important;min-width:48px!important;min-height:28px!important;padding:2px 4px!important;text-align:center;font-size:13px!important;font-weight:600;border:0!important;border-radius:4px;background:transparent!important;-moz-appearance:textfield;appearance:textfield}
 #settingsModal .c5b-gain-val::-webkit-inner-spin-button,#settingsModal .c5b-gain-val::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 #settingsModal .c5b-tbl{display:flex;flex-direction:column;gap:5px;min-width:0}
 #settingsModal .c5b-tbl-head,#settingsModal .c5b-row{display:grid;grid-template-columns:20px 44px minmax(0,1.2fr) minmax(0,1fr) 122px 84px 48px;align-items:center;gap:8px;padding:0 10px;min-width:0}
@@ -120,7 +122,7 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .c5b-row{min-height:46px;padding-top:6px;padding-bottom:6px;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--cfg-strong) 3%,transparent);transition:background .15s}
 #settingsModal .c5b-row.c5b-off{opacity:.58;background:color-mix(in srgb,var(--cfg-strong) 2%,transparent)}
 #settingsModal .c5b-slot-num{font-size:12px;font-weight:700;color:var(--cfg-muted);font-variant-numeric:tabular-nums}
-#settingsModal .c5b-color{width:26px!important;min-width:26px;height:26px!important;padding:0!important;border:0!important;border-radius:6px;background:transparent!important;cursor:pointer;overflow:hidden}
+#settingsModal .c5b-color{width:30px!important;min-width:30px!important;height:30px!important;min-height:30px!important;padding:0!important;border:0!important;border-radius:7px!important;background:transparent!important;cursor:pointer;overflow:hidden}
 #settingsModal .c5b-color::-webkit-color-swatch-wrapper{padding:0}
 #settingsModal .c5b-color::-webkit-color-swatch{border:0;border-radius:6px}
 #settingsModal .c5b-inp,#settingsModal .c5b-sel{width:100%!important;min-width:0;min-height:32px!important;padding:4px 8px!important;font-size:13px!important;border-radius:6px;border:1px solid transparent!important;background:var(--cfg-field)!important;color:var(--cfg-strong)!important}
@@ -150,6 +152,7 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .rt-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 #settingsModal .rt-inline-sel{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--cfg-muted);max-width:100%}
 #settingsModal .rt-inline-sel select{width:auto!important;max-width:100%;min-height:30px!important;padding:4px 8px!important;font-size:12px!important;border-radius:6px}
+#settingsModal #rtHistory{min-width:84px}
 #settingsModal .rt-chk{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--cfg-strong);cursor:pointer;white-space:nowrap}
 #settingsModal .rt-chk input{margin:0!important}
 #settingsModal .rt-btn{min-height:30px!important;padding:4px 11px!important;font-size:12px!important;font-weight:500;border-radius:6px;background:color-mix(in srgb,var(--cfg-strong) 9%,transparent)!important;color:var(--cfg-strong)!important;border:1px solid transparent!important;margin:0!important}
@@ -186,6 +189,18 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
   #settingsModal .c5b-cal-jump{margin-left:0!important}
 }
 @media(max-width:480px){
-  #settingsModal .c5b-row{grid-template-columns:18px 26px minmax(0,1fr) auto;grid-template-areas:"num col freq race" "name name name name" "phon phon th th"}
+  #settingsModal .c5b-row{grid-template-columns:18px 30px minmax(0,1fr) auto;grid-template-areas:"num col freq race" "name name name name" "phon phon phon th";gap:7px 8px;padding:9px 10px}
+  #settingsModal .c5b-toolbar{padding:9px 10px;gap:8px}
+  #settingsModal .c5b-cal-jump{width:100%}
   #settingsModal .rt-card{padding:10px 11px}
+  #settingsModal .rt-controls{gap:8px}
+}
+@media(pointer:coarse){
+  #settingsModal .c5b-color{width:30px!important;min-width:30px!important;height:30px!important;min-height:30px!important}
+  #settingsModal .c5b-gain-val{width:52px!important;min-width:52px!important;min-height:34px!important;border:0!important}
+  #settingsModal .c5b-step-btn{min-height:34px!important;width:34px!important}
+  #settingsModal .c5b-chip,#settingsModal .rt-btn{min-height:36px!important}
+  #settingsModal .c5b-th-pill{min-height:34px!important;padding:4px 10px!important;font-size:12px!important}
+  #settingsModal .c5b-inp,#settingsModal .c5b-sel{min-height:38px!important}
+  #settingsModal .rt-inline-sel select{min-height:36px!important}
 }

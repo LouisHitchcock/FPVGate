@@ -4685,7 +4685,7 @@ function renderSyncDevicesList() {
     const canBeMaster = !hasMaster || device.role === 'master';
     
     html += `
-      <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background-color: var(--bg-secondary); border-radius: 6px; margin-bottom: 8px; ${isThisDevice ? 'border-left: 3px solid var(--primary-color);' : ''}">
+      <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; background-color: ${isThisDevice ? 'color-mix(in srgb, var(--primary-color) 12%, var(--bg-secondary))' : 'var(--bg-secondary)'}; border-radius: 8px; margin-bottom: 8px;">
         <div style="flex: 1; display: flex; align-items: center; gap: 8px;">
           <span style="font-weight: ${isThisDevice ? 'bold' : 'normal'};">${displayName}</span>
           <span id="status-${safeId}" style="font-size: 12px; color: var(--secondary-color);"></span>

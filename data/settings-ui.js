@@ -281,6 +281,7 @@ const SettingsUI = (() => {
         const raceChk = rowEl.querySelector('.c5b-race');
 
         if (document.activeElement !== colInp) colInp.value = p.color;
+        nameInp.placeholder = on ? 'Pilot name' : 'Unused slot';
         if (document.activeElement !== nameInp) nameInp.value = p.name;
         if (document.activeElement !== phonInp) phonInp.value = p.phonetic;
         const fk = p.freq + ':' + p.bandIndex;

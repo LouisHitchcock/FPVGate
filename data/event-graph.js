@@ -196,7 +196,7 @@ export function mountEventGraph(root, api) {
   root.innerHTML = `<section class="ng-work" aria-label="Node Editor">
     <div class="ng-toolbar" role="toolbar" aria-label="Node Editor">
       ${button("library", "Library", ' aria-controls="ngLibrary"')}
-      <strong class="ng-name"></strong>
+      <button type="button" class="ng-name" data-ng-act="rename-event" title="Click to rename event"></button>
       <span class="ng-badge" aria-live="polite"></span>
       <span class="ng-spacer"></span>
       ${button("out", "−", ' class="ng-tb-zoom" aria-label="Zoom out"')}${button("in", "+", ' class="ng-tb-zoom" aria-label="Zoom in"')}
@@ -1812,6 +1812,7 @@ export function mountEventGraph(root, api) {
       refresh();
       return;
     }
+    if (action === "rename-event") { pick("schedule"); inspectorOpen = true; refresh(); const inp = find('[data-ng-field="event-name"]'); inp?.focus(); inp?.select?.(); return; }
     if (action === "add-pilots-node") { pick("roster"); inspectorOpen = true; refresh(); find("[data-ng-names]")?.focus(); return; }
     if (action === "import") {
       if (!canEdit()) return;
