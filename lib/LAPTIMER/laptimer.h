@@ -31,6 +31,8 @@ class LapTimer {
     void start();
     void stop();
     void handleLapTimerUpdate(uint32_t currentTimeMs);
+    using SampleObserver = void (*)(uint8_t, uint32_t);
+    void observeSamples(SampleObserver observer) { sampleObserver_ = observer; }
     uint8_t getRssi();
     uint32_t getLapTime();
     bool isLapAvailable();
@@ -84,6 +86,7 @@ class LapTimer {
     uint32_t getElapsedRaceTimeMs();
 
    private:
+    SampleObserver sampleObserver_ = nullptr;
     laptimer_state_e state = STOPPED;
     RX5808 *rx;
     Config *conf;

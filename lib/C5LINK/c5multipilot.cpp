@@ -169,6 +169,7 @@ void C5MultiPilot::update(uint32_t nowMs) {
                     if (held.value>peakHold_[i]) peakHold_[i]=held.value;
                     portENTER_CRITICAL(&lapMux_);
                     rhPeak_[i].merge(held);
+                    v1Peak_[i].merge(held);
                     if (held.value>capturePeak_[i]) capturePeak_[i]=held.value;
                     portEXIT_CRITICAL(&lapMux_);
                 };
@@ -176,6 +177,8 @@ void C5MultiPilot::update(uint32_t nowMs) {
                 if (!validGate) { a.held=false;a.jumping=false;inside_[i]=false;belowUs_[i]=0; }
                 if (validGate && !inside_[i] && !a.held && a.jumping && value>=enterHi) {
                     a.held=true;
+                    enterUs_[i]=sampleUs;
+                    a.enterValue=value;
                     a.keptPeak=peak_[i];
                     peak_[i].start(value,sampleUs);
                 }
@@ -188,6 +191,7 @@ void C5MultiPilot::update(uint32_t nowMs) {
                     } else if (!a.jumping) {
                         a.held=false;
                         inside_[i]=true;
+                        edge(i,true,enterUs_[i],a.enterValue,enterHi/4);
                         belowUs_[i]=0;
                         if (a.jumpDropped) publishHeld(peak_[i]);
                     }
@@ -220,6 +224,7 @@ void C5MultiPilot::update(uint32_t nowMs) {
                 }
 #endif
                 rhPeak_[i].add(filtered_[i], sampleUs);
+                v1Peak_[i].add(filtered_[i], sampleUs);
                 if (captureSample && filtered_[i] > capturePeak_[i]) capturePeak_[i] = filtered_[i];
                 portEXIT_CRITICAL(&lapMux_);
                 lastSampleUs_[i] = sampleUs;
@@ -233,14 +238,18 @@ void C5MultiPilot::update(uint32_t nowMs) {
                 if (f >= enterHi) {
                     inside_[i] = true;
                     peak_[i].start(f, sampleUs);
+                    enterUs_[i] = sampleUs;
+                    edge(i, true, sampleUs, f, enterHi / 4);
                     belowUs_[i] = 0;
                 }
                 continue;
             }
             peak_[i].add(f, sampleUs);
             if (belowUs_[i]) {
-                if (f >= enterHi) belowUs_[i] = 0;   // back above Enter: the same pass
-                else if (sampleUs - belowUs_[i] >= PASS_MERGE_MS * 1000u) endPass(i);
+                if (f >= enterHi) {
+                    edge(i, true, sampleUs, f, enterHi / 4);
+                    belowUs_[i] = 0;   // back above Enter: the same pass
+                } else if (sampleUs - belowUs_[i] >= PASS_MERGE_MS * 1000u) endPass(i);
                 continue;
             }
 #if defined(C5_SHARED_MEDIAN_MS) && C5_SHARED_MEDIAN_MS > 0
@@ -248,6 +257,10 @@ void C5MultiPilot::update(uint32_t nowMs) {
 #else
             if (f <= exitHi) belowUs_[i] = sampleUs | 1u;   // never 0, which means "above Exit"
 #endif
+            if (belowUs_[i]) {
+                exitUs_[i] = sampleUs;
+                edge(i, false, sampleUs, f, exitHi / 4);
+            }
         }
         // Samples stopped (slot retuned, link dropped): finish a pass that was waiting to end.
         if (inside_[i] && belowUs_[i] && micros() - belowUs_[i] >= PASS_MERGE_MS * 1000u) endPass(i);
@@ -262,7 +275,8 @@ void C5MultiPilot::endPass(uint8_t pilot) {
     if (passStream_) {
         portENTER_CRITICAL(&lapMux_);
         if (passCount_ < PASS_QUEUE)
-            passes_[passCount_++] = {pilot, peak_[pilot].middleUs(), peak_[pilot].levelMiddleUs(), peak_[pilot].value};
+            passes_[passCount_++] = {pilot, peak_[pilot].middleUs(), peak_[pilot].levelMiddleUs(), peak_[pilot].value,
+                                     enterUs_[pilot], exitUs_[pilot], config_->getC5Frequency(pilot)};
         else
             passQueueFull_ = passQueueFull_ + 1;
         portEXIT_CRITICAL(&lapMux_);
@@ -443,3 +457,34 @@ void C5MultiPilot::endTraceRead() {
     portEXIT_CRITICAL(&lapMux_);
 }
 #endif
+
+void C5MultiPilot::edge(uint8_t pilot, bool entering, uint32_t us, uint16_t raw, uint8_t threshold) {
+    C5EdgeEvent event{pilot, threshold, entering, us, raw, peak_[pilot].value, config_->getC5Frequency(pilot)};
+    portENTER_CRITICAL(&lapMux_);
+    if (edgeCount_ < 32) {
+        edges_[(edgeRead_ + edgeCount_) % 32] = event;
+        ++edgeCount_;
+    }
+    portEXIT_CRITICAL(&lapMux_);
+}
+
+bool C5MultiPilot::takeEdge(C5EdgeEvent& event) {
+    portENTER_CRITICAL(&lapMux_);
+    bool got = edgeCount_ != 0;
+    if (got) {
+        event = edges_[edgeRead_];
+        edgeRead_ = (edgeRead_ + 1) % 32;
+        --edgeCount_;
+    }
+    portEXIT_CRITICAL(&lapMux_);
+    return got;
+}
+
+C5Peak C5MultiPilot::takeV1Peak(uint8_t pilot) {
+    if (pilot >= C5Link::C5_MAX_PILOTS) return {};
+    portENTER_CRITICAL(&lapMux_);
+    C5Peak peak = v1Peak_[pilot];
+    v1Peak_[pilot] = {};
+    portEXIT_CRITICAL(&lapMux_);
+    return peak;
+}

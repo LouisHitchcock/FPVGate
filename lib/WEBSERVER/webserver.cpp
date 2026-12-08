@@ -2,6 +2,7 @@
 #include "c5profile.h"
 #include "driver/uart.h"
 #include "webserver.h"
+#include "api_v1.h"
 #include "elrs_backpack.h"
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
@@ -262,6 +263,7 @@ void Webserver::sendRssiEvent(uint8_t rssi) {
 }
 
 void Webserver::sendRaceStateEvent(const char* state) {
+    ApiV1::race(state);
     if (!servicesStarted) {
         DEBUG("[SSE] sendRaceStateEvent SKIPPED (services not started)\n");
         return;
@@ -440,6 +442,7 @@ bool Webserver::consumePendingClear() {
 }
 
 void Webserver::setPendingLcdEvent(PendingLcdEvent ev) {
+    if (ev == PendingLcdEvent::Countdown) ApiV1::race("countdown");
     _pendingLcdEvent = ev;
 }
 
@@ -494,7 +497,18 @@ void Webserver::sendRhPass(uint8_t slot, int64_t us, uint8_t peak, int rawPeak, 
 void Webserver::sendRhUpdates(uint32_t currentTimeMs) {
     const bool linked = servicesStarted && rhLinked(currentTimeMs);
     const bool c5 = c5MultiPilot && conf->getReceiverRadio() == 2;
-    if (c5MultiPilot) c5MultiPilot->setPassStream(linked && c5);
+    const bool timing = servicesStarted && (ApiV1::linked() || (c5 && c5MultiPilot->running()));
+    if (c5MultiPilot) c5MultiPilot->setPassStream((linked || timing) && c5);
+    if (c5 && (linked || timing)) {
+        C5Pass pass;
+        while (c5MultiPilot->takePass(pass)) {
+            ApiV1::pass(pass);
+            if (!linked) continue;
+            const int64_t now = esp_timer_get_time();
+            sendRhPass(pass.pilot, now - (int64_t)(uint32_t)((uint32_t)now - pass.crossingUs), pass.peak / 4, pass.peak,
+                       now - (int64_t)(uint32_t)((uint32_t)now - pass.levelUs));
+        }
+    }
     if (!linked) {
         if (rhWasLinked_) rhPassCounts_.linkLost = rhPassCounts_.linkLost + 1;
         rhWasLinked_ = false;
@@ -505,14 +519,6 @@ void Webserver::sendRhUpdates(uint32_t currentTimeMs) {
         return;
     }
     rhWasLinked_ = true;
-    if (c5) {
-        C5Pass pass;
-        while (c5MultiPilot->takePass(pass)) {
-            const int64_t now = esp_timer_get_time();
-            sendRhPass(pass.pilot, now - (int64_t)(uint32_t)((uint32_t)now - pass.crossingUs), pass.peak / 4, pass.peak,
-                       now - (int64_t)(uint32_t)((uint32_t)now - pass.levelUs));
-        }
-    }
     RhPass pass;
     for (;;) {
         portENTER_CRITICAL(&rhPassMux_);
@@ -634,6 +640,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             lowHeap.wifiRssi = WiFi.RSSI();
         }
     }
+    if (servicesStarted) ApiV1::update();
     sendRhUpdates(currentTimeMs);
     static uint32_t lastC5EventMs = 0;
     if (c5Link && c5MultiPilot && servicesStarted && conf->getReceiverRadio() == 2 &&
@@ -2484,6 +2491,7 @@ EEPROM:\n";
     server.onNotFound(handleNotFound);
 
     server.addHandler(&events);
+    ApiV1::begin(server, conf, timer, c5MultiPilot, eventDirector);
     server.addHandler(&rhEvents);
     server.addHandler(configJsonHandler);
 

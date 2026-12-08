@@ -674,6 +674,7 @@ void Config::toJsonString(AsyncResponseStream& destination) {
 }
 
 void Config::fromJson(JsonObject source) {
+    if (source["freq"].is<JsonVariant>() || source["enterRssi"].is<JsonVariant>() || source["exitRssi"].is<JsonVariant>()) timingActive_[8] = false;
     // Ensure version is always set correctly when modifying config
     if ((conf.version & CONFIG_MAGIC_MASK) != CONFIG_MAGIC) {
         conf.version = CONFIG_VERSION | CONFIG_MAGIC;
@@ -1118,7 +1119,7 @@ uint16_t Config::getFrequency() {
     // TODO: Remove this once CH1 pin is fixed and revert to: return conf.frequency;
     // return 5658;
     // === END TEMPORARY HARDCODE ===
-    return conf.frequency;
+    return timingActive_[8] ? timingOverlay_[8].frequency : conf.frequency;
 }
 
 uint32_t Config::getMinLapMs() {
@@ -1130,11 +1131,11 @@ uint8_t Config::getAlarmThreshold() {
 }
 
 uint8_t Config::getEnterRssi() {
-    return conf.enterRssi;
+    return timingActive_[8] ? timingOverlay_[8].enter : conf.enterRssi;
 }
 
 uint8_t Config::getExitRssi() {
-    return conf.exitRssi;
+    return timingActive_[8] ? timingOverlay_[8].exit : conf.exitRssi;
 }
 
 char* Config::getSsid() {
@@ -1236,7 +1237,7 @@ uint8_t Config::getWebhookLap() {
 }
 
 char* Config::getPilotName() {
-    return conf.pilotName;
+    return timingActive_[8] ? timingOverlay_[8].name : conf.pilotName;
 }
 
 char* Config::getPilotCallsign() {
@@ -1244,11 +1245,11 @@ char* Config::getPilotCallsign() {
 }
 
 char* Config::getPilotPhonetic() {
-    return conf.pilotPhonetic;
+    return timingActive_[8] ? timingOverlay_[8].phonetic : conf.pilotPhonetic;
 }
 
 uint32_t Config::getPilotColor() {
-    return conf.pilotColor;
+    return timingActive_[8] ? timingOverlay_[8].color : conf.pilotColor;
 }
 
 char* Config::getTheme() {
@@ -1297,6 +1298,7 @@ uint16_t Config::getFrequencyForBandChannel(uint8_t bandIdx, uint8_t channelIdx)
 
 // Setters for RotorHazard node mode
 void Config::setFrequency(uint16_t freq) {
+    timingActive_[8] = false;
     if (conf.frequency != freq) {
         conf.frequency = freq;
         modified = true;
@@ -1304,6 +1306,7 @@ void Config::setFrequency(uint16_t freq) {
 }
 
 void Config::setEnterRssi(uint8_t rssi) {
+    timingActive_[8] = false;
     if (conf.enterRssi != rssi) {
         conf.enterRssi = rssi;
         modified = true;
@@ -1311,6 +1314,7 @@ void Config::setEnterRssi(uint8_t rssi) {
 }
 
 void Config::setExitRssi(uint8_t rssi) {
+    timingActive_[8] = false;
     if (conf.exitRssi != rssi) {
         conf.exitRssi = rssi;
         modified = true;
@@ -1655,16 +1659,17 @@ void Config::setReceiverRadio(uint8_t radio) {
 }
 
 uint8_t Config::getC5PilotCount() { return conf.c5PilotCount; }
-uint16_t Config::getC5Frequency(uint8_t pilot) { return pilot < 8 ? conf.c5Frequencies[pilot] : 0; }
-uint8_t Config::getC5EnterRssi(uint8_t pilot) { return pilot < 8 ? conf.c5EnterRssi[pilot] : 72; }
-uint8_t Config::getC5ExitRssi(uint8_t pilot) { return pilot < 8 ? conf.c5ExitRssi[pilot] : 68; }
-uint8_t Config::getC5Gain() { return conf.c5Gain; }
+uint16_t Config::getC5Frequency(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].frequency : conf.c5Frequencies[pilot]) : 0; }
+uint8_t Config::getC5EnterRssi(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].enter : conf.c5EnterRssi[pilot]) : 72; }
+uint8_t Config::getC5ExitRssi(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].exit : conf.c5ExitRssi[pilot]) : 68; }
+uint8_t Config::getC5Gain() { return timingGain_ >= 0 ? timingGain_ : conf.c5Gain; }
 void Config::setC5PilotCount(uint8_t count) {
     uint8_t safe = count > 8 ? 8 : count;
     if (conf.c5PilotCount != safe) { conf.c5PilotCount = safe; modified = true; }
 }
 void Config::setC5Profile(uint8_t pilot, uint16_t frequency, uint8_t enterRssi, uint8_t exitRssi) {
     if (pilot >= 8) return;
+    timingActive_[pilot] = false;
     if (frequency > 0 && (frequency < C5_MIN_MHZ || frequency > C5_MAX_MHZ)) frequency = 0;
     if (enterRssi < 1) enterRssi = 1;
     if (exitRssi >= enterRssi) exitRssi = enterRssi > 1 ? enterRssi - 1 : 0;
@@ -1675,14 +1680,20 @@ void Config::setC5Profile(uint8_t pilot, uint16_t frequency, uint8_t enterRssi, 
         modified = true;
     }
 }
-const char* Config::getC5PilotName(uint8_t pilot) { return pilot < 8 ? conf.c5PilotName[pilot] : ""; }
-const char* Config::getC5PilotPhonetic(uint8_t pilot) { return pilot < 8 ? conf.c5PilotPhonetic[pilot] : ""; }
-uint32_t Config::getC5PilotColor(uint8_t pilot) { return pilot < 8 ? conf.c5PilotColor[pilot] : 0; }
-uint8_t Config::getC5RaceMask() { return conf.c5RaceMask; }
+const char* Config::getC5PilotName(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].name : conf.c5PilotName[pilot]) : ""; }
+const char* Config::getC5PilotPhonetic(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].phonetic : conf.c5PilotPhonetic[pilot]) : ""; }
+uint32_t Config::getC5PilotColor(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].color : conf.c5PilotColor[pilot]) : 0; }
+uint8_t Config::getC5RaceMask() { uint8_t mask = conf.c5RaceMask;
+    for (unsigned i=0; i<8; ++i) if (timingActive_[i]) {
+        if (timingOverlay_[i].racing) mask |= 1u << i;
+        else mask &= ~(1u << i);
+    }
+    return mask; }
 uint8_t Config::getEventMode() { return conf.eventMode ? 1 : 0; }
 
 void Config::setC5PilotIdentity(uint8_t pilot, const char* name, const char* phonetic, uint32_t color, bool races) {
     if (pilot >= 8) return;
+    timingActive_[pilot] = false;
     char n[21], p[21];
     strlcpy(n, name ? name : "", sizeof(n));
     strlcpy(p, phonetic ? phonetic : "", sizeof(p));
@@ -1704,6 +1715,7 @@ void Config::initC5PilotIdentity() {
     memset(conf.c5PilotPhonetic, 0, sizeof(conf.c5PilotPhonetic));
     memcpy(conf.c5PilotColor, kColors, sizeof(kColors));
     conf.eventMode = 0;
+    conf.singlePilotExcluded = 0;
     memset(conf._reservedC5, 0, sizeof(conf._reservedC5));
     uint8_t mask = 0, enabled = 0;
     for (uint8_t i = 0; i < 8; ++i) {
@@ -1716,6 +1728,7 @@ void Config::initC5PilotIdentity() {
 }
 
 void Config::setC5Gain(uint8_t gain) {
+    timingGain_ = -1;
     if (gain > 89) gain = 89;
     if (conf.c5Gain != gain) { conf.c5Gain = gain; modified = true; }
 }
@@ -1934,4 +1947,47 @@ bool Config::loadFromSD() {
 #else
     return false;
 #endif
+}
+
+Config::TimingSlot Config::timingSlot(uint8_t i) {
+    bool c5 = getReceiverRadio() == 2;
+    TimingSlot slot{};
+    slot.frequency = c5 ? getC5Frequency(i) : getFrequency();
+    slot.enter = c5 ? getC5EnterRssi(i) : getEnterRssi();
+    slot.exit = c5 ? getC5ExitRssi(i) : getExitRssi();
+    strlcpy(slot.name, c5 ? getC5PilotName(i) : getPilotName(), sizeof(slot.name));
+    strlcpy(slot.phonetic, c5 ? getC5PilotPhonetic(i) : getPilotPhonetic(), sizeof(slot.phonetic));
+    slot.color = c5 ? getC5PilotColor(i) : getPilotColor();
+    slot.racing = c5 ? (getC5RaceMask() >> i) & 1 : (timingActive_[8] ? timingOverlay_[8].racing : !conf.singlePilotExcluded);
+    return slot;
+}
+
+void Config::applyTimingGain(uint8_t gain, bool persist) {
+    timingGain_ = persist ? -1 : gain;
+    if (persist) setC5Gain(gain);
+}
+
+void Config::applyTimingSlot(uint8_t i, const TimingSlot& slot, bool persist) {
+    const bool c5 = getReceiverRadio() == 2;
+    const unsigned index = c5 ? i : 8;
+    if (i >= (c5 ? 8 : 1)) return;
+    timingOverlay_[index] = slot;
+    timingActive_[index] = !persist;
+    if (!persist) return;
+    if (c5) {
+        setC5Profile(i, slot.frequency, slot.enter, slot.exit);
+        setC5PilotIdentity(i, slot.name, slot.phonetic, slot.color, slot.racing);
+        uint8_t count = 0;
+        for (unsigned n=0; n<8; ++n) if (conf.c5Frequencies[n]) count = n+1;
+        setC5PilotCount(count);
+    } else {
+        conf.singlePilotExcluded = !slot.racing;
+        conf.frequency = slot.frequency;
+        setEnterRssi(slot.enter);
+        setExitRssi(slot.exit);
+        strlcpy(conf.pilotName, slot.name, sizeof(conf.pilotName));
+        strlcpy(conf.pilotPhonetic, slot.phonetic, sizeof(conf.pilotPhonetic));
+        conf.pilotColor = slot.color;
+        modified = true;
+    }
 }

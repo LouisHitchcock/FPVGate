@@ -71,6 +71,7 @@ void RX5808::init() {
 }
 
 void RX5808::handleFrequencyChange(uint32_t currentTimeMs, uint16_t potentiallyNewFreq) {
+    if (!potentiallyNewFreq) potentiallyNewFreq = POWER_DOWN_FREQ_MHZ;
     if ((currentFrequency != potentiallyNewFreq) && ((currentTimeMs - lastSetFreqTimeMs) > RX5808_MIN_BUSTIME)) {
         lastSetFreqTimeMs = currentTimeMs;
         setFrequency(potentiallyNewFreq);

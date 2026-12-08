@@ -485,7 +485,8 @@ typedef struct {
     uint32_t c5PilotColor[8];      // 0xRRGGBB
     uint8_t c5RaceMask;            // bit i: slot i's laps count in races
     uint8_t eventMode;             // 1 = race director Event tab shown (was reserved, zero)
-    uint8_t _reservedC5[2];
+    uint8_t singlePilotExcluded;   // zero in older configs: single slot races
+    uint8_t _reservedC5[1];
 } laptimer_config_t;
 
 class Storage;  // Forward declaration
@@ -630,6 +631,16 @@ class Config {
     void setMaxHeatTime30s(uint8_t blocks);
 
     // ESP32-C5 multi-pilot receiver profiles
+    struct TimingSlot {
+        uint16_t frequency;
+        uint8_t enter, exit;
+        char name[21], phonetic[21];
+        uint32_t color;
+        bool racing;
+    };
+    TimingSlot timingSlot(uint8_t slot);
+    void applyTimingSlot(uint8_t slot, const TimingSlot& settings, bool persist);
+    void applyTimingGain(uint8_t gain, bool persist);
     uint8_t getC5PilotCount();
     uint16_t getC5Frequency(uint8_t pilot);
     uint8_t getC5EnterRssi(uint8_t pilot);
@@ -657,6 +668,9 @@ class Config {
 
    private:
     void writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMonitor);
+    TimingSlot timingOverlay_[9] = {};
+    bool timingActive_[9] = {};
+    int16_t timingGain_ = -1;
     laptimer_config_t conf;
     bool modified;
     volatile uint32_t checkTimeMs = 0;

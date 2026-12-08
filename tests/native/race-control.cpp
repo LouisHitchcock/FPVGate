@@ -60,6 +60,23 @@ struct Fixture {
 
 int main() {
     {
+        Fixture f;
+        f.detector.setPassStream(true);
+        f.rfPass(0, 10);
+        C5EdgeEvent enter, exit;
+        C5Pass pass;
+        assert(f.detector.takeEdge(enter) && enter.entering);
+        assert(f.detector.takeEdge(exit) && !exit.entering);
+        assert(enter.raw >= 4 * enter.threshold && exit.raw <= 4 * exit.threshold);
+        assert(f.detector.takePass(pass) && pass.frequency == enter.frequency);
+        assert(pass.enterUs == enter.us && pass.exitUs == exit.us);
+        assert(pass.crossingUs >= enter.us && pass.crossingUs <= exit.us);
+        assert(f.detector.takePeakHold(0) == exit.peak);
+        assert(f.detector.takeRhPeak(0).value == exit.peak);
+        assert(f.detector.takeV1Peak(0).value == exit.peak);
+        assert(!f.detector.takeV1Peak(0).lastUs);
+    }
+    {
         Fixture f(2);
         f.start();
         f.pass(0, 1000); // Gate 1

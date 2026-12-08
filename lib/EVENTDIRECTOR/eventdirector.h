@@ -34,6 +34,7 @@ public:
     bool debugLocked() const { return locked_.load(); }
     bool debugActive() const { return active_.load(); }
 #endif
+    void timingHeat(String& group, int& step);
     bool takeChanged() { return changed_.exchange(false); }
 
 private:

@@ -18,11 +18,20 @@ struct C5LapEvent {
 
 // One pass of one slot through the gate, unfiltered (no Gate 1 or minimum
 // lap rules), for the RotorHazard plugin: RotorHazard applies its own.
+struct C5EdgeEvent {
+    uint8_t pilot, threshold;
+    bool entering;
+    uint32_t us;
+    uint16_t raw, peak, frequency;
+};
+
 struct C5Pass {
     uint8_t pilot;
     uint32_t crossingUs;   // micros() at the middle of the pass's RSSI peak
     uint32_t levelUs;      // the same at RotorHazard's 0..255 scale (peak / 4)
     uint16_t peak;         // filtered peak, 0..1023
+    uint32_t enterUs, exitUs;
+    uint16_t frequency;
 };
 
 // The highest filtered value over a stretch of samples and the micros() of
@@ -109,6 +118,9 @@ public:
     // readers don't take each other's peaks, with the sample times of the
     // peak (see C5Peak). Safe from another task.
     C5Peak takeRhPeak(uint8_t pilot);
+    C5Peak takeV1Peak(uint8_t pilot);
+    bool takeEdge(C5EdgeEvent& event);
+    bool signalInside(uint8_t pilot) const { return inside(pilot) && !belowUs_[pilot]; }
     void takeCaptureFrame(uint8_t* values);
 
 #ifdef C5_TIMING_TRACE
@@ -149,6 +161,7 @@ private:
     uint32_t filterSettleUntilMs_ = 0;
     struct Admission : rhusb::JumpState {
         bool held=false;
+        uint16_t enterValue=0;
         C5Peak jumpFull={},keptPeak={};
     } admission_[C5Link::C5_MAX_PILOTS];
     rhusb::Reject jumpConfig_;
@@ -165,6 +178,11 @@ private:
     bool inside_[C5Link::C5_MAX_PILOTS] = {};
     uint16_t filtered_[C5Link::C5_MAX_PILOTS] = {};
     volatile uint16_t peakHold_[C5Link::C5_MAX_PILOTS] = {};
+    C5Peak v1Peak_[C5Link::C5_MAX_PILOTS] = {};
+    uint32_t enterUs_[C5Link::C5_MAX_PILOTS] = {}, exitUs_[C5Link::C5_MAX_PILOTS] = {};
+    C5EdgeEvent edges_[32] = {};
+    uint8_t edgeRead_ = 0, edgeCount_ = 0;
+    void edge(uint8_t pilot, bool entering, uint32_t us, uint16_t raw, uint8_t threshold);
     C5Peak rhPeak_[C5Link::C5_MAX_PILOTS] = {};          // under lapMux_
     uint32_t lastSampleUs_[C5Link::C5_MAX_PILOTS] = {};
     uint16_t capturePeak_[C5Link::C5_MAX_PILOTS] = {};

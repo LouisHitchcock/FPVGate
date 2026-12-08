@@ -325,6 +325,7 @@ void LapTimer::handleLapTimerUpdate(uint32_t currentTimeMs) {
 
     // Store final value used by lap logic
     rssi[rssiCount] = out;
+    if (sampleObserver_) sampleObserver_(out, micros());
 
     // Stream filtered RSSI to SD-backed marshal capture (batched; no large RAM buffer)
     if (state == RUNNING && rssiRecorder) {

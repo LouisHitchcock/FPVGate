@@ -515,3 +515,18 @@ void EventDirector::update() {
     auto lock = lease();
     if (lock) recover();
 }
+
+void EventDirector::timingHeat(String& group, int& step) {
+    bool expected = false;
+    if (!locked_.compare_exchange_strong(expected,true)) return;
+    Lease unlock(this);
+    if (snapshot_.empty()) return;
+    JsonDocument doc;
+    JsonDocument filter;
+    filter["groupName"]=true;
+    filter["step"]=true;
+    if (!deserializeJson(doc,snapshot_,DeserializationOption::Filter(filter))) {
+        group = doc["groupName"] | "";
+        step = doc["step"] | -1;
+    }
+}
