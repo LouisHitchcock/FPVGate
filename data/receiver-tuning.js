@@ -296,7 +296,12 @@ export function mountReceiverTuning(host) {
             floor = slice[Math.floor(slice.length * 0.15)];
           }
         }
-        if (latest !== null) {
+        if (series.t.length) {
+          const j0 = lowerBound(series.t, Math.max(clearedAfter, nowS - historyS));
+          let hiV = peaks.has(i) ? peaks.get(i) : -Infinity;
+          for (let j = j0; j < series.v.length; j++) if (series.v[j] > hiV) hiV = series.v[j];
+          if (hiV > -Infinity) peaks.set(i, hiV);
+        } else if (latest !== null) {
           const prev = peaks.get(i);
           if (prev == null || latest > prev) peaks.set(i, latest);
         }
@@ -381,8 +386,8 @@ export function mountReceiverTuning(host) {
   }
 
   function drawSpectrum(state, tok) {
-    const { ctx, w, h } = resizeCanvas(specCanvas, 196);
-    const padL = 42, padR = 16, padT = 16, padB = 30;
+    const { ctx, w, h } = resizeCanvas(specCanvas, 172);
+    const padL = 42, padR = 16, padT = 22, padB = 28;
     const pw = Math.max(40, w - padL - padR);
     const ph = Math.max(40, h - padT - padB);
 
@@ -415,9 +420,9 @@ export function mountReceiverTuning(host) {
       ctx.fillStyle = tok.muted;
       ctx.fillText(String(tv), padL - 7, y);
     }
-    ctx.textAlign = "left";
+    ctx.textAlign = "right";
     ctx.fillStyle = tok.muted;
-    ctx.fillText(isDb ? "dB" : "RSSI", 6, padT - 6);
+    ctx.fillText(isDb ? "dB" : "RSSI", padL - 7, 9);
 
     // Vertical grid & MHz labels
     const xTickCount = w < 460 ? 4 : 7;
@@ -513,7 +518,7 @@ export function mountReceiverTuning(host) {
   }
 
   function drawWaterfall(state, nowS, tok) {
-    const { ctx, w, h } = resizeCanvas(wfCanvas, 236);
+    const { ctx, w, h } = resizeCanvas(wfCanvas, 204);
     const padL = 42, padR = 46, padT = 8, padB = 28;
     const pw = Math.max(40, w - padL - padR);
     const ph = Math.max(60, h - padT - padB);

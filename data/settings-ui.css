@@ -110,10 +110,11 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .c5b-sel-sm{width:auto!important;max-width:150px;min-height:30px!important;padding:4px 8px!important;font-size:12px!important;border-radius:6px}
 #settingsModal .c5b-stepper{display:inline-flex;align-items:center;gap:2px;background:var(--cfg-field);border-radius:6px;padding:2px}
 #settingsModal .c5b-step-btn{min-height:26px!important;width:26px;padding:0!important;font-size:14px!important;font-weight:600;border-radius:4px;background:color-mix(in srgb,var(--cfg-strong) 9%,transparent)!important;margin:0!important}
-#settingsModal .c5b-gain-val{width:46px!important;min-width:46px;min-height:26px!important;padding:2px 4px!important;text-align:center;font-size:12px!important;font-weight:600;border:0!important;background:transparent!important}
+#settingsModal .c5b-gain-val{width:38px!important;min-width:38px;min-height:26px!important;padding:2px!important;text-align:center;font-size:13px!important;font-weight:600;border:0!important;border-bottom:0!important;background:transparent!important;-moz-appearance:textfield;appearance:textfield}
+#settingsModal .c5b-gain-val::-webkit-inner-spin-button,#settingsModal .c5b-gain-val::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 #settingsModal .c5b-tbl{display:flex;flex-direction:column;gap:5px;min-width:0}
-#settingsModal .c5b-tbl-head,#settingsModal .c5b-row{display:grid;grid-template-columns:22px 30px minmax(0,1.2fr) minmax(0,1fr) 124px 74px 48px;align-items:center;gap:8px;padding:0 10px;min-width:0}
-#settingsModal .c5b-tbl-head{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--cfg-muted);padding-bottom:3px}
+#settingsModal .c5b-tbl-head,#settingsModal .c5b-row{display:grid;grid-template-columns:20px 44px minmax(0,1.2fr) minmax(0,1fr) 122px 84px 48px;align-items:center;gap:8px;padding:0 10px;min-width:0}
+#settingsModal .c5b-tbl-head{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--cfg-muted);padding-bottom:3px;white-space:nowrap}
 #settingsModal .c5b-col-r{text-align:right}
 #settingsModal .c5b-rows{display:flex;flex-direction:column;gap:5px}
 #settingsModal .c5b-row{min-height:46px;padding-top:6px;padding-bottom:6px;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--cfg-strong) 3%,transparent);transition:background .15s}
