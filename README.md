@@ -23,7 +23,24 @@ single gate, then grow to eight pilots from one ESP32-C5 receiver, full club
 events with heats and seeding, or a RotorHazard race. No transponders, no
 Raspberry Pi: open the gate in any browser and fly.
 
-FPVGate **1.9.0** introduces ESP32-C5 multi-pilot timing, Event Director and the C5MK AIO. See the [release notes and downloads](https://github.com/LouisHitchcock/FPVGate/releases/tag/v1.9.0) and the [documentation index](docs/README.md).
+**FPVGate v1.9.1 (stable)** with **FPVGate C5MK 1.3.1** adds Practice Mode,
+live mid-race calibration and lap editing, a reworked announcer, Ethernet
+Static IP and SD stop-save resilience. See [What's new](#whats-new-in-191), the
+[release notes and downloads](https://github.com/LouisHitchcock/FPVGate/releases/latest)
+and the [documentation index](docs/README.md).
+
+## Quick navigation
+
+| I want to... | Go to |
+|---|---|
+| Buy a ready-made gate | [Prebuilt hardware: C5MK AIO, Novacore AIO](docs/HARDWARE_GUIDE.md#prebuilt-gates) |
+| Build my own | [DIY wiring diagrams](docs/HARDWARE_GUIDE.md#diy-wiring-diagrams) · [3D print files](https://fpvgate.xyz/print-files.html) ([part list](docs/3D_PRINTS.md)) |
+| Flash and connect | [Getting started](docs/GETTING_STARTED.md) · [Web flasher](https://fpvgate.xyz/flasher.html) · [Networking (Wi-Fi, USB, Ethernet)](docs/NETWORKING.md) |
+| Find a setting | [Settings reference: every control, default and range](docs/SETTINGS_REFERENCE.md) |
+| Get reliable laps | [Calibration guide](docs/CALIBRATION_GUIDE.md) · [ESP32-C5 multi-pilot](docs/C5_MULTI_PILOT.md) |
+| Run a club event | [Event Director & Node Editor](docs/EVENT_DIRECTOR_UI.md) · [Gate-managed progression](docs/GATE_EVENT_PROGRESSION.md) |
+| Connect other timing software | [RotorHazard](docs/ROTORHAZARD_INTEGRATION.md) · [API v1 / SlapRF / Lapstream](docs/FPVGATE_API_V1.md) · [Race results API](docs/RACE_RESULTS_API.md) · [ELRS race control](docs/ELRS_RACE_CONTROL.md) |
+| Fix a problem | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 
 ## Why FPVGate
 
@@ -43,7 +60,7 @@ FPVGate **1.9.0** introduces ESP32-C5 multi-pilot timing, Event Director and the
 
 | | Pilots | What you need |
 |---|---|---|
-| **Solo practice** | 1 | An ESP32-S3 timer with an SPI-modded RX5808, or a ready-made [FPVGate AIO](https://fpvgate.xyz/shop.html) |
+| **Solo practice** | 1 | An ESP32-S3 timer with an SPI-modded RX5808, or a ready-made [FPVGate Novacore AIO](https://fpvgate.xyz/shop.html) |
 | **Group racing** | Up to 8 per gate | An ESP32-C5 receiver running [FPVGate C5MK](https://github.com/LouisHitchcock/FPVGateC5MK), or the FPVGate C5MK AIO |
 | **Club events** | Any size roster | Event Mode with an ESP32-C5: groups of up to eight race in turn, with automatic heat loading and seeding |
 | **RotorHazard races** | Every RH seat | The [FPVGate RotorHazard plugin](https://github.com/LouisHitchcock/fpvgate-rh-plugin): every pilot, live RSSI, and frequencies set from RotorHazard |
@@ -89,7 +106,7 @@ Dark, Solarized, Night Owl and Synthwave, or set your own colours, under
 ### 1. Get the hardware
 
 > [!TIP]
-> **Want it ready to go?** The [FPVGate AIO](https://fpvgate.xyz/shop.html)
+> **Want it ready to go?** The [FPVGate Novacore AIO](https://fpvgate.xyz/shop.html)
 > is a pre-built gate: no soldering, wiring or flashing.
 
 To build your own:
@@ -98,27 +115,29 @@ To build your own:
 |---|---|---|
 | ESP32-S3 timer board | Yes | [Seeed Studio XIAO ESP32S3](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/) (recommended), ESP32-S3-DevKitC-1 (8 MB) or [Waveshare ESP32-S3-ETH](docs/WAVESHARE_S3_ETH.md) |
 | Receiver | Yes | An RX5808 with the [SPI mod](https://sheaivey.github.io/rx5808-pro-diversity/docs/rx5808-spi-mod.html) for one pilot, or an ESP32-C5 board with a 5 GHz antenna for up to eight |
-| MicroSD card | Yes | FAT32, 1 GB or more, for voices and race data |
+| MicroSD card | Yes | **Up to 32 GB, formatted FAT32**, for voices, race data and RSSI traces (64 GB+ SDXC cards often stall) |
 | 5 V power | Yes | USB or any 5 V source |
 | WS2812 RGB LEDs | Optional | 1–2 LEDs for visual feedback |
 | Active buzzer | Optional | 3.3–5 V, for beeps |
 
-Wiring: [XIAO ESP32S3](docs/wiring/Seeed-XIAO-ESP32S3.md) ·
+Wiring diagrams: [XIAO ESP32S3](docs/wiring/Seeed-XIAO-ESP32S3.md) ·
 [ESP32-S3-DevKitC-1](docs/wiring/ESP32-S3-DevKitC-1.md) ·
-[Waveshare ESP32-S3-ETH](docs/WAVESHARE_S3_ETH.md) ·
-[ESP32-C5 receiver](https://fpvgate.xyz/c5.html#boards).
-The [hardware guide](docs/HARDWARE_GUIDE.md) covers components and troubleshooting.
+[Waveshare ESP32-S3-ETH](docs/wiring/Waveshare-ESP32-S3-ETH.md) ·
+[ESP32-C5 receiver](docs/C5_MULTI_PILOT.md#wiring).
+Free enclosures: **[3D print files](https://fpvgate.xyz/print-files.html)**.
+The [hardware guide](docs/HARDWARE_GUIDE.md) covers components, every board and
+the shipping vs community targets.
 
 ### 2. Flash the firmware
 
 Open the **[web flasher](https://fpvgate.xyz/flasher.html)** in Chrome, Edge
 or Opera, connect the board over USB, pick your board and press Flash. It
 takes 2–3 minutes. Supported boards: Seeed XIAO ESP32S3, ESP32-S3-DevKitC-1,
-Waveshare ESP32-S3-ETH, FPVGate AIO, FPVGate Solo and FPVGate C5MK AIO.
+FPVGate C5MK AIO and FPVGate Novacore AIO (prebuilt), plus community DIY boards Seeed XIAO ESP32S3, ESP32-S3-DevKitC-1, and Waveshare ESP32-S3-ETH.
 
 Using an ESP32-C5 receiver? Flash it with the
 [C5 flasher](https://fpvgate.xyz/c5.html#flasher) too. After that, FPVGate
-can update the C5 over its link from **Settings > System**.
+can update the C5 over its link from **Configuration > Firmware & backup**.
 
 > [!NOTE]
 > **Upgrading from 1.7.x?** Flash once with the web flasher. 1.8 changed the
@@ -148,7 +167,7 @@ filesystem at `0x610000`; do not copy the 8 MB offset to that board.
 Or build with [PlatformIO](https://platformio.org/):
 
 ```bash
-git clone --branch V1.9.0 https://github.com/LouisHitchcock/FPVGate.git
+git clone --branch v1.9.1 https://github.com/LouisHitchcock/FPVGate.git
 cd FPVGate
 pio run -e ESP32S3 -t upload      # ESP32-S3-DevKitC-1 (8 MB)
 pio run -e ESP32S3 -t uploadfs
@@ -164,10 +183,12 @@ The [development guide](docs/DEVELOPMENT.md) lists every board target.
    USB-C on Windows or Linux.
 2. Open `http://fpvgate.local` or `http://192.168.4.1` (over USB:
    `http://192.168.7.1`).
-3. With an ESP32-C5, set **Configuration > Receiver Module** to ESP32-C5
-   and add your pilots.
-4. Set each pilot's channel and calibrate the thresholds in **Calibration**.
-5. Start racing.
+3. With an ESP32-C5, set **Configuration > Receiver & battery > Receiver
+   Module** to ESP32-C5 Multi-Pilot (fixed on the C5MK AIO) and add your
+   pilots under **Pilot & channel**.
+4. Set each pilot's channel and calibrate the thresholds in **Calibration**
+   ([calibration guide](docs/CALIBRATION_GUIDE.md)).
+5. Start racing, or switch on **Practice Mode** for instant, unlimited laps.
 
 The [getting started guide](docs/GETTING_STARTED.md),
 [user guide](docs/USER_GUIDE.md) and
@@ -181,15 +202,7 @@ starts; when it falls below **Exit**, FPVGate records the lap at the peak, the
 moment the quad was closest to the gate. An ESP32-C5 receiver hops between up
 to eight channels, measuring each one about 1000 times a second.
 
-```
-RSSI  │     /\
-      │    /  \
-      │   /    \     ← one clean peak per pass
-Enter ├──/──────\───
-      │ /        \
-Exit  ├/──────────\─
-      └─────────────── time
-```
+![RSSI Enter/Exit hysteresis and peak timing](docs/wiring/diagrams/rssi-hysteresis-diagram.svg)
 
 <details>
 <summary><b>All features</b></summary>
@@ -199,7 +212,9 @@ Exit  ├/──────────\─
 - Up to 8 pilots per gate with an ESP32-C5 receiver, each with their own channel and calibration
 - Gate-managed races: per-pilot lap limits, heat time limits and history saved on the gate
 - Event Mode: roster, groups, race formats, heat order, Elo or lap-time seeding, standings
-- Calibration wizard with ignore regions and editable results
+- Calibration wizard with ignore regions and editable results; C5 auto-calibrate with preview
+- Practice Mode: instant start, unlimited laps, optional save
+- Live mid-race threshold / min-lap editing, lap deletion and recalculation (C5)
 
 **Race analysis**
 - Live standings with gaps and fastest-lap highlighting
@@ -216,7 +231,8 @@ Exit  ├/──────────\─
 - OSD overlay for live streaming
 
 **Connectivity and integration**
-- Wi-Fi access point, USB-C networking (Windows and Linux) and wired Ethernet (Waveshare S3-ETH)
+- Wi-Fi access point, USB-C networking (Windows and Linux) and wired Ethernet with DHCP, Static IP and `192.168.8.1` fallback (Waveshare S3-ETH)
+- Versioned timing API v1 (WebSocket + SSE, replay, UDP discovery, custom gate name) for SlapRF, Lapstream and other clients
 - RotorHazard plugin: every pilot, live RSSI, frequencies from RotorHazard, clock sync and lap submission
 - Webhooks for race start/stop and laps, with gate LED control
 - RGB LED indicators with 10 presets
@@ -228,7 +244,7 @@ Exit  ├/──────────\─
 **Updates and diagnostics**
 - Over-the-air updates from a file or straight from fpvgate.xyz
 - ESP32-C5 receiver updates over the gate's link, with automatic rollback
-- Built-in self-test diagnostics
+- 18-point self-test plus C5 receiver checks
 
 </details>
 
@@ -289,34 +305,43 @@ RotorHazard integration.
 
 | Guide | Contents |
 |---|---|
-| [Getting started](docs/GETTING_STARTED.md) | Hardware, wiring, flashing and first setup |
-| [User guide](docs/USER_GUIDE.md) | Connecting, calibrating, racing and every feature |
-| [Multi-pilot with an ESP32-C5](docs/C5_MULTI_PILOT.md) | Wiring, setup and calibration for up to eight pilots |
-| [Gate race completion](docs/GATE_RACE_COMPLETION.md) | How the gate finishes and saves multi-pilot races |
-| [Hardware guide](docs/HARDWARE_GUIDE.md) | Components, wiring diagrams, troubleshooting |
-| [Features](docs/FEATURES.md) | In-depth feature documentation |
+| [Getting started](docs/GETTING_STARTED.md) | Choosing hardware, SD card, flashing and first race |
+| [Hardware guide](docs/HARDWARE_GUIDE.md) | Prebuilt quick-cards, shipping vs community boards, wiring diagrams |
+| [3D print files](docs/3D_PRINTS.md) | Enclosures per board, print settings ([fpvgate.xyz/print-files.html](https://fpvgate.xyz/print-files.html)) |
+| [Networking](docs/NETWORKING.md) | Wi-Fi AP/station, USB `192.168.7.1`, Ethernet DHCP / Static IP / `192.168.8.1` |
+| [Settings reference](docs/SETTINGS_REFERENCE.md) | Every Configuration page, control, default and range |
+| [Calibration guide](docs/CALIBRATION_GUIDE.md) | Enter/Exit, peak timing, wizard, C5 auto-calibrate, Visual Marshal |
+| [User guide](docs/USER_GUIDE.md) | Racing, history, analysis, LEDs, overlays and updates |
+| [Multi-pilot with an ESP32-C5](docs/C5_MULTI_PILOT.md) | C5MK 1.3.1 wiring (c5mkaio vs xiaoc5), setup and racing for up to eight pilots |
+| [Event Director](docs/EVENT_DIRECTOR_UI.md) | Club events, Node Editor, gate-managed heats |
 | [RotorHazard integration](docs/ROTORHAZARD_INTEGRATION.md) | Connecting FPVGate to RotorHazard |
-| [USB networking](docs/USB_NETWORKING.md) | The web UI over USB-C |
-| [Waveshare ESP32-S3-ETH](docs/WAVESHARE_S3_ETH.md) | The wired Ethernet board |
-| [Voice generation](docs/VOICE_GENERATION_README.md), [multi-voice setup](docs/MULTI_VOICE_SETUP.md) | Custom and multiple voices |
-| [Development](docs/DEVELOPMENT.md) | Building from source and contributing |
-| [Repository layout](docs/REPOSITORY_LAYOUT.md) | Source, build configuration, images and integrations |
+| [Timing API v1](docs/FPVGATE_API_V1.md) | WebSocket/SSE API for SlapRF, Lapstream and custom clients |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | SD cards, networking, C5 link, OTA recovery, calibration |
+| [Features](docs/FEATURES.md) | In-depth feature documentation |
+| [Development](docs/DEVELOPMENT.md) · [Release process](docs/RELEASE_PROCESS.md) | Building from source, contributing and publishing |
 | [Changelog](CHANGELOG.md) | Every release |
 
-For test evidence and its limits, see the
-[post-soak investigation](docs/RH_POST_SOAK_INVESTIGATION.md).
-C5 race completion/saving runs on the gate. Unreleased alpha source adds
-[gate-managed Event results and next-heat loading](docs/GATE_EVENT_PROGRESSION.md);
-published Alpha 5 images still require a page for Event progression. Speech
-continues to need an open browser page. Physical qualification remains open.
+C5 race completion, history saving and Event progression run on the gate, even
+with no browser open. Spoken announcements need an open browser page.
+Engineering and test reports live in [docs/engineering](docs/engineering/).
 
-## What's new in 1.9.0
+## What's new in 1.9.1
+
+- **Practice Mode**: instant start with no countdown, lap limit or heat timer; a fixed 63-lap ring buffer per pilot (zero RAM growth) and an optional **Save Practice Session**
+- **Live race editing (C5)**: change Enter/Exit, pilot names and Min Lap Time mid-race, delete false laps, and **Recalculate Laps** from the SD RSSI trace (512-byte streaming, broadcast to every browser)
+- **Reworked announcer**: *Prefix Before Time* (None / Pilot Name / Channel "R1" / Pilot Number), *Time Detail*, live **Sample Callout** and **Test Callout**
+- **SD resilience**: one shared SD lock, streaming trace writes, and a **Discard & Reset** escape hatch if a card stalls during save. Use microSD up to 32 GB, FAT32
+- **Ethernet**: Static IP, configurable DHCP fallback timeout (default 45 s) and automatic `192.168.8.1` fallback on the Waveshare S3-ETH
+- **Custom gate name** and **API v1** additions: S3-side spectrum scan over the API WebSocket (works with C5MK 1.3.1), expanded CORS, webhooks over Ethernet and AP
+- **C5MK 1.3.1** pairing, including the dedicated `c5mkaio` board image for the C5MK AIO
+- Stable firmware for the six shipping boards is published automatically to Cloudflare R2
+
+### Introduced in 1.9.0
 
 - **Up to 8 pilots per gate** with an ESP32-C5 receiver running FPVGate C5MK
 - **Event Mode** for club events: groups, formats, heat scheduling and seeding
 - **Gate-managed races** that finish and save on the gate, even with no browser open
 - **RotorHazard plugin 2** support: every pilot, live RSSI and frequencies from RotorHazard
-- **More accurate timing**, with matching peak timestamps for RotorHazard passes and RSSI history
 - **New boards:** FPVGate C5MK AIO and Waveshare ESP32-S3-ETH with wired Ethernet
 
 The [changelog](CHANGELOG.md) covers every release.

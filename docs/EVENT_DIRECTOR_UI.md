@@ -1,11 +1,12 @@
 # Event Director layouts and workflow
 
-Development source, 26 October 2026. Install matching firmware and filesystem.
-These changes are not in the published Alpha 5 images.
+Shipped in FPVGate v1.9.1. Install matching firmware and filesystem (the
+in-app updater does both).
 
 ## Set up and run an event
 
-Enable Event Mode under Settings → User Interface. The Event tab has three
+Enable Event Mode under **Configuration > Race & timing > Race workflow**
+(ESP32-C5 receiver required). The Event tab has three
 pages: Run event, Pilots & setup, and Results.
 
 Guided setup walks through pilots, race rules, groups and a schedule preview.
@@ -27,7 +28,11 @@ Check timing in Calibration opens the normal calibration page.
 
 ## Choose a display
 
-Settings → User Interface → Event Director offers Guided, Club and Custom.
+**Configuration > User Interface > Event Director** offers Guided, Club,
+**Node Editor** and Custom. Node Editor turns the Event tab into a node
+workspace: add pilots, form groups, wire formats and groups into rounds, and
+watch the heat preview update as you rewire. Edits stay a draft until Apply,
+and you can switch back to Guided or Club at any time on the same event.
 Guided enables the setup wizard, explanations and timing checklist. Club uses
 the schedule dashboard with fewer prompts. Changing an individual preference
 selects Custom. Reset to preset restores the selected preset, or Guided when
@@ -104,8 +109,7 @@ original configuration was read back and compared after restoration.
 
 This validates the control/UI path on one board with manual passes; it does
 not establish physical RF detection accuracy, multi-transmitter operation or
-overnight stability. The development image still reports `1.9.0-alpha-5`;
-it has not been packaged or published as a new release.
+overnight stability. (This bench record predates the v1.9.1 release.)
 
 Final checks: 139 automated tests pass, the native Event controller harness
 passes, and three concurrent loads fetched all 39 of 39 startup assets

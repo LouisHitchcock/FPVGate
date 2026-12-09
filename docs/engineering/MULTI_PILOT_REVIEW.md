@@ -60,11 +60,11 @@ stalls appear as gaps.
 
 | Priority | Area and evidence | Recommended change |
 | --- | --- | --- |
-| Integrated | `lib/RACECONTROL` owns C5 completion and persistence. | See [gate completion](GATE_RACE_COMPLETION.md); physical closed-browser/storage qualification remains. |
+| Integrated | `lib/RACECONTROL` owns C5 completion and persistence. | See [gate completion](../GATE_RACE_COMPLETION.md); physical closed-browser/storage qualification remains. |
 | P1 | `lib/C5LINK/c5multipilot.h` caps each pilot at 64 crossings and pending events are bounded. | Define visible overflow behaviour and recovery from the authoritative snapshot. Stress-test simultaneous passes and SSE reconnects. |
 | Integrated | C5 race control freezes roster, identity, rules and track metadata at start. | Check current snapshot fields in `/api/c5/race`; do not reapply the old live-config roster assumption. |
 | P1 | `lib/LCD_UI`, `lib/AUDIO/audio.cpp`, `data/osd.js` and `lib/TRANSPORT` primarily consume single-pilot events. | Add a common pilot-tagged event contract, then onboard speech, LCD standings, USB clients and OSD pilot selection. Browser support does not imply these consumers support eight pilots. |
-| Integrated | Plugin v2 connects to `/api/rh/*` and consumes all C5 nodes. | See [RotorHazard](ROTORHAZARD_INTEGRATION.md); the old gate-to-RH module is not the current contract. |
+| Integrated | Plugin v2 connects to `/api/rh/*` and consumes all C5 nodes. | See [RotorHazard](../ROTORHAZARD_INTEGRATION.md); the old gate-to-RH module is not the current contract. |
 | P2 | `lib/WEBHOOK` exposes generic events; multi-pilot LEDs and announcements partly originate in the browser. | Emit pilot ID, colour, crossing timestamp and race ID from the device. Define ordering/deduplication for simultaneous crossings and multiple clients. |
 | Follow-up | Gate-managed races freeze/store race settings and finish state. | Audit Event-format/DNS/DNF semantics and export/import completeness on real event sessions. |
 | P2 | JSON downloads omit the binary RSSI sidecar. | Add a complete race export/import bundle and test rollback on interrupted edits or SD failures. |
@@ -74,7 +74,7 @@ stalls appear as gaps.
 
 The original checks below are point-in-time evidence. Native race-control,
 compiled config, announcer and reconnect tests have since been added; the
-[test runner and validation plan](../tools/VALIDATION_PLAN.md) define current
+[test runner and validation plan](../../tools/VALIDATION_PLAN.md) define current
 coverage. They do not replace a physical multi-transmitter qualification.
 
 Frontend tests cover eight-slot decoding, timestamp gaps, corrupt captures,

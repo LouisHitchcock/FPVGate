@@ -1,5 +1,21 @@
 # FPVGate timing API v1
 
+Applies to FPVGate **v1.9.1**. External timing clients (SlapRF, Lapstream,
+custom tools) use this API; RotorHazard uses the
+[plugin](ROTORHAZARD_INTEGRATION.md) and saved results use the
+[race results API](RACE_RESULTS_API.md).
+
+## What's new in v1.9.1
+
+| Change | Details |
+| --- | --- |
+| **Spectrum scan** | `{"cmd":"scan"}` on the API WebSocket (`/api/v1/ws`), modes `once` / `live` / `stop`, 5180-5917 MHz, up to 160 bins. Implemented on the S3: it works with **stock C5MK 1.3.1** firmware, no custom C5 build. See [Spectrum scan](#spectrum-scan-v191). |
+| **Custom gate name** | `gateName` in `/api/v1/info`, the WebSocket `hello` and the UDP discovery reply comes from **Configuration > Connections > Gate identity > Gate Name** (up to 23 characters). |
+| **Expanded CORS** | Every response carries `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET,POST,PUT,PATCH,DELETE,OPTIONS`, `Access-Control-Allow-Headers: *` and `Access-Control-Allow-Private-Network: true`, so browser-based timing apps on another origin can call the gate. |
+| **Webhooks over every transport** | Gate LED webhooks fire when the gate has Wi-Fi station, an access-point client **or** an Ethernet address, not only in Wi-Fi station mode. |
+| **PSRAM-backed state** | The pass ring, RSSI sample rows and spectrum buffer are allocated in PSRAM on boards that have it, reclaiming about 10.5 KB of internal SRAM. |
+
+
 Use `GET /api/v1/info` to discover the receiver, slot count, thresholds, frequencies and race state. Slots are zero-based. `gateId` identifies the hardware. `bootId` identifies the current boot. All event timestamps ending in `Us`, and `us` itself, use the gate's monotonic microsecond clock.
 
 ## Connecting a timing client
@@ -10,7 +26,7 @@ Connect to `ws://<gate>/api/v1/ws`. The first JSON text message is a `hello` con
 {"op":"subscribe","rssiHz":50,"events":["rssi","enter","exit","pass","race","slot"]}
 ```
 
-The default subscription includes all six event types and 30 RSSI frames per second. Choose 1?50 Hz or use 0 to pause RSSI. Omitted subscription fields retain their current value.
+The default subscription includes all six event types and 30 RSSI frames per second. Choose 1-50 Hz or use 0 to pause RSSI. Omitted subscription fields retain their current value.
 
 Send `{"op":"ping","t":123456}` at least every 10 seconds while using the gate for external timing. The response echoes `t` and includes `type:"pong"`, `us`, `bootId` and `latestPassSeq`. Opening the stream starts a 15-second timing lease. Ping or `GET /api/v1/clock` renews it. For clock estimation, record the local send and receive times for each ping.
 
@@ -21,7 +37,7 @@ HTTP clients can open `GET /api/v1/events` with EventSource and poll `/api/v1/cl
 | `rssi` | `us`, `rssi[]`, `raw[]`, `peakAge[]`, `inMask`. Each array index identifies a slot. On C5, raw is the highest admitted 10-bit sample and RSSI is raw divided by four, rounded down. Age is microseconds since the latest sample at that peak. Bit *n* is set during slot *n*'s threshold crossing. |
 | `enter` | `bootId`, `slot`, `frequencyMhz`, `us`, `rssi`, `raw`, `threshold` at entry. |
 | `exit` | Same fields at exit, plus `peak` and `rawPeak` for the crossing so far. |
-| `pass` | `bootId`, `seq`, `slot`, `frequencyMhz`, `us`, `levelUs`, `enterUs`, `exitUs`, `peak`, `rawPeak`. The pass commits after 300 ms below exit. A re-entry during that interval can produce more edges for the same pass. `us` is the midpoint of the full-resolution peak and `levelUs` the midpoint at the 0?255 scale. |
+| `pass` | `bootId`, `seq`, `slot`, `frequencyMhz`, `us`, `levelUs`, `enterUs`, `exitUs`, `peak`, `rawPeak`. The pass commits after 300 ms below exit. A re-entry during that interval can produce more edges for the same pass. `us` is the midpoint of the full-resolution peak and `levelUs` the midpoint at the 0-255 scale. |
 | `race` | `state` (idle, countdown, running or finished), `us`, `elapsedMs`, `groupName`, `activeStep`. |
 | `slot` | Slot settings including `slot`, `frequencyMhz`, `enter`, `exit`, `gain` and `persisted`. |
 
@@ -35,7 +51,7 @@ The HTTP equivalent, `GET /api/v1/passes?since=40`, returns `bootId`, `latestSeq
 
 ## Tuning slots
 
-POST JSON to `/api/v1/slots`. A batch accepts 1?8 distinct slots on C5 or slot 0 on a single-pilot receiver. Validate against `radio.minMhz`, `radio.maxMhz` and the C5 gain range from `/info`. Frequency 0 parks the receiver slot. Thresholds are 0?255 with enter strictly greater than exit.
+POST JSON to `/api/v1/slots`. A batch accepts 1-8 distinct slots on C5 or slot 0 on a single-pilot receiver. Validate against `radio.minMhz`, `radio.maxMhz` and the C5 gain range from `/info`. Frequency 0 parks the receiver slot. Thresholds are 0-255 with enter strictly greater than exit.
 
 ```json
 {"slots":[{"slot":0,"frequencyMhz":5658,"enter":72,"exit":68},{"slot":1,"frequencyMhz":0}],"gain":42}
@@ -47,7 +63,7 @@ Writes default to a RAM overlay. Reboot restores the saved profile. Explicit loc
 
 ## Synthetic passes and results
 
-`POST /api/v1/passes/test` with `{"slot":0,"peak":120}` publishes enter, pass and exit in that order. Peak uses the 0?255 scale. The synthetic pass takes a sequence number and appears in replay. Local laps and saved race results are unaffected.
+`POST /api/v1/passes/test` with `{"slot":0,"peak":120}` publishes enter, pass and exit in that order. Peak uses the 0-255 scale. The synthetic pass takes a sequence number and appears in replay. Local laps and saved race results are unaffected.
 
 Saved race results continue to use the existing paginated endpoint. [Race results API](RACE_RESULTS_API.md)
 
@@ -101,13 +117,14 @@ or additions to the existing event. C5 floor is an estimate from filtered
 readings outside the crossing.
 
 Hello and info include the stable MAC-derived `uid` and the gate's display
-name. On the local subnet send UDP payload `FPVGATE_DISCOVER_V1` to port
+name (`gateName`: the custom **Gate Name** if set, otherwise `FPVGate N`). On the local subnet send UDP payload `FPVGATE_DISCOVER_V1` to port
 39491. The gate unicasts a JSON reply with `uid`, `gateId`, `gateName`,
 `bootId`, `httpPort` and `wsPath`. Use the source address of the reply.
 
 `{"cmd":"health"}` returns C5 connection and firmware status, scan-record
 rate, Ethernet link, Wi-Fi station RSSI, battery millivolts, heap and uptime.
-`sweepHz` is null on this firmware.
+`sweepHz` is the rate of the running [spectrum scan](#spectrum-scan-v191),
+or null when no scan is active.
 
 `identify` with boolean `on` toggles local LED pulses and short buzzer chirps.
 Identify expires after 15 seconds. `race_state` accepts `countdown`, `running`,
@@ -116,3 +133,39 @@ lap LEDs and accepts an optional `lapMs` for audio. These commands acknowledge
 queue acceptance and leave lap counts and saved results under the race
 controller's control. A timing client or WLED bridge can opt in to the `effect` subscription to
 receive accepted identify, race and lap cue requests.
+
+## Spectrum scan (v1.9.1)
+
+A band sweep for channel planning and interference checks, driven by the S3
+over the existing C5 link. It temporarily retunes the C5's eight slots in
+batches across the requested range, then restores the normal pilot slots.
+Requires the ESP32-C5 receiver online; refused while a race runs.
+
+Send on `ws://<gate>/api/v1/ws` (`op` or `cmd`, optional `id` echoed back):
+
+```json
+{"cmd":"scan","mode":"once","startMhz":5180,"stopMhz":5917,"stepMhz":5,"id":7}
+```
+
+| Field | Default | Range / meaning |
+| --- | --- | --- |
+| `mode` | `once` | `once`: one sweep · `live`: repeat until stopped · `stop`: end the scan |
+| `startMhz` | 5180 | Clamped to 5180 minimum |
+| `stopMhz` | 5917 | Clamped to 5917 maximum |
+| `stepMhz` | 5 | 1-50 MHz |
+| bins | - | `(stopMhz - startMhz) / stepMhz + 1`, at most **160** (otherwise HTTP-style status 400) |
+
+Acknowledgement: `{"type":"scan","ok":true,"status":200,"mode":"once","startMhz":5180,"stopMhz":5917,"stepMhz":5,"bins":148}`.
+`status` 503 means the C5 is not online (or not an 8-slot receiver); 409 means a
+race is running; 400 means an invalid range or mode.
+
+Each completed sweep is sent only to the requesting client:
+
+```json
+{"type":"scan","startMhz":5180,"stopMhz":5917,"stepMhz":5,"passMs":1430,"values":[12,14,13,...]}
+```
+
+`values[i]` is the C5 RSSI at `startMhz + i * stepMhz`. In `live` mode sweeps
+repeat until `{"cmd":"scan","mode":"stop"}`. The scan stops automatically if a
+race starts, the client disconnects or the receiver goes away, and `health`
+reports `sweepHz` while it runs.

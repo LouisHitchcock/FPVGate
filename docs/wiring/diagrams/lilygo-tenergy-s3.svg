@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="888" viewBox="0 0 980 888" role="img" aria-labelledby="t d">
+<title id="t">LilyGO T-Energy S3 + RX5808 - community target</title>
+<desc id="d">Target LilyGOTEnergyS3 (expert mode in the flasher, not a release package). 8 MB layout, no PSRAM enabled, no USB networking. Battery sense is built into the board on GPIO3.</desc>
+<rect x="1" y="1" width="978" height="886" rx="18" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+<text x="40.0" y="58.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="22" font-weight="700" fill="#f8fafc" text-anchor="start">LilyGO T-Energy S3 + RX5808 - community target</text>
+<text x="40.0" y="82.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#94a3b8" text-anchor="start">Target LilyGOTEnergyS3 (expert mode in the flasher, not a release package). 8 MB layout, no PSRAM enabled, no USB</text>
+<text x="40.0" y="100.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#94a3b8" text-anchor="start">networking. Battery sense is built into the board on GPIO3.</text>
+<rect x="40" y="132" width="270" height="564" rx="12" fill="#1e293b" stroke="#475569" stroke-width="1.6"/>
+<text x="54.0" y="152.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="700" fill="#f8fafc" text-anchor="start">LilyGO T-Energy S3</text>
+<text x="54.0" y="170.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#94a3b8" text-anchor="start">GPIO</text>
+<text x="56.0" y="211.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO4</text>
+<text x="56.0" y="237.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO10</text>
+<text x="56.0" y="263.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO11</text>
+<text x="56.0" y="289.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO12</text>
+<text x="56.0" y="367.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO39</text>
+<text x="56.0" y="393.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO36</text>
+<text x="56.0" y="419.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO35</text>
+<text x="56.0" y="445.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO37</text>
+<text x="56.0" y="523.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO2</text>
+<text x="56.0" y="549.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO48</text>
+<text x="56.0" y="575.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO5</text>
+<text x="56.0" y="601.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GND</text>
+<text x="56.0" y="679.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO3</text>
+<rect x="420" y="166" width="520" height="140" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.6"/>
+<rect x="420" y="166" width="520" height="28" rx="10" fill="#38bdf8" fill-opacity="0.22"/>
+<text x="434.0" y="185.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">RX5808 (SPI-modded)</text>
+<text x="434.0" y="211.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">RSSI</text>
+<text x="434.0" y="237.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">CH1 · DATA</text>
+<text x="434.0" y="263.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">CH2 · SELECT (LE)</text>
+<text x="434.0" y="289.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">CH3 · CLOCK</text>
+<rect x="420" y="322" width="520" height="140" rx="10" fill="#1e293b" stroke="#4ade80" stroke-width="1.6"/>
+<rect x="420" y="322" width="520" height="28" rx="10" fill="#4ade80" fill-opacity="0.22"/>
+<text x="434.0" y="341.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">microSD card (SPI, 3.3 V)</text>
+<text x="434.0" y="367.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">CS</text>
+<text x="434.0" y="393.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">SCK</text>
+<text x="434.0" y="419.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">MOSI</text>
+<text x="434.0" y="445.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">MISO</text>
+<rect x="420" y="478" width="520" height="140" rx="10" fill="#1e293b" stroke="#f472b6" stroke-width="1.6"/>
+<rect x="420" y="478" width="520" height="28" rx="10" fill="#f472b6" fill-opacity="0.22"/>
+<text x="434.0" y="497.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">LEDs &amp; buzzer</text>
+<text x="434.0" y="523.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">External status LED</text>
+<text x="434.0" y="549.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">WS2812 DIN (2 LEDs)</text>
+<text x="434.0" y="575.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">Active buzzer +</text>
+<text x="434.0" y="601.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">Common ground</text>
+<rect x="420" y="634" width="520" height="62" rx="10" fill="#1e293b" stroke="#2dd4bf" stroke-width="1.6" stroke-dasharray="6 4"/>
+<rect x="420" y="634" width="520" height="28" rx="10" fill="#2dd4bf" fill-opacity="0.22"/>
+<text x="434.0" y="653.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">On-board battery sense</text>
+<text x="434.0" y="679.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">Built-in 2:1 divider (do not rewire)</text>
+<line x1="304" y1="207.0" x2="426" y2="207.0" stroke="#fbbf24" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="207.0" r="4" fill="#fbbf24"/>
+<circle cx="426" cy="207.0" r="4" fill="#fbbf24"/>
+<line x1="304" y1="233.0" x2="426" y2="233.0" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="233.0" r="4" fill="#38bdf8"/>
+<circle cx="426" cy="233.0" r="4" fill="#38bdf8"/>
+<line x1="304" y1="259.0" x2="426" y2="259.0" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="259.0" r="4" fill="#38bdf8"/>
+<circle cx="426" cy="259.0" r="4" fill="#38bdf8"/>
+<line x1="304" y1="285.0" x2="426" y2="285.0" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="285.0" r="4" fill="#38bdf8"/>
+<circle cx="426" cy="285.0" r="4" fill="#38bdf8"/>
+<line x1="304" y1="363.0" x2="426" y2="363.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="363.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="363.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="389.0" x2="426" y2="389.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="389.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="389.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="415.0" x2="426" y2="415.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="415.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="415.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="441.0" x2="426" y2="441.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="441.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="441.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="519.0" x2="426" y2="519.0" stroke="#f472b6" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="519.0" r="4" fill="#f472b6"/>
+<circle cx="426" cy="519.0" r="4" fill="#f472b6"/>
+<line x1="304" y1="545.0" x2="426" y2="545.0" stroke="#f472b6" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="545.0" r="4" fill="#f472b6"/>
+<circle cx="426" cy="545.0" r="4" fill="#f472b6"/>
+<line x1="304" y1="571.0" x2="426" y2="571.0" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="571.0" r="4" fill="#fb923c"/>
+<circle cx="426" cy="571.0" r="4" fill="#fb923c"/>
+<line x1="304" y1="597.0" x2="426" y2="597.0" stroke="#cbd5e1" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="597.0" r="4" fill="#cbd5e1"/>
+<circle cx="426" cy="597.0" r="4" fill="#cbd5e1"/>
+<line x1="304" y1="675.0" x2="426" y2="675.0" stroke="#2dd4bf" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="304" cy="675.0" r="4" fill="#2dd4bf"/>
+<circle cx="426" cy="675.0" r="4" fill="#2dd4bf"/>
+<text x="40.0" y="726.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#f8fafc" text-anchor="start">Legend</text>
+<line x1="110" y1="722" x2="130" y2="722" stroke="#38bdf8" stroke-width="3"/>
+<text x="136.0" y="726.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">RX5808 SPI control</text>
+<line x1="278.96000000000004" y1="722" x2="298.96000000000004" y2="722" stroke="#fbbf24" stroke-width="3"/>
+<text x="305.0" y="726.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">RSSI (analog)</text>
+<line x1="414.32000000000005" y1="722" x2="434.32000000000005" y2="722" stroke="#4ade80" stroke-width="3"/>
+<text x="440.3" y="726.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">microSD (SPI)</text>
+<line x1="549.6800000000001" y1="722" x2="569.6800000000001" y2="722" stroke="#f472b6" stroke-width="3"/>
+<text x="575.7" y="726.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">LEDs</text>
+<line x1="624.5600000000001" y1="722" x2="644.5600000000001" y2="722" stroke="#fb923c" stroke-width="3"/>
+<text x="650.6" y="726.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">Buzzer</text>
+<line x1="712.8800000000001" y1="722" x2="732.8800000000001" y2="722" stroke="#cbd5e1" stroke-width="3"/>
+<text x="738.9" y="726.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">Power / ground</text>
+<line x1="110" y1="744" x2="130" y2="744" stroke="#2dd4bf" stroke-width="3" stroke-dasharray="5 4"/>
+<text x="136.0" y="748.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">On-board (pre-wired)</text>
+<text x="40.0" y="774.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">• Battery is GPIO3, RSSI is GPIO4. Buzzer (5) and RGB (48) differ from the DevKitC-1 (6 and 5): the two boards are not</text>
+<text x="54.0" y="792.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">drop-in equivalents.</text>
+<text x="40.0" y="813.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">• The V1.0 board ships with 8 MB octal PSRAM. Check your module's GPIO35-37 reservations before wiring SD to this</text>
+<text x="54.0" y="831.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">mapping.</text>
+<text x="40.0" y="860.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">Source: FPVGate v1.9.1 lib/CONFIG/config.h</text>
+</svg>

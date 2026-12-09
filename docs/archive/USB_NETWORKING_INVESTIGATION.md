@@ -14,7 +14,7 @@ enabled fixes; an old bench observation is not a qualification of every board.
 ## Original engineering record
 
 > **Looking for how to use USB networking?** See
-> [USER_GUIDE.md ` USB Connection](../USER_GUIDE.md#usb-connection-esp32-s3-firmware-180-and-later)
+> [USER_GUIDE.md ` USB Connection](../USER_GUIDE.md#connecting-to-fpvgate)
 > for connecting, supported systems and troubleshooting. This document is an
 > engineering log of how the feature was built and what failed on the way; it is
 > written for whoever maintains the USB code, not for people using a gate.

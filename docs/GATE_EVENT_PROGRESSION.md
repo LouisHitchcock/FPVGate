@@ -1,9 +1,7 @@
 # Gate-managed C5 Event progression
 
-Unreleased alpha source work, 25 October 2026. Existing published Alpha 5
-images do not acquire this implementation just because their source branch
-or documentation changes. Build matching firmware and filesystem; physical
-qualification is still outstanding.
+Shipped in FPVGate v1.9.1 (developed October 2026). Install matching
+firmware and filesystem.
 
 ## Operating contract
 

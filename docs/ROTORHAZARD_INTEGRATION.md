@@ -25,9 +25,9 @@ when the RotorHazard API supports it; see the plugin's own split setup below.
 
 ## Requirements
 
-- FPVGate **1.9.0 alpha hardware-interface builds**, including this Alpha 5 source
-- Compatible FPVGate RotorHazard plugin v2; Alpha 5 timing comparisons use
-  **2.3.2-rc.1**. Keep the tested gate/plugin pair together.
+- FPVGate **v1.9.0 or later** (this guide: v1.9.1 stable)
+- FPVGate RotorHazard plugin **v2** (use the latest release; keep a tested
+  gate/plugin pair together on race day)
 - RotorHazard **4.4** or later (tested on 4.4.0 and 4.5.0-beta.1)
 - FPVGate and RotorHazard able to reach each other over the network: Wi-Fi (gate in Station mode), USB networking or Ethernet
 
@@ -45,11 +45,16 @@ when the RotorHazard API supports it; see the plugin's own split setup below.
 
 FPVGate must be reachable from the RotorHazard server. For Wi-Fi, in the FPVGate web UI:
 
-1. Go to **Settings > WiFi & Connection**
-2. Set **Connection Mode** to **Station** (join existing network)
-3. Enter your Wi-Fi SSID and password
-4. Click **Apply** (the device reboots)
-5. Note the gate's new IP address
+1. Go to **Configuration > Connections > Wi-Fi network**
+2. Enter your Wi-Fi **SSID** and **Password**
+3. Click **Apply WiFi Settings** (the device restarts in station mode)
+4. Note the gate's new IP address (router client list)
+
+Optionally set a **Gate Name** under **Connections > Gate identity** so the gate
+is easy to recognise. On the Waveshare S3-ETH you can use Ethernet instead:
+DHCP, or a fixed address with **Use Static IP** (see [Networking](NETWORKING.md)).
+USB networking (`192.168.7.1`) also works when RotorHazard runs on the laptop
+the gate is plugged into.
 
 ### Step 3: Point RotorHazard at the gate
 

@@ -1,7 +1,7 @@
 # FPVGate development guide
 
-For the `V1.9.0` branch. The normal build label is
-`1.9.0-alpha-5`; `FPVGateC5MKAIO_EMAProbe` is a diagnostic variant.
+For FPVGate **v1.9.1** (tag `v1.9.1`). `FPVGateC5MKAIO_EMAProbe` and the
+`FPVGateC5MKAIO_UARTTrace*` environments are diagnostic variants.
 Version strings come from `lib/VERSION/version.h`, not `platformio.ini`.
 
 ## Development setup
@@ -13,7 +13,7 @@ The PowerShell native script calls `g++` directly; the Jest config test also
 supports `CXX`.
 
 ```sh
-git clone --branch V1.9.0 https://github.com/LouisHitchcock/FPVGate.git
+git clone --branch v1.9.1 https://github.com/LouisHitchcock/FPVGate.git
 cd FPVGate
 python -m pip install platformio
 npm install --prefix tests
@@ -45,7 +45,7 @@ Select the environment explicitly:
 
 Only the first six are packaged by `tools/package_release.py` and the manual
 CI matrix. `FPVGateLCDAIO.ini` is not included in `extra_configs`.
-See [hardware limitations](HARDWARE_GUIDE.md#choose-a-timer-and-receiver)
+See [hardware limitations](HARDWARE_GUIDE.md#choose-a-receiver)
 before treating retained targets as qualified builds.
 
 ## Building from source
@@ -71,7 +71,7 @@ as the permanent fix.
 Uploading LittleFS replaces the partition. Back up SD/flash history and traces
 first. EEPROM configuration is separate, and an erase/full reflash may also
 lose it. Partition changes need a full wired flash, not OTA; see
-[Getting started](GETTING_STARTED.md#upgrades-and-recovery).
+[Getting started](GETTING_STARTED.md#upgrading).
 
 ## Project structure
 
@@ -176,7 +176,7 @@ for diagnostic variants and [validation plan](../tools/VALIDATION_PLAN.md)
 for device/load checks.
 
 A native simulator does not test FreeRTOS timing, real SD media, RF peaks or a
-camera timing reference. Read the [post-soak investigation](RH_POST_SOAK_INVESTIGATION.md)
+camera timing reference. Read the [post-soak investigation](engineering/RH_POST_SOAK_INVESTIGATION.md)
 before interpreting identical-input or live/Marshal comparisons as RF accuracy.
 
 ## Debugging

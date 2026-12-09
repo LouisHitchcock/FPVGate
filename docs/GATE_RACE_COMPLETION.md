@@ -1,9 +1,10 @@
 # C5 race completion on the gate
 
-Integrated into the refreshed Alpha 5 source and six-board packaging scope,
-together with the consecutive-lap announcer fixes.
-Physical closed-browser completion, failed storage recovery and all-six-board
-qualification are still required; this docs pass does not claim those tests.
+Shipped since FPVGate v1.9.0 on all six shipping boards. v1.9.1 adds Practice
+Mode (no automatic history save; optional **Save Practice Session** via
+`POST /api/c5/race/save`) and the **Discard & Reset** escape hatch
+(`POST /api/c5/race/discard`) for a save that cannot complete. Physical
+closed-browser and storage-failure testing is recorded per release.
 
 ## Behaviour
 
@@ -32,10 +33,12 @@ existing behaviour.
   Reconnecting restores laps and the saved record ID without posting another
   race. Older browser tabs are also prevented from creating a duplicate through
   `/races/save` while the gate owns a current session.
-- Browser speech and notes remain available with an open page. Unreleased alpha
-  source now also records Event results and loads the next heat on the gate;
-  see [Event progression](GATE_EVENT_PROGRESSION.md). Published Alpha 5 images
-  are unchanged, and physical qualification still blocks release sign-off.
+- Browser speech and notes remain available with an open page. The gate also
+  records Event results and loads the next heat; see
+  [Event progression](GATE_EVENT_PROGRESSION.md).
+- A failed save keeps the race in RAM and blocks Start/Clear. **Retry Save**
+  re-runs it; **Discard & Reset** drops the unsaved laps and returns to idle
+  (refused while a race is running or still busy).
 
 ## API
 

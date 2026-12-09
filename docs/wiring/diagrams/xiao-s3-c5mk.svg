@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="931" viewBox="0 0 980 931" role="img" aria-labelledby="t d">
+<title id="t">XIAO ESP32S3 host + ESP32-C5 receiver (C5MK 1.3.0)</title>
+<desc id="d">Host side is identical on SeeedXIAOESP32S3, XIAOS3Plus, FPVGateAIO, FPVGateSolo and FPVGateC5MKAIO: S3 D3/GPIO4 = TX, S3 D4/GPIO5 = RX. The C5 side depends on the C5MK image: c5mkaio (C5MK AIO PCB) vs legacy xiaoc5 (DIY XIAO C5).</desc>
+<rect x="1" y="1" width="978" height="929" rx="18" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+<text x="40.0" y="58.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="22" font-weight="700" fill="#f8fafc" text-anchor="start">XIAO ESP32S3 host + ESP32-C5 receiver (C5MK 1.3.0)</text>
+<text x="40.0" y="82.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#94a3b8" text-anchor="start">Host side is identical on SeeedXIAOESP32S3, XIAOS3Plus, FPVGateAIO, FPVGateSolo and FPVGateC5MKAIO: S3 D3/GPIO4 = TX, S3</text>
+<text x="40.0" y="100.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#94a3b8" text-anchor="start">D4/GPIO5 = RX. The C5 side depends on the C5MK image: c5mkaio (C5MK AIO PCB) vs legacy xiaoc5 (DIY XIAO C5).</text>
+<rect x="40" y="132" width="270" height="590" rx="12" fill="#1e293b" stroke="#475569" stroke-width="1.6"/>
+<text x="54.0" y="152.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="14" font-weight="700" fill="#f8fafc" text-anchor="start">XIAO ESP32S3 (host)</text>
+<text x="54.0" y="170.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11.5" font-weight="400" fill="#94a3b8" text-anchor="start">XIAO label · GPIO · direction</text>
+<text x="56.0" y="237.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D3 · GPIO4  TX →</text>
+<text x="56.0" y="263.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D4 · GPIO5  RX ←</text>
+<text x="56.0" y="289.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">5V (VUSB)</text>
+<text x="56.0" y="315.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GND</text>
+<text x="56.0" y="393.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D1 · GPIO2</text>
+<text x="56.0" y="419.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D8 · GPIO7</text>
+<text x="56.0" y="445.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D9 · GPIO8</text>
+<text x="56.0" y="471.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D10 · GPIO9</text>
+<text x="56.0" y="549.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D6 · GPIO43</text>
+<text x="56.0" y="627.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D7 · GPIO44</text>
+<text x="56.0" y="705.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D0 · GPIO1</text>
+<rect x="420" y="166" width="520" height="166" rx="10" fill="#1e293b" stroke="#c084fc" stroke-width="1.6"/>
+<rect x="420" y="166" width="520" height="28" rx="10" fill="#c084fc" fill-opacity="0.22"/>
+<text x="434.0" y="185.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">ESP32-C5 running FPVGate C5MK 1.3.0</text>
+<text x="584.0" y="211.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11.5" font-weight="700" fill="#c084fc" text-anchor="start">c5mkaio</text>
+<text x="702.7" y="211.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11.5" font-weight="700" fill="#c084fc" text-anchor="start">xiaoc5 (legacy)</text>
+<text x="821.3" y="211.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11.5" font-weight="700" fill="#c084fc" text-anchor="start">c5zero</text>
+<text x="434.0" y="211.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11.5" font-weight="400" fill="#94a3b8" text-anchor="start">signal</text>
+<text x="434.0" y="237.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">C5 RX  ← S3 TX</text>
+<text x="584.0" y="237.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D7 · GPIO12</text>
+<text x="702.7" y="237.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D4 · GPIO23</text>
+<text x="821.3" y="237.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO4</text>
+<text x="434.0" y="263.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">C5 TX  → S3 RX</text>
+<text x="584.0" y="263.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D6 · GPIO11</text>
+<text x="702.7" y="263.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D5 · GPIO24</text>
+<text x="821.3" y="263.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GPIO5</text>
+<text x="434.0" y="289.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">C5 5V / VUSB</text>
+<text x="584.0" y="289.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">5V</text>
+<text x="702.7" y="289.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">5V</text>
+<text x="821.3" y="289.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">5V</text>
+<text x="434.0" y="315.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GND</text>
+<text x="584.0" y="315.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GND</text>
+<text x="702.7" y="315.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GND</text>
+<text x="821.3" y="315.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">GND</text>
+<rect x="420" y="348" width="520" height="140" rx="10" fill="#1e293b" stroke="#4ade80" stroke-width="1.6"/>
+<rect x="420" y="348" width="520" height="28" rx="10" fill="#4ade80" fill-opacity="0.22"/>
+<text x="434.0" y="367.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">microSD card (SPI, 3.3 V)</text>
+<text x="434.0" y="393.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">CS</text>
+<text x="434.0" y="419.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">SCK</text>
+<text x="434.0" y="445.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">MOSI</text>
+<text x="434.0" y="471.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">MISO</text>
+<rect x="420" y="504" width="520" height="62" rx="10" fill="#1e293b" stroke="#fb923c" stroke-width="1.6"/>
+<rect x="420" y="504" width="520" height="28" rx="10" fill="#fb923c" fill-opacity="0.22"/>
+<text x="434.0" y="523.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">Active buzzer</text>
+<text x="434.0" y="549.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">Buzzer +  (- to GND)</text>
+<rect x="420" y="582" width="520" height="62" rx="10" fill="#1e293b" stroke="#f472b6" stroke-width="1.6"/>
+<rect x="420" y="582" width="520" height="28" rx="10" fill="#f472b6" fill-opacity="0.22"/>
+<text x="434.0" y="601.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">WS2812 / NeoPixel</text>
+<text x="434.0" y="627.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">DIN (via 330 Ω)</text>
+<rect x="420" y="660" width="520" height="62" rx="10" fill="#1e293b" stroke="#f87171" stroke-width="1.6"/>
+<rect x="420" y="660" width="520" height="28" rx="10" fill="#f87171" fill-opacity="0.22"/>
+<text x="434.0" y="679.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">Battery divider</text>
+<text x="434.0" y="705.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">Divider midpoint (R1/R2)</text>
+<line x1="304" y1="233.0" x2="426" y2="233.0" stroke="#c084fc" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="233.0" r="4" fill="#c084fc"/>
+<circle cx="426" cy="233.0" r="4" fill="#c084fc"/>
+<line x1="304" y1="259.0" x2="426" y2="259.0" stroke="#c084fc" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="259.0" r="4" fill="#c084fc"/>
+<circle cx="426" cy="259.0" r="4" fill="#c084fc"/>
+<line x1="304" y1="285.0" x2="426" y2="285.0" stroke="#cbd5e1" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="285.0" r="4" fill="#cbd5e1"/>
+<circle cx="426" cy="285.0" r="4" fill="#cbd5e1"/>
+<line x1="304" y1="311.0" x2="426" y2="311.0" stroke="#cbd5e1" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="311.0" r="4" fill="#cbd5e1"/>
+<circle cx="426" cy="311.0" r="4" fill="#cbd5e1"/>
+<line x1="304" y1="389.0" x2="426" y2="389.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="389.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="389.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="415.0" x2="426" y2="415.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="415.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="415.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="441.0" x2="426" y2="441.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="441.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="441.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="467.0" x2="426" y2="467.0" stroke="#4ade80" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="467.0" r="4" fill="#4ade80"/>
+<circle cx="426" cy="467.0" r="4" fill="#4ade80"/>
+<line x1="304" y1="545.0" x2="426" y2="545.0" stroke="#fb923c" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="545.0" r="4" fill="#fb923c"/>
+<circle cx="426" cy="545.0" r="4" fill="#fb923c"/>
+<line x1="304" y1="623.0" x2="426" y2="623.0" stroke="#f472b6" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="623.0" r="4" fill="#f472b6"/>
+<circle cx="426" cy="623.0" r="4" fill="#f472b6"/>
+<line x1="304" y1="701.0" x2="426" y2="701.0" stroke="#f87171" stroke-width="2.6" stroke-linecap="round"/>
+<circle cx="304" cy="701.0" r="4" fill="#f87171"/>
+<circle cx="426" cy="701.0" r="4" fill="#f87171"/>
+<text x="40.0" y="752.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="#f8fafc" text-anchor="start">Legend</text>
+<line x1="110" y1="748" x2="130" y2="748" stroke="#c084fc" stroke-width="3"/>
+<text x="136.0" y="752.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">C5 UART link (921600 8N1)</text>
+<line x1="326.0" y1="748" x2="346.0" y2="748" stroke="#cbd5e1" stroke-width="3"/>
+<text x="352.0" y="752.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">Power / ground</text>
+<line x1="468.08000000000004" y1="748" x2="488.08000000000004" y2="748" stroke="#4ade80" stroke-width="3"/>
+<text x="494.1" y="752.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">microSD (SPI)</text>
+<line x1="603.44" y1="748" x2="623.44" y2="748" stroke="#fb923c" stroke-width="3"/>
+<text x="629.4" y="752.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">Buzzer</text>
+<line x1="691.7600000000001" y1="748" x2="711.7600000000001" y2="748" stroke="#f472b6" stroke-width="3"/>
+<text x="717.8" y="752.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">LEDs</text>
+<line x1="766.6400000000001" y1="748" x2="786.6400000000001" y2="748" stroke="#f87171" stroke-width="3"/>
+<text x="792.6" y="752.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="start">Battery sense</text>
+<text x="40.0" y="778.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">• c5mkaio = the production FPVGate C5MK AIO: the PCB routes the link to the XIAO C5's D6/D7 on UART1 (C5 D6/GPIO11 TX →</text>
+<text x="54.0" y="796.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">S3 GPIO5, C5 D7/GPIO12 RX ← S3 GPIO4). No UART0 console on that C5; native USB still works.</text>
+<text x="40.0" y="817.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">• xiaoc5 = legacy wiring for early C5MK AIOs and DIY XIAO C5 receivers on D4/D5 (GPIO23/24). Never flash an image whose</text>
+<text x="54.0" y="835.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">board name does not match the hardware; the gate refuses mismatched C5 updates.</text>
+<text x="40.0" y="856.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">• D-labels are board-local: XIAO S3 D4 is GPIO5 but XIAO C5 D4 is GPIO23. Cross TX→RX. Power the C5 from 5 V/VUSB, never</text>
+<text x="54.0" y="874.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">the S3's 3V3 pin. Disconnect RX5808 CLK/DATA before fitting a C5 on a XIAO.</text>
+<text x="40.0" y="903.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">Sources: FPVGate v1.9.1 lib/CONFIG/config.h (C5_UART_TX_PIN 4, C5_UART_RX_PIN 5) · C5MK 1.3.0 multipilot/platformio.ini</text>
+</svg>

@@ -1,9 +1,10 @@
 # USB networking
 
-Current alpha exposes RNDIS networking and CDC serial together on the six
-shipping targets: `ESP32S3`, `SeeedXIAOESP32S3`, `FPVGateAIO`, `FPVGateSolo`,
+FPVGate v1.9.1 exposes RNDIS networking and CDC serial together on the six
+shipping targets: `ESP32S3`, `SeeedXIAOESP32S3`, `FPVGateAIO`,
 `FPVGateC5MKAIO` and `WaveshareS3ETH`. It is enabled by `FPVGATE_USB_NET`;
-retained Plus, LCD, LilyGO and Super Mini targets do not define that flag.
+the community Plus, LCD, LilyGO and Super Mini targets do not define that
+flag. User-facing setup for every connection type: [Networking](NETWORKING.md).
 
 ## Connect
 
@@ -75,8 +76,7 @@ The earlier engineering diary, including superseded hypotheses and measured
 bench runs, is preserved in
 [USB networking investigation](archive/USB_NETWORKING_INVESTIGATION.md).
 Its "pending" statements are historical, not present release status.
-The alpha source includes the fixes; this documentation pass does not flash
-a board or requalify USB on every target.
+The released source includes the fixes.
 
 ## Core dumps
 

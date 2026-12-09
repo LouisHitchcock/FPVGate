@@ -1,7 +1,7 @@
 # LilyGO T-Energy S3 pinout changes
 
 This page records the migration context, corrected for the alpha source.
-Use [the current wiring table](wiring/LilyGO-T-Energy-S3.md) for connections,
+Use [the current wiring table](../wiring/LilyGO-T-Energy-S3.md) for connections,
 and [hardware compatibility notes](LILYGO_TENERGY_S3_WIRING.md) before wiring.
 
 Earlier documentation claimed every DevKitC wire could be reused. The current

@@ -1,12 +1,21 @@
 # SD card setup and migration
 
-Current alpha uses LittleFS for the device web interface and SD for voice packs,
-race files, RSSI sidecars and other storage-layer data. EEPROM holds device
-configuration. This guide replaces the old one-off "sounds not migrated" report.
+FPVGate v1.9.1 uses LittleFS for the device web interface and SD for voice
+packs, race files, RSSI sidecars and other storage-layer data. EEPROM holds
+device configuration. This guide replaces the old one-off "sounds not migrated"
+report.
+
+> **Card requirement: microSD up to 32 GB, formatted FAT32.** 64 GB and larger
+> SDXC cards come formatted exFAT, which the gate does not support, and even
+> reformatted they often stall under the ESP32's FatFs/SPI driver (long writes
+> during the race stop-save). Use a good 4-32 GB SDHC card. If a save does
+> stall, the Race tab offers **Retry Save** or **Discard & Reset**, and
+> **Diagnostics > Retry SD mount** re-mounts a reseated card. See
+> [Troubleshooting](TROUBLESHOOTING.md#sd-cards).
 
 ## Prepare a card
 
-1. Back up an existing card, then prepare a FAT32 volume.
+1. Back up an existing card, then format a card of **32 GB or less** as FAT32.
 2. Generate or obtain the required voice packs.
 3. Copy the contents of the generated `SD_Card/` staging folder to the card root.
 4. With power off, insert the card; boot and check storage diagnostics.

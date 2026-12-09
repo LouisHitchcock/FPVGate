@@ -1,150 +1,167 @@
-# FPVGate hardware guide
+# FPVGate hardware guide (v1.9.1)
 
-This guide describes `V1.9.0` (currently `1.9.0-alpha-5`).
-Board wiring comes from `lib/CONFIG/config.h`; build capabilities come from
-`targets/*.ini` and `platformio.ini`. A source target is not a promise that a
-prebuilt alpha image exists.
+Pick a prebuilt gate, or build your own from an ESP32-S3 board plus a receiver.
+Every pin in these guides is taken from `lib/CONFIG/config.h`; build options
+come from `targets/*.ini`.
 
-## Choose a timer and receiver
+- [Prebuilt gates](#prebuilt-gates)
+- [Shipping boards vs community targets](#shipping-boards-vs-community-targets)
+- [Choose a receiver](#choose-a-receiver)
+- [DIY wiring diagrams](#diy-wiring-diagrams)
+- [3D printed enclosures](#3d-printed-enclosures)
+- [Power, LEDs, buzzer and battery](#power-leds-buzzer-and-battery)
+- [microSD card](#microsd-card)
+- [Assembly checks](#assembly-checks)
 
-The timer is an ESP32-S3. Use an SPI-enabled RX5808 for one pilot, or a separate
-ESP32-C5 running [FPVGate C5MK](https://github.com/LouisHitchcock/FPVGateC5MK)
-for up to eight pilot slots. The C5 is a receiver co-processor, not a replacement
-for the S3 running this repository. Novacore remains a conventional receiver
-option in settings; its filter controls do not configure the C5.
+## Prebuilt gates
 
-| PlatformIO environment | Configured flash | Filesystem offset | Alpha 5 package | USB networking |
-| --- | --- | --- | --- | --- |
-| `ESP32S3` | 8 MB | `0x410000` | Yes | Yes |
-| `SeeedXIAOESP32S3` | 8 MB | `0x410000` | Yes | Yes |
-| `FPVGateAIO` | 8 MB | `0x410000` | Yes | Yes |
-| `FPVGateSolo` | 8 MB | `0x410000` | Yes | Yes |
-| `FPVGateC5MKAIO` | 8 MB | `0x410000` | Yes | Yes |
-| `WaveshareS3ETH` | 16 MB | `0x610000` | Yes | Yes, while Ethernet is disconnected |
-| `XIAOS3Plus` | 16 MB | `0x610000` | No | No |
-| `ESP32S3SuperMini` | 4 MB | `0x290000` | No | No |
-| `LilyGOTEnergyS3` | 8 MB layout | `0x410000` | No | No |
-| `WaveshareESP32S3LCD2` | 16 MB chip; 8 MB layout | `0x410000` | No | No |
+No soldering, wiring or enclosure printing. Buy from the
+[FPVGate shop](https://fpvgate.xyz/shop.html).
 
-USB networking requires `FPVGATE_USB_NET`; a USB-C connector or a CDC serial port
-alone does not provide it. All of the six shipping environments define it.
-`FPVGateLCDAIO.ini` is not included by `platformio.ini` and is not an available
-release environment.
+### FPVGate C5MK AIO
 
-The [Seeed XIAO S3 family documentation](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/)
-distinguishes the 8 MB S3 and 16 MB Plus variants. Check the actual module before
-choosing an image. The `ESP32S3` build deliberately does not enable PSRAM on the
-DevKitC-1 N8. GPIO35–37 used for its external SD card are unsuitable on an
-octal-PSRAM module. Do not substitute an N8R8 board without reviewing its pins.
+| | |
+| --- | --- |
+| What it is | XIAO ESP32S3 timer + integrated XIAO ESP32-C5 receiver on one PCB: **up to 8 pilots** from one gate |
+| Firmware | S3: `FPVGateC5MKAIO` · C5: FPVGate C5MK **1.3.1**, board image **`c5mkaio`** |
+| Receiver | Fixed to **ESP32-C5 Multi-Pilot** (cannot be changed) |
+| Internal link | S3 GPIO4 (TX) → C5 D7/GPIO12 (RX); S3 GPIO5 (RX) ← C5 D6/GPIO11 (TX); UART1, 921600 8N1 ([diagram](wiring/diagrams/xiao-s3-c5mk.svg)) |
+| Connections | Wi-Fi, USB-C networking on the **S3** port (`192.168.7.1`); the **C5** USB-C port is for C5 firmware and [direct RotorHazard USB](https://fpvgate.xyz/c5.html#rotorhazard) |
+| Onboard | microSD slot, 3 WS2812 LEDs (D7/GPIO44), buzzer (D6/GPIO43) |
+| Battery monitoring | Not compiled into the stock firmware |
+| Quick start | [fpvgate.xyz/c5mk-quickstart.html](https://fpvgate.xyz/c5mk-quickstart.html) |
 
-The [LilyGO T-Energy S3 V1.0](https://github.com/Xinyuan-LilyGO/T-Energy-S3)
-has 16 MB flash, 8 MB octal PSRAM and battery ADC GPIO3. FPVGate's retained target
-uses an 8 MB layout and does not enable that PSRAM. Its SD wiring needs a board
-revision/pin-reservation check; see [the LilyGO guide](LILYGO_TENERGY_S3_WIRING.md).
-The Super Mini target is retained for existing builds; board quality and
-brownouts have made it unsuitable as the default recommendation.
+Keep the C5 on the `c5mkaio` image. Update it from **Configuration > Firmware
+& backup > C5 receiver firmware**; the gate refuses an image for a different C5
+board. Early C5MK AIO units wired on D4/D5 use the legacy `xiaoc5` image:
+the Diagnostics **C5 Checks** show which board the receiver reports.
 
-## Components and power
+### FPVGate Novacore AIO
 
-A DIY build needs a matching S3, receiver and antenna, regulated power, common
-ground, and wiring suitable for the selected board. A FAT32 microSD card is
-needed for the full voice library and recorded RSSI traces. LEDs and a buzzer
-are optional; they are not timing sensors.
+| | |
+| --- | --- |
+| What it is | XIAO ESP32S3 timer with an integrated single-pilot 5.8 GHz receiver; the recommended single-pilot gate |
+| Firmware | `FPVGateAIO` |
+| Receiver | Single pilot; **Receiver Module** RX5808 or Novacore (an extra antenna for the Novacore module is included) |
+| Pins | Same map as the [XIAO ESP32S3](wiring/Seeed-XIAO-ESP32S3.md), factory-wired; 3 WS2812 LEDs |
+| Connections | Wi-Fi, USB-C networking (`192.168.7.1`) |
+| Onboard | microSD (pre-installed), LEDs, buzzer |
+| Battery monitoring | Not compiled into the stock firmware |
+| Quick start | [fpvgate.xyz/quickstart.html](https://fpvgate.xyz/quickstart.html) |
 
-Keep these three electrical connections distinct:
+## Prebuilt FPVGate boards vs community DIY targets
+
+**Prebuilt FPVGate boards** (C5MK AIO and Novacore AIO) and **featured community DIY boards** (Seeed XIAO ESP32S3, ESP32-S3-DevKitC-1, Waveshare ESP32-S3-ETH) are built and published to Cloudflare
+R2 by `.github/workflows/publish-firmware-r2.yml` on every stable release tag,
+and are offered by the web flasher and in-app OTA.
+
+| Board | Environment | Flash / FS offset | USB networking | Battery monitor | Wiring |
+| --- | --- | --- | --- | --- | --- |
+| **FPVGate C5MK AIO** | `FPVGateC5MKAIO` | 8 MB / `0x410000` | Yes | No | Prebuilt ([link diagram](wiring/diagrams/xiao-s3-c5mk.svg)) |
+| **FPVGate Novacore AIO** | `FPVGateAIO` | 8 MB / `0x410000` | Yes | No | Prebuilt |
+| **Seeed XIAO ESP32S3** | `SeeedXIAOESP32S3` | 8 MB / `0x410000` | Yes | Yes (external divider) | [Wiring](wiring/Seeed-XIAO-ESP32S3.md) |
+| **ESP32-S3-DevKitC-1** (N8) | `ESP32S3` | 8 MB / `0x410000` | Yes | **Yes** (`ENABLE_BATTERY_TEST=1`) | [Wiring](wiring/ESP32-S3-DevKitC-1.md) |
+| **Waveshare ESP32-S3-ETH** | `WaveshareS3ETH` | 16 MB / `0x610000` | Yes (pauses while Ethernet is linked) | No | [Wiring](wiring/Waveshare-ESP32-S3-ETH.md) |
+
+**Community / custom targets** build from source and appear in the flasher
+only in expert mode. They are not part of the release packages.
+
+| Board | Environment | Flash / FS offset | USB networking | Battery monitor | Wiring |
+| --- | --- | --- | --- | --- | --- |
+| ESP32-S3 Super Mini | `ESP32S3SuperMini` | 4 MB / `0x290000` | No | No | [Wiring](wiring/ESP32-S3-SuperMini.md) |
+| LilyGO T-Energy S3 | `LilyGOTEnergyS3` | 8 MB layout / `0x410000` | No | Yes (built in, GPIO3) | [Wiring](wiring/LilyGO-T-Energy-S3.md) |
+| Waveshare ESP32-S3-LCD-2 | `WaveshareESP32S3LCD2` | 16 MB chip, 8 MB layout / `0x410000` | No | Yes (built in, GPIO5) | [Wiring](wiring/Waveshare-ESP32-S3-LCD-2.md) |
+| XIAO ESP32S3 Plus | `XIAOS3Plus` | 16 MB / `0x610000` | No | Yes | [Wiring](wiring/XIAO-ESP32S3-Plus.md) |
+
+Not buildable release targets: `targets/FPVGateLCDAIO.ini` exists but is not
+included by `platformio.ini`, and the flasher's `novablade` entry has no
+matching target in this repository.
+
+## Choose a receiver
+
+| Receiver | Pilots | Connection | Notes |
+| --- | --- | --- | --- |
+| **RX5808** (SPI-modded) | 1 per gate | 3 SPI control lines + analog RSSI | Needs the [SPI mod](https://sheaivey.github.io/rx5808-pro-diversity/docs/rx5808-spi-mod.html); check the module revision rather than blindly bridging R16. Prove it with **Diagnostics > Run SPI Mod Test**. |
+| **Novacore** | 1 per gate | Same wiring as RX5808 | Adds the Novacore signal-filter controls. |
+| **ESP32-C5 running [FPVGate C5MK](https://github.com/LouisHitchcock/FPVGateC5MK) 1.3.1** | Up to 8 per gate | UART, 921600 8N1 | 5180-5917 MHz (no Boscam E7/E8). The S3 times; the C5 measures. See [C5 multi-pilot](C5_MULTI_PILOT.md). |
+
+Multiple single-pilot gates can also be linked (Master/Slave race sync), or
+join [RotorHazard](ROTORHAZARD_INTEGRATION.md) through the plugin.
+
+## DIY wiring diagrams
+
+Each page starts with a colour-coded diagram and a pin table.
+
+| Diagram | Page |
+| --- | --- |
+| ![XIAO S3 + RX5808](wiring/diagrams/xiao-s3-rx5808.svg) | [Seeed XIAO ESP32S3](wiring/Seeed-XIAO-ESP32S3.md) · [XIAO S3 Plus](wiring/XIAO-ESP32S3-Plus.md) |
+| ![XIAO S3 + C5](wiring/diagrams/xiao-s3-c5mk.svg) | [C5 multi-pilot (XIAO host, c5mkaio vs xiaoc5)](C5_MULTI_PILOT.md#wiring) |
+| ![S3-ETH](wiring/diagrams/waveshare-s3-eth-c5mk.svg) | [Waveshare ESP32-S3-ETH](wiring/Waveshare-ESP32-S3-ETH.md) |
+| ![DevKitC-1](wiring/diagrams/devkitc1-rx5808-c5mk.svg) | [ESP32-S3-DevKitC-1](wiring/ESP32-S3-DevKitC-1.md) |
+| ![Super Mini](wiring/diagrams/supermini-rx5808.svg) | [ESP32-S3 Super Mini](wiring/ESP32-S3-SuperMini.md) |
+| ![LilyGO](wiring/diagrams/lilygo-tenergy-s3.svg) | [LilyGO T-Energy S3](wiring/LilyGO-T-Energy-S3.md) |
+| ![LCD-2](wiring/diagrams/waveshare-s3-lcd2.svg) | [Waveshare ESP32-S3-LCD-2](wiring/Waveshare-ESP32-S3-LCD-2.md) |
+
+There is no physical Wi-Fi/RotorHazard mode switch in v1.9.1. Old diagrams
+that assign GPIO9 to such a switch are obsolete.
+
+## 3D printed enclosures
+
+Free STLs with an in-browser 3D preview:
+**[fpvgate.xyz/print-files.html](https://fpvgate.xyz/print-files.html)**.
+Published cases: XIAO ESP32S3 + RX5808, XIAO ESP32S3 + Novacore, and
+ESP32-S3-DevKitC-1 + RX5808. Part list and print settings:
+[3D print files](3D_PRINTS.md).
+
+## Power, LEDs, buzzer and battery
 
 | Connection | Requirement |
 | --- | --- |
-| S3 / C5 development-board supply | Regulated input appropriate to that board; C5 external builds use 5 V/VUSB |
-| UART, SPI and ADC signals | 3.3 V logic; do not apply 5 V to S3 inputs |
-| SD card | 3.3 V at the card; a breakout with a regulator may require a different supply at its VCC input |
+| S3 / C5 board supply | Regulated 5 V (USB-C or VUSB). Power a C5 board from 5 V/VUSB, never the S3's 3V3 pin |
+| UART, SPI and ADC signals | 3.3 V logic. Never apply 5 V to a GPIO |
+| microSD | 3.3 V at the card; check whether your breakout has its own regulator |
+| RX5808 carrier | Its own regulator spec (most carriers accept 5 V); keep RSSI within the ADC range |
+| Common ground | Every module |
 
-Check the SD breakout's circuit rather than powering every module the same way.
-An RX5808 carrier may accept 5 V through its regulator; a bare receiver or
-different carrier must be powered to its own specification. Confirm RSSI stays
-within the S3 ADC input limit. See the
-[original RX5808 SPI modification guide](https://sheaivey.github.io/rx5808-pro-diversity/docs/rx5808-spi-mod.html)
-for the actual module revision; do not blindly bridge a component called R16.
+**LEDs:** `NUM_LEDS` per board: 2 on most DIY boards, 3 on AIO / C5MK AIO, 5 on
+1 on S3-ETH, none on LCD-2. Use a 330 Ω data resistor and a 470-1000 µF
+capacitor; power long strips separately, never from a GPIO.
 
-Do not put a flight pack directly on a 5 V or ADC pin. Use an appropriate
-regulator for power and a separate divider for sensing. Size the supply for the
-receiver, S3, SD and LED load; published runtime and current figures from older
-builds are not guarantees for a C5 configuration.
+**Buzzer:** active buzzer on every target except the LCD-2 (passive, 2700 Hz
+PWM on GPIO15). Use a transistor for high-current buzzers. The MAX98357A I2S
+speaker path is disabled in v1.9.1.
 
-## Wiring guides
-
-- [Seeed XIAO ESP32S3 and XIAO pin labels](wiring/Seeed-XIAO-ESP32S3.md)
-- [ESP32-S3 DevKitC-1, 8 MB / no octal PSRAM](wiring/ESP32-S3-DevKitC-1.md)
-- [Waveshare ESP32-S3-ETH and onboard Ethernet/SD](WAVESHARE_S3_ETH.md)
-- [ESP32-C5 UART and receiver-specific pins](C5_MULTI_PILOT.md#what-you-need)
-- [LilyGO T-Energy S3](wiring/LilyGO-T-Energy-S3.md)
-- [ESP32-S3 Super Mini](wiring/ESP32-S3-SuperMini.md)
-- [Waveshare ESP32-S3-LCD-2](wiring/Waveshare-ESP32-S3-LCD-2.md)
-
-There is no physical Wi-Fi/RotorHazard mode switch in the alpha workflow.
-The plugin connects to the gate's HTTP API. Old diagrams assigning GPIO9 to
-that switch should not be used.
-
-## RGB LEDs and buzzer
-
-LED count and output pin are board-specific `NUM_LEDS` and `PIN_RGB_LED` in
-`lib/CONFIG/config.h`. Defaults are two for most external strips, three on AIO
-and C5MK AIO, five on Solo, one on S3-ETH, and none on the LCD board. Budget LED
-power separately when expanding a strip; do not drive its supply from a GPIO.
-Use a suitable signal resistor, shared ground and level shifting where the
-LED's input specification requires it.
-
-The normal targets use an active buzzer. The LCD board defines `BUZZER_PASSIVE`
-and a 2700 Hz PWM default on GPIO15. A high-current buzzer needs a driver
-transistor. A buzzer is not an I2S speaker: stock alpha targets do not enable
-the unfinished MAX98357A speaker path.
-
-## Battery monitoring circuit
-
-Connect battery positive through R1 to the ADC midpoint, and R2 from the
-midpoint to ground:
+**Battery:** divider ratio = (R1 + R2) / R2; the default 2.0 suits a 1S pack
+only. Size the divider for a fully charged pack with headroom below 3.3 V at
+the pin, then calibrate. Stock builds with monitoring: XIAO S3, XIAO S3 Plus,
+DevKitC-1, LilyGO, LCD-2. See [Battery monitoring](BATTERY_MONITORING.md).
 
 ```text
-Battery+ --- R1 ---+--- ADC
-                  |
-                  R2
-                  |
-Battery- -------- GND
+Battery+ --- R1 ---+--- ADC pin
+                   |
+                   R2
+                   |
+Battery- --------- GND
 ```
 
-The settings ratio is `(R1 + R2) / R2`. Size it for the fully charged pack,
-with headroom below 3.3 V at the ADC, then calibrate against a meter.
-A 2:1 divider is for a 1S pack, not a fully charged 2S or larger pack.
-Battery sensing does not make a board's power input accept the measured pack
-voltage. The bare XIAO S3 needs an external divider on D0/GPIO1.
-See [battery monitoring](BATTERY_MONITORING.md) for per-board enablement,
-calibration and the browser-only low-voltage alert.
+## microSD card
 
-## Storage and assembly checks
+Use a **microSD card up to 32 GB, formatted FAT32**. Larger SDXC cards
+(64 GB+) come formatted exFAT and, even reformatted, often stall under the
+ESP32's FatFs/SPI driver. Copy the `voice_*` folders to the card root. The
+card holds voice packs, race history and the RSSI traces used by Visual
+Marshal and live recalculation. See [SD setup](SD_CARD_MIGRATION_GUIDE.md).
 
-Format a suitable card as FAT32; 4–32 GB cards are a convenient starting point.
-Copy the contents of a generated `SD_Card/` folder to the card root, retaining
-`voice_*` directories. Do not create an extra `SD_Card` parent directory on
-the card. See [SD setup and migration](SD_CARD_MIGRATION_GUIDE.md).
+## Assembly checks
 
-Before powering a new build, check board revision, polarity, supply voltage,
-common ground, ADC divider and absence of shorts. Test the S3 alone first,
-then the receiver, SD, and optional peripherals. Disconnect power before
-rewiring; disconnect a C5 that shares XIAO D3/D4 with RX5808 control before
-changing receiver types.
+1. Check board revision, polarity, supply voltage and common ground; look for
+   shorts before first power.
+2. Test the S3 alone, then add the receiver, SD card and optional parts.
+3. Disconnect power before rewiring. On a XIAO, remove the RX5808 CLK/DATA
+   wires before fitting a C5 (they share D3/D4).
+4. Flash with the [web flasher](https://fpvgate.xyz/flasher.html), then run
+   **Configuration > Diagnostics > Run System Self-Test** (18 checks, plus *C5
+   identity* with a C5). A pass does not prove RF accuracy: calibrate and fly
+   test laps ([Calibration guide](CALIBRATION_GUIDE.md)).
 
-## Troubleshooting
-
-| Symptom | First checks |
-| --- | --- |
-| Will not boot or repeatedly resets | Stable supply, USB cable, BOOT button, strapping pins and PSRAM pin conflicts |
-| No RSSI / receiver offline | Correct build, receiver selection, antenna, supply, UART crossing or RX5808 SPI wiring |
-| SD absent | FAT32, board-specific pins, breakout supply and common ground |
-| Voice absent | Enable browser audio; check the selected `voice_*` directory and phone mute/volume |
-| USB has only a COM port | Native USB connector and a target that defines `FPVGATE_USB_NET` |
-| Double laps | Separate Enter/Exit thresholds, minimum lap time and receiver gain |
-| Missing saved race | SD/storage health and, for C5, `saveFailed`; retry Stop before Clear or reboot |
-
-Run Diagnostics' self-test after assembly. Its 18 checks report pass/fail/skip
-by capability, and include temporary storage writes and a buzzer test. A pass
-does not establish real RF accuracy or certify an eight-transmitter setup.
+Problems? See [Troubleshooting](TROUBLESHOOTING.md#hardware).

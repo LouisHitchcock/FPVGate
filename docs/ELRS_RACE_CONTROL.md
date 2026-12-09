@@ -23,7 +23,7 @@ tests; the radio link has not been checked against a real backpack.
 1. On the radio, open the ExpressLRS Lua script, go to **Backpack**, and set
    **DVR Rec** to a spare switch. Never use the arm switch. The DVR start and
    stop delays are ignored by the gate.
-2. In FPVGate, open **Settings > ELRS Backpack**, tick **Enable ELRS backpack**,
+2. In FPVGate, open **Configuration > Radio control (ELRS)**, tick **Enable ELRS backpack**,
    enter the radio's binding phrase and keep **Start and stop races from the
    radio** ticked. Save. The gate restarts, never during a race.
 3. Reconnect, open the tab again and flip the switch. The status shows the
