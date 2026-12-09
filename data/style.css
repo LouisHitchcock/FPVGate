@@ -2473,12 +2473,29 @@ footer {
 /* Unified Multi-Pilot Race Table */
 .unified-lap-table {
   margin-top: 16px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.unified-lap-table th,
+.unified-lap-table td {
+  border-top: 0;
+  border-left: 0;
+}
+
+.unified-lap-table th:first-child,
+.unified-lap-table td:first-child {
+  border-left: 1px solid var(--border-color);
 }
 
 .unified-lap-table thead th {
   position: sticky;
   top: 0;
   z-index: 10;
+  border-top: 1px solid var(--border-color);
+  background-clip: padding-box;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .unified-lap-table th.pilot-header {
@@ -2486,7 +2503,11 @@ footer {
   padding: 8px 12px;
   font-weight: 600;
   font-size: 14px;
+  background-color: var(--primary-color);
+  color: white;
   border-bottom: 3px solid currentColor;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .unified-lap-table th.lap-header {
@@ -2499,6 +2520,8 @@ footer {
   text-align: center;
   padding: 8px 12px;
   font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .unified-lap-table td.pilot-lap.fastest {

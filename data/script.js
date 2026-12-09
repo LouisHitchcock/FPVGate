@@ -1589,8 +1589,8 @@ function renderMultiPilotRaceView() {
     const colorHex = '#' + (pilot.color).toString(16).padStart(6, '0');
     const localBadge = pilot.isLocal ? ' â˜…' : '';
     const hdrSlot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
-    const hdrDbl = (hdrSlot >= 0 && raceRunning)
-      ? ` ondblclick="openLiveMarshalEditor(${hdrSlot})" title="Double-click to open live RSSI marshal editor" style="border-top: 4px solid ${colorHex}; cursor: pointer;"`
+    const hdrDbl = hdrSlot >= 0
+      ? ` ondblclick="openLiveMarshalEditor(${hdrSlot})"${raceRunning ? ' title="Double-click to open live RSSI marshal editor"' : ''} style="border-top: 4px solid ${colorHex};${raceRunning ? ' cursor: pointer;' : ''}"`
       : ` style="border-top: 4px solid ${colorHex};"`;
     headerHtml += `<th class="pilot-header"${hdrDbl}>${escapeHtml(pilot.name)}${localBadge}</th>`;
   }
@@ -7858,6 +7858,7 @@ function closeMarshalModal() {
 }
 
 async function openLiveMarshalEditor(initialSlot) {
+  try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
   if (!raceRunning || !c5ReceiverSelected()) return;
   let raceData = null;
   try {
