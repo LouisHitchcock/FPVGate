@@ -39,6 +39,8 @@ struct FS {
 fs::FS LittleFS, SD;
 struct Storage {
   bool sdAvailable = false;
+  static bool lockSdGlobal(int t) { return spiMutexTake(t); }
+  static void unlockSdGlobal() { spiMutexGive(); }
   bool recoverFile(const String&);
   bool replaceFileSafely(const String&, const String&);
 };

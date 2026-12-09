@@ -42,6 +42,7 @@ bool C5RaceControl::requestStart(uint32_t timestamp) {
 
 bool C5RaceControl::requestStartAfterCountdown(uint32_t timestamp) {
     if (!config_) return false;
+    if (config_->getPracticeMode() != 0) return requestStart(timestamp);
     portENTER_CRITICAL(&mux_);
     const bool accepted = !status_.running && !status_.busy && !status_.saveFailed;
     if (accepted) {
@@ -108,6 +109,17 @@ bool C5RaceControl::requestDiscard() {
     return accepted;
 }
 
+bool C5RaceControl::requestSavePractice() {
+    portENTER_CRITICAL(&mux_);
+    const bool accepted = !status_.running && !status_.busy && status_.practiceUnsaved;
+    if (accepted) {
+        status_.busy = true;
+        command_ = Command::SavePractice;
+    }
+    portEXIT_CRITICAL(&mux_);
+    return accepted;
+}
+
 bool C5RaceControl::requestSyncRoster() {
     portENTER_CRITICAL(&mux_);
     const bool accepted = status_.running;
@@ -140,13 +152,14 @@ void C5RaceControl::update() {
     command_ = Command::None;
     portEXIT_CRITICAL(&mux_);
     if (command == Command::Clear || command == Command::Discard) {
-        if (command == Command::Discard) {
-            if (events_) events_->cancel();
+        if (command == Command::Discard || (practiceMode_ && !historySaved_)) {
+            if (events_ && command == Command::Discard) events_->cancel();
             if (timer_) timer_->discardRssiPending();
         }
         detector_->clear();
         race_ = {};
         historySaved_ = false;
+        practiceMode_ = false;
         portENTER_CRITICAL(&mux_);
         status_ = {};
         portEXIT_CRITICAL(&mux_);
@@ -155,6 +168,8 @@ void C5RaceControl::update() {
     else if (command == Command::Stop) {
         if (status().running) finish("manual");
         else save();
+    } else if (command == Command::SavePractice) {
+        save();
     }
     portENTER_CRITICAL(&mux_);
     const bool stopAfterStart = stopAfterStart_;
@@ -176,8 +191,10 @@ void C5RaceControl::start(uint32_t timestamp) {
     lastTimestamp_ = std::max(lastTimestamp_, history_->latestTimestamp());
     const time_t wall = time(nullptr);
     if (!timestamp) timestamp = wall > 0 ? (uint32_t)wall : millis() / 1000u;
+    if (practiceMode_ && !historySaved_ && timer_) timer_->discardRssiPending();
     race_.timestamp = lastTimestamp_ = std::max(timestamp, lastTimestamp_ + 1);
     historySaved_ = false;
+    practiceMode_ = config_->getPracticeMode() != 0;
     // Bind identities and rules to the loaded heat before starting the timer.
     if (events_ && !events_->prepare(race_)) {
         portENTER_CRITICAL(&mux_);
@@ -192,7 +209,7 @@ void C5RaceControl::start(uint32_t timestamp) {
     bool racer = false;
     for (uint8_t i = 0; i < 8; ++i)
         racer |= config_->getC5Frequency(i) && ((config_->getC5RaceMask() >> i) & 1);
-    if (!racer || config_->getMaxLaps() >= C5MultiPilot::MAX_RACE_LAPS) {
+    if (!racer || (!practiceMode_ && config_->getMaxLaps() >= C5MultiPilot::MAX_RACE_LAPS)) {
         const bool cancelled = !events_ || events_->cancel();
         portENTER_CRITICAL(&mux_);
         status_ = {};
@@ -216,7 +233,7 @@ void C5RaceControl::start(uint32_t timestamp) {
     }
     race_.minLapMs = config_->getMinLapMs();
     race_.syncMode = 3;
-    heatMs_ = (uint32_t)config_->getMaxHeatTime30s() * 30000u;
+    heatMs_ = practiceMode_ ? 0u : (uint32_t)config_->getMaxHeatTime30s() * 30000u;
     Track* track = timer_->getSelectedTrack();
     race_.trackId = track ? track->trackId : 0;
     race_.trackName = track ? track->name : "";
@@ -238,6 +255,7 @@ void C5RaceControl::start(uint32_t timestamp) {
     detector_->start(timer_->getRaceStartMs());
     Status started;
     started.running = true;
+    started.practiceMode = practiceMode_;
     started.timestamp = race_.timestamp;
     for (const auto& pilot : race_.pilots) {
         auto& identity = started.roster[pilot.slot];
@@ -332,6 +350,8 @@ void C5RaceControl::finish(const char* reason) {
             total += laps[k];
             if (k && (!pilot.fastestLap || laps[k] < pilot.fastestLap)) pilot.fastestLap = laps[k];
         }
+        const uint32_t detBest = detector_->bestLapMs(pilot.slot);
+        if (detBest && (!pilot.fastestLap || detBest < pilot.fastestLap)) pilot.fastestLap = detBest;
         if (!leader || n > leader->lapTimes.size() || (n == leader->lapTimes.size() && total < leaderTotal)) {
             leader = &pilot;
             leaderTotal = total;
@@ -354,7 +374,19 @@ void C5RaceControl::finish(const char* reason) {
         race_.totalDistance = trackLength_ * (race_.lapTimes.empty() ? 0 : race_.lapTimes.size() - 1);
     }
     timer_->stop(); // finalizes the RSSI sidecar before history attaches it
-    save();
+    if (practiceMode_) {
+        const bool hasLaps = !race_.lapTimes.empty();
+        portENTER_CRITICAL(&mux_);
+        status_.busy = false;
+        status_.saveFailed = false;
+        status_.eventFailed = false;
+        status_.practiceUnsaved = hasLaps;
+        status_.savedTimestamp = 0;
+        status_.error = "";
+        portEXIT_CRITICAL(&mux_);
+    } else {
+        save();
+    }
     event_ = "stopped";
 }
 
@@ -376,6 +408,7 @@ void C5RaceControl::save() {
     status_.eventFailed = !eventOk;
     status_.error = !eventOk ? events_->error() : !historyOk ? "Race history save failed" : "";
     status_.savedTimestamp = historySaved_ ? race_.timestamp : 0;
+    if (ok) status_.practiceUnsaved = false;
     portEXIT_CRITICAL(&mux_);
 }
 

@@ -421,7 +421,7 @@ const SettingsUI = (() => {
     const oldContent=modal.querySelector('.settings-content');content=element('div','settings-content');content.id='configurationContent';
     const pages={};sections.forEach(([id,key,label])=>{const page=element('div','settings-section');page.id='settings-'+id;if(id==='general')page.classList.add('active');const heading=text(element('h2'),key,label);heading.tabIndex=-1;page.append(heading);pages[id]=page;content.append(page);});
 
-    const countdown=row('raceCountdownMode'),eventMode=row('eventMode'),volume=row('beepVolume');
+    const countdown=row('raceCountdownMode'),eventMode=row('eventMode'),practiceModeRow=row('practiceMode'),volume=row('beepVolume');
     const stripInnerHeading=el=>el?.querySelector(':scope > h3')?.remove();
     const prefs=$('eventDirectorPreferences');prefs.remove();stripInnerHeading(prefs);
     const appearance=block(source.system,'settings.system.appearance');
@@ -431,7 +431,7 @@ const SettingsUI = (() => {
     const wifiNote=wifiActions?.nextElementSibling;
     if(wifiActions)wifiActions.remove();if(wifiNote)wifiNote.remove();
 
-    add(pages.general,'Race workflow','workflow',[eventMode]);
+    add(pages.general,'Race workflow','workflow',[eventMode, practiceModeRow].filter(Boolean));
     add(pages.general,'Race limits','limits',block(source.general,'settings.race_setup.title'));
     add(pages.general,'Race start','start',[countdown]);
     singlePilotGroup=add(pages.pilot,'Pilot & channel','pilot',contents(source.pilot));

@@ -346,5 +346,44 @@ int main() {
         assert(f.detector.copyLaps(0, laps, 64) == 3);
         assert(laps[0] == 1000 && laps[1] == 3000 && laps[2] == 5000);
     }
+    {
+        // Practice Mode: skips countdown, ignores maxLaps/heat limit, rolls past 64 laps
+        // with zero RAM growth while keeping Gate 1 + bestLap/best3, does not auto-save
+        // on Stop, and supports optional Save Practice Session or immediate next Start.
+        Fixture f(3, 1, 1); // maxLaps=3, heat=30s — Practice Mode must ignore both!
+        f.config.practiceMode = 1;
+        writes = 0;
+        // requestStartAfterCountdown starts immediately without countdown delay!
+        assert(f.control.requestStartAfterCountdown(5000));
+        f.control.update();
+        assert(f.control.status().running && f.control.status().practiceMode);
+        assert(!f.control.consumeCountdownRequest());
+        // Fly Gate 1 + 70 laps (> MAX_RACE_LAPS = 64) and well past 30s heat limit!
+        f.pass(0, 1200); // Gate 1 = 1200ms
+        for (int lap = 1; lap <= 70; ++lap) {
+            const uint32_t ms = (lap == 10) ? 4500u : (lap >= 20 && lap <= 22) ? 5000u : 8000u;
+            f.pass(0, ms);
+        }
+        assert(f.control.status().running); // never auto-stopped on maxLaps or heatTime
+        assert(f.detector.totalLaps(0) == 71); // Gate 1 + 70 laps
+        assert(f.detector.bestLapMs(0) == 4500);
+        assert(f.detector.best3ConsecMs(0) == 15000); // laps 20,21,22 = 3 * 5000ms
+        uint32_t laps[64];
+        assert(f.detector.copyLaps(0, laps, 64) == 64);
+        assert(laps[0] == 1200); // Gate 1 preserved!
+        assert(laps[63] == 8000); // Latest lap in slot 63
+
+        // Stop does NOT auto-save to history, sets practiceUnsaved=true
+        f.control.requestStop(); f.control.update();
+        assert(!f.control.status().running && !f.control.status().busy);
+        assert(!f.control.status().saveFailed && f.control.status().practiceUnsaved);
+        assert(writes == 0);
+
+        // Optional Save Practice Session persists history and clears practiceUnsaved
+        assert(f.control.requestSavePractice());
+        f.control.update();
+        assert(!f.control.status().busy && !f.control.status().saveFailed && !f.control.status().practiceUnsaved);
+        assert(writes == 1 && f.history.getRaces()[0].fastestLap == 4500);
+    }
     std::cout << "PASS: C5 gate completion, heat limits, history, retries, idempotency and continued RH passes\n";
 }

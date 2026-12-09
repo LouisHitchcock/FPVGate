@@ -216,6 +216,18 @@
             </div>
           </div>
         </div>
+        <div id="practiceModeBadge" style="display: none; margin: 8px 0; padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(16,185,129,0.45); background: rgba(16,185,129,0.12); font-size: 13px; align-items: center; justify-content: space-between; gap: 8px;">
+          <span><strong>Practice Mode</strong> — instant start, no lap or heat limits, live calibration &amp; lap edits enabled.</span>
+        </div>
+        <div id="c5PracticeSaveBanner" class="settings-callout" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(59,130,246,0.45); background: rgba(59,130,246,0.12);">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span id="c5PracticeSaveMessage" style="font-weight: 600;">Practice session stopped (not auto-saved).</span>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="c5SavePracticeButton" onclick="saveC5PracticeSession()">Save Practice Session</button>
+              <button type="button" onclick="clearLaps()">Clear</button>
+            </div>
+          </div>
+        </div>
         <div id="raceCountdownOverlay" class="race-countdown-overlay" style="display: none;" aria-hidden="true">
           <span id="raceCountdownNumber">10</span>
         </div>
@@ -1610,6 +1622,16 @@
                 </div>
               </div>
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Adds the Event tab for running club races and events: pilots, groups, heats and results. Needs the ESP32-C5 receiver. Saved on the gate, so every device sees it. Leave off for solo flying.</div>
+              <div class="config-item">
+                <label for="practiceMode">Practice Mode:</label>
+                <div style="flex: 1">
+                  <label class="switch">
+                    <input type="checkbox" id="practiceMode" onchange="applyPracticeMode(this.checked); autoSaveConfig()" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Start immediately with no countdown, no lap limit, and no heat timer. Keeps the latest 63 laps per pilot in RAM without growth and lets you optionally save the session after stopping.</div>
             </div>
 
             <!-- System Section -->

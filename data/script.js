@@ -898,6 +898,21 @@ function applyEventMode(on) {
   if (typeof RaceEvent !== "undefined") RaceEvent.setEnabled(on);
 }
 
+var practiceMode = false;
+
+function applyPracticeMode(enabled) {
+  practiceMode = !!enabled;
+  const box = typeof document !== "undefined" ? document.getElementById("practiceMode") : null;
+  if (box) box.checked = practiceMode;
+  const badge = typeof document !== "undefined" ? document.getElementById("practiceModeBadge") : null;
+  if (badge) badge.style.display = practiceMode ? "flex" : "none";
+}
+
+function loadPracticeMode(raw) {
+  if (raw === undefined) return;
+  applyPracticeMode(Number(raw) === 1 || raw === true);
+}
+
 function loadEventMode(value) {
   const box = document.getElementById("eventMode");
   if (value === undefined || !box) return;
@@ -972,7 +987,7 @@ function c5ColorInt(hex) {
 }
 
 function c5RaceReset(active) {
-  c5Race = { active: !!active, racers: active ? c5RacePilotsNow() : [], laps: {}, finished: {} };
+  c5Race = { active: !!active, racers: active ? c5RacePilotsNow() : [], laps: {}, finished: {}, pilotStats: {}, practiceMode: !!(typeof practiceMode !== "undefined" && practiceMode), practiceUnsaved: false };
 }
 
 function c5HasRaceLaps() {
@@ -1023,9 +1038,17 @@ function c5RaceResync() {
           channel: typeof C5UI !== "undefined" ? C5UI.channelName(p.frequency) : String(p.frequency),
         }));
       }
+      c5Race.practiceMode = !!d.practiceMode;
+      c5Race.practiceUnsaved = !!d.practiceUnsaved;
+      if (!c5Race.pilotStats) c5Race.pilotStats = {};
       for (const p of d.pilots || []) {
         if (!((d.racers >> p.slot) & 1)) continue;
         c5Race.laps[p.slot] = (p.laps || []).map((ms) => ms / 1000);
+        c5Race.pilotStats[p.slot] = {
+          totalLaps: Number(p.totalLaps) || (p.laps ? p.laps.length : 0),
+          bestLapMs: Number(p.bestLapMs) || 0,
+          best3Ms: Number(p.best3Ms) || 0,
+        };
       }
       if (c5GateManaged) {
         currentRaceSessionTimestamp = d.savedTimestamp || null;
@@ -1052,6 +1075,10 @@ function c5RaceResync() {
             msgEl.textContent = (d.error || "Race history could not be saved to SD.") + " Retry saving or discard to reset the timer.";
           }
         }
+        const practiceBanner = typeof document !== "undefined" ? document.getElementById("c5PracticeSaveBanner") : null;
+        if (practiceBanner) {
+          practiceBanner.style.display = (d.practiceUnsaved && !d.running && !d.busy && !d.saveFailed) ? "" : "none";
+        }
         if (!raceRunning) {
           timer.innerHTML = i18n.t("race.timer_default");
           currentLapStartMs = 0;
@@ -1074,6 +1101,30 @@ async function retryC5RaceSave() {
     await completeC5RaceInBrowser();
   } catch (e) {
     alert(e.message || "Retry save failed");
+  }
+}
+
+async function saveC5PracticeSession() {
+  const btn = document.getElementById("c5SavePracticeButton");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/api/c5/race/save", { method: "POST" });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err.message || err.error || ("HTTP " + r.status));
+    }
+    for (let i = 0; i < 60; ++i) {
+      const st = await c5RaceResync();
+      if (st && !st.busy) {
+        if (st.saveFailed) throw new Error(st.error || "Save failed");
+        break;
+      }
+      await new Promise((res) => setTimeout(res, 150));
+    }
+  } catch (e) {
+    alert(e.message || "Failed to save practice session");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1156,18 +1207,33 @@ function handleC5RaceLap(d) {
   if (!racer) return;   // Race switched on after the start
   const laps = c5Race.laps[racer.slot] || (c5Race.laps[racer.slot] = []);
   const idx = +d.lap;
-  if (idx > laps.length) {   // missed an event
+  const lapSec = d.lapTimeMs / 1000;
+  const inPractice = !!(c5Race.practiceMode || (typeof practiceMode !== "undefined" && practiceMode));
+  if (inPractice && idx >= 64) {
+    // Ring-buffer wrap: keep Gate 1 at [0], roll latest 63 laps in [1..63].
+    if (laps.length >= 64) {
+      for (let k = 1; k < 63; ++k) laps[k] = laps[k + 1];
+      laps[63] = lapSec;
+    } else {
+      laps.push(lapSec);
+    }
+  } else if (idx > laps.length) {   // missed an event
     c5RaceResync();
     return;
+  } else {
+    laps[idx] = lapSec;
   }
-  laps[idx] = d.lapTimeMs / 1000;
+  if (!c5Race.pilotStats) c5Race.pilotStats = {};
+  const st = c5Race.pilotStats[racer.slot] || (c5Race.pilotStats[racer.slot] = { totalLaps: 0, bestLapMs: 0, best3Ms: 0 });
+  if (idx + 1 > st.totalLaps) st.totalLaps = idx + 1;
+  if (idx > 0 && (!st.bestLapMs || d.lapTimeMs < st.bestLapMs)) st.bestLapMs = d.lapTimeMs;
   renderUnifiedRaceView();
   updateAnalysisSectionVisibility();
   updateRaceLeader(racer.color);
-  announceC5RaceLap(racer, idx, laps[idx]);
+  announceC5RaceLap(racer, idx, lapSec);
 
   // Max laps: each racer finishes on their own; the race stops when all have.
-  if (maxLaps > 0 && idx >= maxLaps && !c5Race.finished[racer.slot]) {
+  if (!inPractice && maxLaps > 0 && idx >= maxLaps && !c5Race.finished[racer.slot]) {
     c5Race.finished[racer.slot] = true;
     queueSpeak(`<p>${racer.spoken} finished</p>`);
     if (!c5GateManaged && c5Race.racers.every((r) => c5Race.finished[r.slot])) {
@@ -1409,9 +1475,18 @@ function renderMultiPilotRaceView() {
   if (summaryHost) {
     const ranked = pilots.slice().sort((a, b) => b.lapTimes.length - a.lapTimes.length ||
       a.lapTimes.reduce((s, v) => s + v, 0) - b.lapTimes.reduce((s, v) => s + v, 0));
+    const inPracticeView = !!(c5Race.practiceMode || (typeof practiceMode !== "undefined" && practiceMode));
     const rows = ranked.map(pilot => {
       const valid = pilot.lapTimes.slice(1).filter(t => Number.isFinite(t) && t > 0);
-      return { pilot, valid, total: pilot.lapTimes.reduce((a, b) => a + b, 0), best: valid.length ? Math.min(...valid) : null };
+      const slot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
+      const pStats = (slot >= 0 && c5Race.pilotStats && c5Race.pilotStats[slot]) || null;
+      const completedCount = (pStats && pStats.totalLaps > 0) ? Math.max(valid.length, pStats.totalLaps - 1) : valid.length;
+      let best = valid.length ? Math.min(...valid) : null;
+      if (pStats && pStats.bestLapMs > 0) {
+        const sBest = pStats.bestLapMs / 1000;
+        if (best === null || sBest < best) best = sBest;
+      }
+      return { pilot, valid, completedCount, total: pilot.lapTimes.reduce((a, b) => a + b, 0), best };
     });
     const leader = rows.find(r => r.pilot.lapTimes.length);
     const overallBest = Math.min(...rows.map(r => r.best ?? Infinity));
@@ -1428,12 +1503,12 @@ function renderMultiPilotRaceView() {
           const lapsDown = leader.pilot.lapTimes.length - r.pilot.lapTimes.length;
           gap = lapsDown > 0 ? `+${lapsDown} lap${lapsDown === 1 ? "" : "s"}` : `+${(r.total - leader.total).toFixed(3)}s`;
         }
-        const [status, statusClass] = maxLaps > 0 && r.valid.length >= maxLaps ? ["Finished", "finished"]
-          : started ? (raceRunning ? ["Racing", "racing"] : ["Stopped", ""]) : ["Awaiting Gate 1", ""];
+        const [status, statusClass] = (!inPracticeView && maxLaps > 0 && r.completedCount >= maxLaps) ? ["Finished", "finished"]
+          : started ? (raceRunning ? [inPracticeView ? "Practicing" : "Racing", "racing"] : ["Stopped", ""]) : ["Awaiting Gate 1", ""];
         return `<tr>
           <td class="mps-pos">${started ? i + 1 : "-"}</td>
           <td class="mps-pilot"><span class="mps-name"><span class="multi-pilot-dot" style="--pilot-color:${colorHex}"></span>${escapeHtml(r.pilot.name || `Pilot ${i + 1}`)}</span></td>
-          <td>${r.valid.length}</td>
+          <td>${r.completedCount}</td>
           <td>${last}</td>
           <td${r.best !== null && r.best === overallBest ? ' class="mps-fastest"' : ""}>${r.best !== null ? r.best.toFixed(3) + "s" : "--"}</td>
           <td>${started ? r.total.toFixed(3) + "s" : "--"}</td>
@@ -1961,6 +2036,7 @@ async function initializeApp(e) {
       receiverRadioSelect.value = configData.receiverRadio;
     }
     loadEventMode(configData.eventMode);
+    loadPracticeMode(configData.practiceMode);
     loadNetworkV25Fields(configData);
     loadC5Profiles(configData.c5Pilots || [], configData.c5Gain);
     if (c5ReceiverSelected()) c5RaceResync();
@@ -2867,6 +2943,7 @@ async function saveConfig() {
     maxHeatTime30s: maxHeatTime30s,
     receiverRadio: receiverRadioSelect ? parseInt(receiverRadioSelect.value) : 0,
     eventMode: document.getElementById("eventMode")?.checked ? 1 : 0,
+    practiceMode: document.getElementById("practiceMode")?.checked ? 1 : 0,
     gateName: (document.getElementById("gateName")?.value || "").trim(),
     ethStaticEnabled: document.getElementById("ethStaticEnabled")?.checked ? 1 : 0,
     ethIp: (document.getElementById("ethIp")?.value || "192.168.8.1").trim(),
@@ -3178,6 +3255,7 @@ async function refreshConfigFromDevice() {
       toggleNovaFilterSection();
     }
     loadEventMode(configData.eventMode);
+    loadPracticeMode(configData.practiceMode);
     loadNetworkV25Fields(configData);
     if (configData.c5Pilots && typeof C5UI !== "undefined" && !/^(pending|saving)$/.test(C5UI.saveState())) {
       loadC5Profiles(configData.c5Pilots, configData.c5Gain);
@@ -3532,7 +3610,7 @@ function addLap(lapStr) {
   updateRaceLeader(localPilotColor);
 
   // Auto-stop race if max laps reached (excluding hole shot, and if maxLaps > 0)
-  if (maxLaps > 0 && lapNo > 0 && lapNo >= maxLaps) {
+  if (!(typeof practiceMode !== "undefined" && practiceMode) && maxLaps > 0 && lapNo > 0 && lapNo >= maxLaps) {
     setTimeout(function () {
       if (!stopRaceButton.disabled) {
         stopRace();
@@ -4181,6 +4259,17 @@ async function startRace() {
   c5RaceReset(c5MultiMode() ? c5RacePilotsNow().length >= 1 : c5RacePilotsNow().length >= 2);
   renderUnifiedRaceView();
 
+  if (beepAudioContext && beepAudioContext.state === "suspended") {
+    beepAudioContext.resume().catch((err) => console.warn("[Race] AudioContext resume failed:", err));
+  }
+  if (audioEnabled && audioAnnouncer && !audioAnnouncer.audioUnlocked && !audioAnnouncer.isPlaying) {
+    audioAnnouncer.unlockAudioContextMobile().catch(() => {});
+  }
+
+  const isPractice = !!(typeof practiceMode !== "undefined" && practiceMode);
+  const gateOwnsStart = c5ReceiverSelected() && c5GateManaged;
+  // Practice Mode starts immediately with no countdown.
+  if (!isPractice) {
   // Fire countdown immediately so device LCD + I2S start right away.
   // Backend picks the right flow (visible 10s overlay vs. classic "less than 5"
   // audio-only) from the saved raceCountdownMode.
@@ -4189,14 +4278,6 @@ async function startRace() {
     headers: { "Content-Type": "application/json" },
   }).catch((err) => console.log("[Race] Countdown endpoint not available:", err));
 
-  if (beepAudioContext && beepAudioContext.state === "suspended") {
-    beepAudioContext.resume().catch((err) => console.warn("[Race] AudioContext resume failed:", err));
-  }
-  if (audioEnabled && audioAnnouncer && !audioAnnouncer.audioUnlocked && !audioAnnouncer.isPlaying) {
-    audioAnnouncer.unlockAudioContextMobile().catch(() => {});
-  }
-
-  const gateOwnsStart = c5ReceiverSelected() && c5GateManaged;
   // Branch on countdown mode
   if (raceCountdownMode === 0) {
     // Classic "Less than 5": queue TTS, wait for announcements, then random 1-5s delay
@@ -4233,6 +4314,8 @@ async function startRace() {
       await new Promise((r) => setTimeout(r, RACE_COUNTDOWN_SECONDS * 1000 + 500));
     }
   }
+
+  } // end if (!isPractice)
 
   const announceGo = () => {
     beep(500, 880, "square");
@@ -4275,7 +4358,7 @@ async function startRace() {
     clearTimeout(heatTimeoutId);
     heatTimeoutId = null;
   }
-  if (maxHeatTime30s > 0 && (!c5ReceiverSelected() || !c5GateManaged)) {
+  if (!isPractice && maxHeatTime30s > 0 && (!c5ReceiverSelected() || !c5GateManaged)) {
     const heatMs = maxHeatTime30s * 30 * 1000;
     console.log(`[Race] Heat time limit ${maxHeatTime30s * 30}s - scheduling auto-stop in ${heatMs} ms`);
     heatTimeoutId = setTimeout(function () {

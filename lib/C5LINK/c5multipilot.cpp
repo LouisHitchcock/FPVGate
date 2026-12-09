@@ -23,7 +23,8 @@ void C5MultiPilot::start(uint32_t raceStartMs) {
         if (config_->getC5Frequency(i) && ((config_->getC5RaceMask() >> i) & 1)) mask |= 1u << i;
     racerMask_ = mask;
     racerCount_ = __builtin_popcount(mask);
-    maxLaps_ = config_->getMaxLaps();
+    practiceMode_ = config_->getPracticeMode() != 0;
+    maxLaps_ = practiceMode_ ? 0 : config_->getMaxLaps();
     minLapMs_ = config_->getMinLapMs();
     // The race clock is millis(); samples are stamped in micros().
     raceStartUs_ = micros() - (millis() - raceStartMs) * 1000u;
@@ -33,6 +34,9 @@ void C5MultiPilot::start(uint32_t raceStartMs) {
         belowUs_[i] = 0;
         peak_[i] = {};
         lapCount_[i] = 0;
+        totalLaps_[i] = 0;
+        bestLapMs_[i] = 0;
+        best3ConsecMs_[i] = 0;
         capturePeak_[i] = 0;
     }
     crossingCount_ = 0;
@@ -54,6 +58,10 @@ void C5MultiPilot::clear() {
     xSemaphoreTake(updateMutex_, portMAX_DELAY);
     portENTER_CRITICAL(&lapMux_);
     memset(lapCount_, 0, sizeof(lapCount_));
+    memset(totalLaps_, 0, sizeof(totalLaps_));
+    memset(bestLapMs_, 0, sizeof(bestLapMs_));
+    memset(best3ConsecMs_, 0, sizeof(best3ConsecMs_));
+    practiceMode_ = false;
     racerMask_ = racerCount_ = finishedMask_ = 0;
     pendingCount_ = crossingCount_ = manualMask_ = 0;
     portEXIT_CRITICAL(&lapMux_);
@@ -315,14 +323,31 @@ void C5MultiPilot::crossing(uint8_t pilot, uint32_t crossingUs, bool manual) {
         if (!manual && lapUs <= minLapMs_ * 1000u) return;
     }
     lastCrossingUs_[pilot] = crossingUs;
-    const C5LapEvent lap = {pilot, n, (lapUs + 500u) / 1000u, racer};
+    const uint32_t lapMs = (lapUs + 500u) / 1000u;
     portENTER_CRITICAL(&lapMux_);
+    const uint16_t lapIdx = totalLaps_[pilot];
+    if (totalLaps_[pilot] < 65535u) totalLaps_[pilot]++;
     if (n < MAX_RACE_LAPS) {
-        laps_[pilot][n] = lap.lapTimeMs;
-        lapCount_[pilot] = n + 1;
+        laps_[pilot][n] = lapMs;
+        lapCount_[pilot] = (uint8_t)(n + 1);
+    } else if (practiceMode_ && MAX_RACE_LAPS > 2) {
+        // Keep laps_[pilot][0] (Gate 1) and roll the latest 63 laps with zero heap growth.
+        for (uint8_t k = 1; k + 1 < MAX_RACE_LAPS; ++k) {
+            laps_[pilot][k] = laps_[pilot][k + 1];
+        }
+        laps_[pilot][MAX_RACE_LAPS - 1] = lapMs;
     }
+    if (lapIdx > 0) {
+        if (!bestLapMs_[pilot] || lapMs < bestLapMs_[pilot]) bestLapMs_[pilot] = lapMs;
+        const uint8_t curN = lapCount_[pilot];
+        if (curN >= 4) {
+            const uint32_t sum3 = laps_[pilot][curN - 3] + laps_[pilot][curN - 2] + laps_[pilot][curN - 1];
+            if (!best3ConsecMs_[pilot] || sum3 < best3ConsecMs_[pilot]) best3ConsecMs_[pilot] = sum3;
+        }
+    }
+    const C5LapEvent lap = {pilot, lapIdx, lapMs, racer};
     if (pendingCount_ < LAP_QUEUE) pending_[pendingCount_++] = lap;
-    if (racer && maxLaps_ > 0 && n >= maxLaps_) finishedMask_ |= 1u << pilot;
+    if (!practiceMode_ && racer && maxLaps_ > 0 && n >= maxLaps_) finishedMask_ |= 1u << pilot;
     portEXIT_CRITICAL(&lapMux_);
 }
 
@@ -403,6 +428,30 @@ uint8_t C5MultiPilot::copyLaps(uint8_t pilot, uint32_t *out, uint8_t max) {
     return n;
 }
 
+uint16_t C5MultiPilot::totalLaps(uint8_t pilot) {
+    if (pilot >= C5Link::C5_MAX_PILOTS) return 0;
+    portENTER_CRITICAL(&lapMux_);
+    const uint16_t v = totalLaps_[pilot];
+    portEXIT_CRITICAL(&lapMux_);
+    return v;
+}
+
+uint32_t C5MultiPilot::bestLapMs(uint8_t pilot) {
+    if (pilot >= C5Link::C5_MAX_PILOTS) return 0;
+    portENTER_CRITICAL(&lapMux_);
+    const uint32_t v = bestLapMs_[pilot];
+    portEXIT_CRITICAL(&lapMux_);
+    return v;
+}
+
+uint32_t C5MultiPilot::best3ConsecMs(uint8_t pilot) {
+    if (pilot >= C5Link::C5_MAX_PILOTS) return 0;
+    portENTER_CRITICAL(&lapMux_);
+    const uint32_t v = best3ConsecMs_[pilot];
+    portEXIT_CRITICAL(&lapMux_);
+    return v;
+}
+
 bool C5MultiPilot::requestManualLap(uint8_t pilot) {
     if (pilot >= C5Link::C5_MAX_PILOTS || !running_ || !((racerMask_ >> pilot) & 1)) return false;
     portENTER_CRITICAL(&lapMux_);
@@ -468,8 +517,18 @@ bool C5MultiPilot::deleteLap(uint8_t pilot, uint8_t index, bool merge) {
             const uint8_t newCount = (uint8_t)(n - 1);
             laps_[pilot][newCount] = 0;
             lapCount_[pilot] = newCount;
-            uint32_t sumMs = 0;
-            for (uint8_t k = 0; k < newCount; ++k) sumMs += laps_[pilot][k];
+            if (totalLaps_[pilot] > 0) totalLaps_[pilot]--;
+            uint32_t sumMs = 0, best1 = 0, best3 = 0;
+            for (uint8_t k = 0; k < newCount; ++k) {
+                sumMs += laps_[pilot][k];
+                if (k > 0 && (!best1 || laps_[pilot][k] < best1)) best1 = laps_[pilot][k];
+                if (k >= 3) {
+                    const uint32_t s3 = laps_[pilot][k - 2] + laps_[pilot][k - 1] + laps_[pilot][k];
+                    if (!best3 || s3 < best3) best3 = s3;
+                }
+            }
+            bestLapMs_[pilot] = best1;
+            best3ConsecMs_[pilot] = best3;
             lastCrossingUs_[pilot] = raceStartUs_ + sumMs * 1000u;
             if (maxLaps_ == 0 || newCount <= maxLaps_) {
                 finishedMask_ &= (uint8_t)~(1u << pilot);
@@ -610,8 +669,18 @@ bool C5MultiPilot::applyRecalculatedFrames(
             memcpy(laps_[p], ws->laps[p], n * sizeof(uint32_t));
             if (n < MAX_RACE_LAPS) memset(laps_[p] + n, 0, (MAX_RACE_LAPS - n) * sizeof(uint32_t));
             lapCount_[p] = n;
-            uint32_t sumMs = 0;
-            for (uint8_t k = 0; k < n; ++k) sumMs += laps_[p][k];
+            totalLaps_[p] = n;
+            uint32_t sumMs = 0, best1 = 0, best3 = 0;
+            for (uint8_t k = 0; k < n; ++k) {
+                sumMs += laps_[p][k];
+                if (k > 0 && (!best1 || laps_[p][k] < best1)) best1 = laps_[p][k];
+                if (k >= 3) {
+                    const uint32_t s3 = laps_[p][k - 2] + laps_[p][k - 1] + laps_[p][k];
+                    if (!best3 || s3 < best3) best3 = s3;
+                }
+            }
+            bestLapMs_[p] = best1;
+            best3ConsecMs_[p] = best3;
             lastCrossingUs_[p] = raceStartUs_ + sumMs * 1000u;
             if (((racerMask_ >> p) & 1) && maxLaps_ > 0 && n > maxLaps_) {
                 finishedMask_ |= (uint8_t)(1u << p);

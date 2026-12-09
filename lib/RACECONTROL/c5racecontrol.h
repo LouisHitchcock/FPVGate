@@ -20,6 +20,8 @@ public:
         bool saveFailed = false;
         bool eventManaged = false;
         bool eventFailed = false;
+        bool practiceMode = false;
+        bool practiceUnsaved = false;
         uint32_t timestamp = 0;
         uint32_t savedTimestamp = 0;
         const char* reason = "";
@@ -35,6 +37,7 @@ public:
     bool requestStop(); // also retries a failed save, without stopping twice
     bool requestClear();
     bool requestDiscard();
+    bool requestSavePractice();
     bool requestSyncRoster();
     bool consumeSyncNotice();
     void update();
@@ -48,7 +51,8 @@ private:
     RaceHistory* history_ = nullptr;
     C5RaceEvents* events_ = nullptr;
     bool historySaved_ = false;
-    enum class Command { None, Start, Stop, Clear, Discard };
+    bool practiceMode_ = false;
+    enum class Command { None, Start, Stop, Clear, Discard, SavePractice };
     Command command_ = Command::None;
     uint32_t requestedTimestamp_ = 0;
     bool stopAfterStart_ = false;

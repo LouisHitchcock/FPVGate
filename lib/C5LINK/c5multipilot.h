@@ -11,7 +11,7 @@
 // One lap of one C5 slot. lap 0 is Gate 1 (race start to the first pass).
 struct C5LapEvent {
     uint8_t pilot;
-    uint8_t lap;
+    uint16_t lap;
     uint32_t lapTimeMs;
     bool racer;   // the slot races (its laps count in the race result)
 };
@@ -150,6 +150,10 @@ public:
     // This race's laps so far (ms; [0] is Gate 1). Copies up to max; returns
     // the count. Safe from another task.
     uint8_t copyLaps(uint8_t pilot, uint32_t *out, uint8_t max);
+    bool practiceMode() const { return practiceMode_; }
+    uint16_t totalLaps(uint8_t pilot);
+    uint32_t bestLapMs(uint8_t pilot);
+    uint32_t best3ConsecMs(uint8_t pilot);
     // A manual lap for a racing slot, timed when update() next runs and
     // exempt from the minimum lap. False if no race runs or the slot doesn't
     // race. Safe from another task.
@@ -208,6 +212,10 @@ private:
     uint32_t lastCrossingUs_[C5Link::C5_MAX_PILOTS] = {};
     uint32_t laps_[C5Link::C5_MAX_PILOTS][MAX_RACE_LAPS] = {};
     uint8_t lapCount_[C5Link::C5_MAX_PILOTS] = {};
+    bool practiceMode_ = false;
+    uint16_t totalLaps_[C5Link::C5_MAX_PILOTS] = {};
+    uint32_t bestLapMs_[C5Link::C5_MAX_PILOTS] = {};
+    uint32_t best3ConsecMs_[C5Link::C5_MAX_PILOTS] = {};
     volatile uint8_t racerMask_ = 0;
     volatile uint8_t racerCount_ = 0;
     static constexpr uint8_t CROSSING_QUEUE = 8;

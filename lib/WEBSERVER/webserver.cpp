@@ -1525,6 +1525,16 @@ EEPROM:\n";
             ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"Cannot discard while race is running or busy\"}");
     });
 
+    server.on("/api/c5/race/save", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (conf->getReceiverRadio() != 2 || !c5RaceControl) {
+            request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"C5 race control unavailable\"}");
+            return;
+        }
+        const bool accepted = c5RaceControl->requestSavePractice();
+        request->send(accepted ? 202 : 409, "application/json", accepted
+            ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"No unsaved practice session\"}");
+    });
+
     server.on("/timer/clearLaps", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
         if (conf->getReceiverRadio() == 2 && c5RaceControl) {
             const bool accepted = c5RaceControl->requestClear();
@@ -1697,6 +1707,8 @@ EEPROM:\n";
             doc["timestamp"] = state.timestamp;
             doc["savedTimestamp"] = state.savedTimestamp;
             doc["saveFailed"] = state.saveFailed;
+            doc["practiceMode"] = state.practiceMode;
+            doc["practiceUnsaved"] = state.practiceUnsaved;
             doc["stopReason"] = state.reason;
             doc["finished"] = c5MultiPilot->finishedMask();
         }
@@ -1713,6 +1725,9 @@ EEPROM:\n";
                 p["phonetic"] = identity.phonetic;
                 p["color"] = identity.color;
             }
+            p["totalLaps"] = c5MultiPilot->totalLaps(i);
+            p["bestLapMs"] = c5MultiPilot->bestLapMs(i);
+            p["best3Ms"] = c5MultiPilot->best3ConsecMs(i);
             JsonArray a = p["laps"].to<JsonArray>();
             const uint8_t n = c5MultiPilot->copyLaps(i, laps, C5MultiPilot::MAX_RACE_LAPS);
             for (uint8_t k = 0; k < n; ++k) a.add(laps[k]);
