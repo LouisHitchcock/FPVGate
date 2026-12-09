@@ -10475,50 +10475,24 @@ function runSelfTest() {
       data.tests.forEach((test) => {
         const status = statusOf(test);
         const durationMs = test.duration != null ? test.duration : (test.duration_ms || 0);
-
         let statusIcon = "\u2713";
-        let statusColor = "#4ade80";
-        let bgColor = "rgba(74, 222, 128, 0.1)";
+        if (status === "skip") { skippedCount++; statusIcon = "\u2013"; }
+        else if (status === "fail") { failedCount++; anyFailed = true; statusIcon = "\u2717"; }
+        else { passedCount++; }
 
-        if (status === "skip") {
-          skippedCount++;
-          statusIcon = "\u2013";
-          statusColor = "#9ca3af";
-          bgColor = "rgba(156, 163, 175, 0.1)";
-        } else if (status === "fail") {
-          failedCount++;
-          anyFailed = true;
-          statusIcon = "\u2717";
-          statusColor = "#ff5555";
-          bgColor = "rgba(255, 85, 85, 0.1)";
-        } else {
-          passedCount++;
-        }
-
-        html += `
-          <div style="margin-bottom: 12px; padding: 12px; background-color: ${bgColor}; border-left: 4px solid ${statusColor}; border-radius: 4px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="font-size: 20px; color: ${statusColor};">${statusIcon}</span>
-                <span style="font-weight: bold; font-size: 16px;">${test.name}</span>
-                ${status === "skip" ? `<span style="font-size: 11px; color: var(--secondary-color); border: 1px solid var(--secondary-color); border-radius: 3px; padding: 1px 6px; margin-left: 4px;">${i18n.t("settings.diagnostics.skipped")}</span>` : ""}
-              </div>
-              <span style="font-size: 12px; color: var(--secondary-color);">${durationMs}ms</span>
-            </div>
-            <div style="font-size: 14px; color: var(--secondary-color); margin-left: 28px;">
-              ${test.details || ""}
-            </div>
+        html += `<div class="dx-st-row st-${status}">
+          <div class="dx-check-head">
+            <span><i class="dx-ic">${statusIcon}</i>${test.name}${status === "skip" ? ` <span class="rf-pill">${i18n.t("settings.diagnostics.skipped")}</span>` : ""}</span>
+            <span class="dx-st-dur">${durationMs} ms</span>
           </div>
-        `;
+          <div class="dx-check-detail">${test.details || ""}</div>
+        </div>`;
       });
 
-      // Add summary
       const totalCount = data.tests.length;
-      const summaryColor = anyFailed ? "#ff9f43" : "#4ade80";
       const summaryTitle = anyFailed
         ? i18n.t("settings.diagnostics.some_failed")
         : i18n.t("settings.diagnostics.all_passed");
-
       const summaryLine = i18n.t("settings.diagnostics.summary", {
         passed: passedCount,
         skipped: skippedCount,
@@ -10526,17 +10500,27 @@ function runSelfTest() {
         total: totalCount,
       });
 
-      html =
-        `
-        <div style="margin-bottom: 20px; padding: 16px; background-color: var(--bg-secondary); border-radius: 8px; text-align: center;">
-          <div style="font-size: 18px; font-weight: bold; margin-bottom: 8px; color: ${summaryColor};">
-            ${summaryTitle}
-          </div>
-          <div style="font-size: 14px; color: var(--secondary-color);">
-            ${summaryLine}
-          </div>
-        </div>
-      ` + html;
+      const stPill = document.getElementById("diagStPill");
+      if (stPill) {
+        stPill.innerHTML = `<i class="rf-dot ${anyFailed ? "bad" : "ok"}"></i>${passedCount}/${totalCount} passed`;
+      }
+      const stCount = document.getElementById("diagStCount");
+      const stTotal = document.getElementById("diagStTotal");
+      const stArc = document.getElementById("diagStArc");
+      const stSum = document.getElementById("diagStSummaryLine");
+      if (stCount) stCount.textContent = String(passedCount);
+      if (stTotal) stTotal.textContent = `of ${totalCount}`;
+      if (stSum) stSum.textContent = summaryLine;
+      if (stArc && totalCount > 0) {
+        const circ = 276.46;
+        stArc.style.strokeDashoffset = String((circ * (1 - passedCount / totalCount)).toFixed(2));
+        stArc.style.stroke = anyFailed ? "var(--rf-bad)" : "var(--cfg-accent)";
+      }
+
+      html = `<div class="dx-st-summary">
+        <span><i class="rf-dot ${anyFailed ? "bad" : "ok"}" style="display:inline-block;margin-right:6px"></i>${summaryTitle}</span>
+        <span class="dx-check-detail">${summaryLine}</span>
+      </div>` + html;
 
       resultsListDiv.innerHTML = html;
       const serial = data.c5?.serial;
@@ -11815,20 +11799,25 @@ function evaluateC5Checks(frames, update, pilots, seconds) {
 }
 
 function renderCheckResults(list, results, labelOf) {
-  const style = {
-    pass: ["\u2713", "#4ade80", "rgba(74, 222, 128, 0.1)"],
-    warn: ["!", "#fbbf24", "rgba(251, 191, 36, 0.1)"],
-    fail: ["\u2717", "#ff5555", "rgba(255, 85, 85, 0.1)"],
-    skip: ["\u2013", "#9ca3af", "rgba(156, 163, 175, 0.1)"],
-  };
+  const icons = { pass: "\u2713", warn: "!", fail: "\u2717", skip: "\u2013" };
+  let fails = 0, warns = 0;
   list.innerHTML = results.map((r) => {
-    const [icon, color, bg] = style[r.status] || style.skip;
+    const st = icons[r.status] ? r.status : "skip";
+    if (st === "fail") fails++;
+    else if (st === "warn") warns++;
     const div = document.createElement("div");
     div.textContent = r.detail;
-    return `<div style="padding: 10px 12px; margin-bottom: 8px; border-radius: 6px; background-color: ${bg}; border-left: 3px solid ${color}">
-      <div style="font-weight: bold; color: ${color}">${icon} ${labelOf(r.key)}</div>
-      <div style="font-size: 13px; color: var(--secondary-color)">${div.innerHTML}</div></div>`;
+    return `<div class="dx-check-row st-${st}">
+      <div class="dx-check-head"><span><i class="dx-ic">${icons[st]}</i>${labelOf(r.key)}</span></div>
+      <div class="dx-check-detail">${div.innerHTML}</div></div>`;
   }).join("");
+  const pill = document.getElementById("diagC5CheckPill");
+  if (pill) {
+    const tone = fails ? "bad" : warns ? "warn" : "ok";
+    const lbl = fails ? `${fails} failed` : warns ? `${warns} warning` : `${results.length}/${results.length} passed`;
+    pill.dataset.checked = "1";
+    pill.innerHTML = `<i class="rf-dot ${tone}"></i>${lbl}`;
+  }
 }
 
 function runC5Checks() {

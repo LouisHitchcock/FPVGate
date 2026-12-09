@@ -1075,3 +1075,45 @@ details.ev-section[open] > summary::before { content: "▾ "; }
   .ev-frow-head { display: none; }
   .ev-sched-body { grid-template-columns: 1fr; }
 }
+
+/* === v1.9.1 Live Race Edit V1 Compact Inspector bar (exact m4_live_v1) === */
+.c5p-livebar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;
+  padding:8px 12px;margin:8px 0;border-radius:12px;
+  border:1px solid color-mix(in srgb,var(--text-color,#e6edf3) 12%,transparent);
+  background:var(--menu-color,var(--bg-secondary,#1c212b));
+  font-size:13px;
+}
+.c5p-lv-ml{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.c5p-lv-ml>label{font-size:13px;font-weight:700;color:var(--text-color,#eef0ff);margin:0}
+.c5p-lv-step{
+  display:inline-flex;align-items:stretch;gap:2px;padding:2px;border-radius:7px;
+  background:color-mix(in srgb,var(--text-color,#e6edf3) 5%,var(--background-color,#11151d));
+}
+.c5p-lv-stepbtn{
+  width:30px;height:28px;padding:0;margin:0;border:0;border-radius:5px;cursor:pointer;
+  background:color-mix(in srgb,var(--text-color,#e6edf3) 9%,transparent);
+  color:var(--text-color,#eef0ff);font:600 16px/1 inherit;
+}
+.c5p-lv-stepbtn:hover{background:color-mix(in srgb,var(--text-color,#e6edf3) 16%,transparent)}
+.c5p-lv-inp{
+  width:52px;height:28px;padding:0 4px;border:0;background:transparent;
+  color:var(--text-color,#eef0ff);text-align:center;font:600 13.5px/1 ui-monospace,Menlo,Consolas,monospace;
+  font-variant-numeric:tabular-nums;-moz-appearance:textfield;appearance:textfield;
+}
+.c5p-lv-inp::-webkit-inner-spin-button,.c5p-lv-inp::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.c5p-lv-unit{align-self:center;font-size:12px;color:var(--secondary-color,#94a3b8);padding-right:6px}
+.c5p-lv-rules{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;font-size:12.5px;color:var(--secondary-color,#94a3b8)}
+.c5p-lv-rule{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.c5p-lv-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.c5p-lv-dot.g{background:#4ade80}
+.c5p-lv-dot.f{background:#fbbf24}
+.c5p-lv-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}
+.c5p-lv-recalc{
+  border:0!important;border-radius:8px!important;padding:7px 14px!important;font-size:13px!important;font-weight:600!important;
+  background:var(--highlight-color,var(--primary-color,#38bdf8))!important;
+  color:var(--background-color,#0b1020)!important;
+}
+.c5p-lv-recalc:hover:not(:disabled){filter:brightness(1.08)}
+.c5p-lv-status{font-size:12px;color:var(--secondary-color,#94a3b8)}
+@media(max-width:640px){.c5p-lv-acts{width:100%;margin-left:0}.c5p-lv-recalc{flex:1 1 auto}}

@@ -42,7 +42,7 @@ describe("Locale completeness", () => {
   test("every settings.redesign.* key referenced in data/settings-ui.js exists in en.json", () => {
     const js = fs.readFileSync(path.join(DATA_DIR, "settings-ui.js"), "utf8");
     const keys = new Set();
-    for (const m of js.matchAll(/add\([^,]+,\s*'[^']+',\s*'([^']+)'/g)) {
+    for (const m of js.matchAll(/(?<!\.)\badd\([^,()\n]+,\s*'[^']+',\s*'([^']+)'/g)) {
       keys.add(`settings.redesign.${m[1]}`);
     }
     for (const m of js.matchAll(/\btr\(\s*'([^']+)'/g)) {

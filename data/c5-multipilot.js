@@ -144,14 +144,25 @@ const C5UI = (() => {
         </div>
         <div class="c5p-status" id="c5pStatus"><span class="c5p-dot"></span><span id="c5pStatusText">Waiting for data from FPVGate…</span><span class="c5p-save" id="c5pSave"></span></div>
         <div class="c5p-fillnote" id="c5pFillNote"></div>
-        <div class="c5p-livebar" id="c5pLiveBar" style="display:none; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; margin:6px 0; border-radius:6px; background:rgba(33,150,243,0.12); border:1px solid rgba(33,150,243,0.35); font-size:13px;">
-          <span style="font-weight:600;">Live Edit (saves on stop)</span>
-          <label style="display:inline-flex; align-items:center; gap:6px;">Min Lap (s):
-            <input type="number" id="c5pLiveMinLap" class="c5p-mini" min="0.5" max="60" step="0.1" style="width:68px;">
-          </label>
-          <button type="button" class="c5p-btn c5p-small" id="c5pRecalcBtn" title="Re-run lap detection on the live race RSSI trace with current thresholds &amp; Min Lap">Recalculate Laps</button>
-          <span id="c5pLiveStatus" style="font-size:12px; opacity:0.85;"></span>
-        </div>
+        <section class="c5p-livebar" id="c5pLiveBar" aria-label="Race adjustments" style="display:none">
+          <div class="c5p-lv-ml">
+            <label for="c5pLiveMinLap">Min lap</label>
+            <div class="c5p-lv-step">
+              <button type="button" class="c5p-lv-stepbtn" id="c5pLiveMinLapDec" aria-label="Decrease min lap">−</button>
+              <input type="number" id="c5pLiveMinLap" class="c5p-lv-inp" min="0.5" max="60" step="0.1" aria-label="Minimum lap time in seconds">
+              <span class="c5p-lv-unit">s</span>
+              <button type="button" class="c5p-lv-stepbtn" id="c5pLiveMinLapInc" aria-label="Increase min lap">+</button>
+            </div>
+          </div>
+          <div class="c5p-lv-rules">
+            <span class="c5p-lv-rule"><i class="c5p-lv-dot g"></i>Applies to new passes now</span>
+            <span class="c5p-lv-rule"><i class="c5p-lv-dot f"></i>Saved to flash on Stop</span>
+          </div>
+          <div class="c5p-lv-acts">
+            <button type="button" class="c5p-btn c5p-small c5p-lv-recalc" id="c5pRecalcBtn" title="Re-run lap detection on the live race RSSI trace with current thresholds &amp; Min Lap">↻ Recalculate laps</button>
+            <span id="c5pLiveStatus" class="c5p-lv-status" role="status" aria-live="polite"></span>
+          </div>
+        </section>
         <div class="c5p-auto" id="c5pAuto">
           <span class="c5p-phase" id="c5pPhase"></span>
           <span class="c5p-count" id="c5pCalCount"></span>
@@ -299,6 +310,17 @@ const C5UI = (() => {
         }
       };
     }
+    const stepMinLap = (delta) => {
+      const inp = $("#c5pLiveMinLap");
+      if (!inp) return;
+      const cur = parseFloat(inp.value) || parseFloat(document.getElementById("minLap")?.value) || 2;
+      const next = Math.max(0.5, Math.min(60, Math.round((cur + delta) * 10) / 10));
+      inp.value = next.toFixed(1);
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const decBtn = $("#c5pLiveMinLapDec"), incBtn = $("#c5pLiveMinLapInc");
+    if (decBtn) decBtn.onclick = () => stepMinLap(-0.5);
+    if (incBtn) incBtn.onclick = () => stepMinLap(0.5);
     const recalcBtn = $("#c5pRecalcBtn");
     if (recalcBtn) {
       recalcBtn.onclick = async () => {

@@ -21,7 +21,7 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .settings-section>h2:focus{outline:0}
 #settingsModal .cfg-group{margin:20px 0 0;min-width:0}
 #settingsModal .settings-section>.cfg-group:first-of-type{margin-top:0}
-#settingsModal .cfg-group>h3{font-size:15px;font-weight:600;color:var(--cfg-accent);margin:0 0 4px;padding:0 0 6px;border-bottom:1px solid var(--cfg-divider)}
+#settingsModal .cfg-group>h3{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cfg-accent);margin:0 0 6px;padding:0 0 6px;border-bottom:1px solid color-mix(in srgb,var(--cfg-strong) 9%,transparent)}
 #settingsModal h3,#settingsModal h4{color:var(--cfg-accent);font-weight:600;font-size:15px}
 #settingsModal h4{margin:14px 0 4px}
 #settingsModal p,#settingsModal li{line-height:1.5;overflow-wrap:anywhere}
@@ -80,15 +80,10 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 /* Touch screens: 16px fields stop iOS zooming on focus; every control is at least 40px tall. */
 @media(pointer:coarse){#settingsModal input:not([type=checkbox]):not([type=range]):not([type=color]),#settingsModal select,#settingsModal button,#settingsModal .settings-nav-item{min-height:42px}#settingsModal input:not([type=checkbox]):not([type=range]):not([type=color]):not([type=file]),#settingsModal select,#settingsModal textarea{font-size:16px!important}#settingsModal .switch{height:40px!important}#settingsModal input[type=checkbox]:not(.cfg-checkbox){margin:7px 0!important}#settingsModal label:has(>input[type=checkbox]){display:inline-flex;align-items:center;min-height:40px}#settingsModal .cfg-group a{display:inline-flex;align-items:center;min-height:40px}}
 
-/* Option A: aligned rows with explanations beside their controls. */
-@media(min-width:801px){#settingsModal .cfg-row:not([style*="display: none"]):not([style*="display:none"]):not([hidden]){grid-template-columns:minmax(150px,200px) minmax(0,440px)}}
-#settingsModal .cfg-row>.cfg-row-help{grid-column:2;margin:0 0 4px!important;font-size:13px!important;line-height:1.5}
-#settingsModal .cfg-group{padding-bottom:20px;border-bottom:1px solid var(--cfg-divider)}
-#settingsModal .cfg-group:last-child{padding-bottom:0;border-bottom:0}
-#settingsModal .cfg-group>h3{border-bottom:0;margin-bottom:10px}
+/* Compact Inspector V1 layout is defined in the v1.9.1 Refined section below. */
 #settingsModal button.cfg-download{min-height:46px;padding:10px 18px!important;font-size:14px}
 #settingsModal button.cfg-download::before{content:'\2193';font-size:20px;line-height:1;margin-right:8px}
-#settingsModal button.cfg-secondary{background:transparent!important;color:var(--cfg-muted)!important;border:1px solid var(--cfg-line)!important}
+#settingsModal button.cfg-secondary{background:color-mix(in srgb,var(--cfg-strong) 8%,transparent)!important;color:var(--cfg-body)!important;border:0!important}
 #settingsModal .switch{min-height:44px!important}
 #settingsModal input[type=checkbox][role=switch]{outline-offset:4px}
 #settingsModal #voicePackStatus{font-size:13px!important;line-height:1.5;margin:8px 0}
@@ -203,4 +198,339 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
   #settingsModal .c5b-th-pill{min-height:34px!important;padding:4px 10px!important;font-size:12px!important}
   #settingsModal .c5b-inp,#settingsModal .c5b-sel{min-height:38px!important}
   #settingsModal .rt-inline-sel select{min-height:36px!important}
+}
+
+/* === v1.9.1 Refined V1 Compact Inspector + LEDs V1 + Diagnostics V2 Bento & C5 Monitor === */
+#settingsModal{
+  --rf-div:color-mix(in srgb,var(--cfg-strong) 9%,transparent);
+  --rf-hair:color-mix(in srgb,var(--cfg-strong) 6%,transparent);
+  --rf-card:color-mix(in srgb,var(--cfg-strong) 4%,var(--cfg-panel));
+  --rf-well:color-mix(in srgb,var(--cfg-strong) 5%,var(--cfg-field));
+  --rf-tint:color-mix(in srgb,var(--cfg-strong) 8%,transparent);
+  --rf-fill:color-mix(in srgb,var(--cfg-accent-fill) 78%,var(--cfg-panel));
+  --rf-ok:#4ade80;
+  --rf-warn:#fbbf24;
+  --rf-bad:#ff6b6b;
+}
+
+/* Modal shell chrome (exact V1 Compact Inspector) */
+#settingsModal .settings-modal-container{width:min(1180px,100%);max-width:1180px;border:0!important;border-radius:8px}
+#settingsModal .cfg-titlebar{padding:8px 10px 8px 18px;border-bottom:2px solid var(--cfg-accent-fill)}
+#settingsModal .cfg-titlebar h2{font-size:17px;font-weight:650}
+#settingsModal .cfg-titlebar button{
+  width:34px;height:34px;min-width:34px;min-height:34px;padding:0!important;margin:0;
+  border:0!important;border-radius:6px;background:transparent!important;color:var(--cfg-body)!important;
+  font-size:20px;line-height:1;display:inline-grid;place-items:center;
+}
+#settingsModal .cfg-titlebar button:hover{background:color-mix(in srgb,var(--cfg-strong) 8%,transparent)!important;filter:none}
+#settingsModal .cfg-body{grid-template-columns:208px minmax(0,1fr)}
+#settingsModal .settings-sidebar{padding:8px 6px;border-right:0}
+#settingsModal .cfg-nav-group{
+  font-size:10px;font-weight:700;line-height:1.4;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--cfg-side-muted);margin:0;padding:10px 10px 4px;border-top:0!important;
+}
+#settingsModal .cfg-nav-group:first-child{padding-top:2px}
+#settingsModal .settings-nav-item{
+  min-height:30px;padding:5px 10px 5px 14px!important;font-size:13px;font-weight:400;
+  border-radius:0 6px 6px 0;border-left:3px solid transparent!important;
+}
+#settingsModal .settings-nav-item:hover{background:color-mix(in srgb,var(--cfg-strong) 6%,transparent)!important}
+#settingsModal .settings-nav-item.active{
+  background:color-mix(in srgb,var(--cfg-accent-fill) 18%,transparent)!important;
+  border-left:3px solid var(--cfg-accent)!important;color:var(--cfg-strong)!important;font-weight:600;
+}
+#settingsModal .settings-content{padding:14px 22px 24px}
+#settingsModal .settings-section>h2{margin:0 0 4px;font-size:18px;font-weight:650;line-height:1.3}
+#settingsModal .cfg-page-sub{margin:0 0 10px;font-size:12.5px;line-height:1.4;color:var(--cfg-muted)}
+#settingsModal .settings-footer{padding:8px 14px;border-top:0}
+
+/* Compact Inspector groups & true 2-column rows (label + help on LEFT, control right-aligned on RIGHT) */
+#settingsModal .cfg-group{margin:14px 0 0;padding-bottom:0;border-bottom:0}
+#settingsModal .settings-section>.cfg-group:first-of-type{margin-top:8px}
+#settingsModal .cfg-group>h3{
+  display:flex;align-items:center;gap:8px;margin:0;padding:0 0 4px;
+  font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--cfg-accent);border-bottom:1px solid var(--rf-div);
+}
+#settingsModal .cfg-row:not([style*="display: none"]):not([style*="display:none"]):not([hidden]){
+  display:grid!important;
+  grid-template-columns:minmax(0,1fr) minmax(180px,320px);
+  align-items:center!important;
+  gap:2px 20px;
+  min-height:40px;
+  padding:6px 0!important;
+  border-bottom:1px solid var(--rf-hair);
+}
+#settingsModal .cfg-group>.cfg-row:last-child{border-bottom:0}
+#settingsModal .cfg-row>label:not(.switch){
+  grid-column:1;grid-row:1;
+  font-size:13.5px!important;font-weight:500!important;line-height:1.3;color:var(--cfg-strong)!important;
+}
+#settingsModal .cfg-row>.cfg-row-help{
+  grid-column:1!important;grid-row:2;
+  margin:1px 0 0!important;padding:0;
+  font-size:11.5px!important;line-height:1.35;color:var(--cfg-muted)!important;
+}
+#settingsModal .cfg-row>:not(label:not(.switch)):not(.cfg-row-help){
+  grid-column:2;grid-row:1/-1;justify-self:end;
+}
+#settingsModal .cfg-row>div:not(.cfg-row-help){
+  display:flex;align-items:center;justify-content:flex-end;gap:8px;width:100%;min-width:0;
+}
+#settingsModal .cfg-row>.cfg-num{
+  display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;width:100%;
+}
+#settingsModal .cfg-row>.cfg-num input.cfg-number,#settingsModal .cfg-row .input-with-value:has(.cfg-number) input.cfg-number{max-width:140px;width:140px;text-align:right;font-variant-numeric:tabular-nums}
+#settingsModal .cfg-row .input-with-value:has(.cfg-number){display:inline-flex!important;align-items:center;justify-content:flex-end;gap:6px;width:100%}
+#settingsModal .cfg-row .input-with-value:has(.cfg-number)>.cfg-unit{order:3;background:transparent!important;padding:0!important;min-width:0!important;font-weight:400!important}
+#settingsModal .cfg-row>input.cfg-number{max-width:140px;text-align:right;font-variant-numeric:tabular-nums}
+#settingsModal .cfg-row>select,#settingsModal .cfg-row>input:not([type=checkbox]):not([type=color]):not(.cfg-number){width:100%}
+#settingsModal .cfg-row>label.switch{justify-self:end}
+#settingsModal .cfg-row.cfg-row-wide{grid-template-columns:minmax(0,1fr) auto}
+
+/* Sleek mockup range slider + right-side dark pill readout chip */
+#settingsModal .cfg-row .input-with-value{
+  display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;
+}
+#settingsModal .input-with-value>input[type=range]{order:1;height:22px;min-height:22px;margin:0;accent-color:var(--cfg-accent-fill);cursor:pointer}
+#settingsModal .input-with-value>span{
+  order:2;min-width:46px;padding:2px 8px;border-radius:6px;background:var(--cfg-field);
+  color:var(--cfg-strong)!important;font:600 12px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  text-align:center;font-variant-numeric:tabular-nums;
+}
+
+/* Sleek mockup pill toggle switches (40x22, white thumb, zero outlines) */
+#settingsModal .switch{
+  width:auto!important;min-width:40px!important;height:24px!important;min-height:24px!important;
+  display:inline-flex;align-items:center;justify-content:flex-end;margin:0;
+}
+#settingsModal input[type=checkbox]:not(.cfg-checkbox):not(.l1-ev-cb){
+  width:40px!important;min-width:40px;height:22px!important;margin:0!important;border-radius:22px;
+  background:color-mix(in srgb,var(--cfg-muted) 55%,var(--cfg-field));transition:background .15s;
+}
+#settingsModal input[type=checkbox]:not(.cfg-checkbox):not(.l1-ev-cb)::before{
+  top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 3px #0005;transition:transform .15s;transform:translateX(0);
+}
+#settingsModal input[type=checkbox]:not(.cfg-checkbox):not(.l1-ev-cb):checked{background:var(--cfg-accent-fill)}
+#settingsModal input[type=checkbox]:not(.cfg-checkbox):not(.l1-ev-cb):checked::before{left:3px;transform:translateX(18px)}
+
+/* Clean native fields & color inputs (zero white outlines) */
+#settingsModal input:not([type=checkbox]):not([type=range]):not([type=color]),#settingsModal select,#settingsModal textarea{
+  min-height:34px;padding:5px 10px!important;font-size:13.5px!important;border-radius:7px;
+}
+#settingsModal input[type=color]{
+  width:44px!important;height:34px!important;min-height:34px!important;padding:3px!important;border-radius:7px;
+  border:0!important;background:var(--cfg-field);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cfg-strong) 14%,transparent);cursor:pointer;
+}
+#settingsModal button{
+  min-height:32px;padding:5px 13px!important;border-radius:6px;font-size:13px;font-weight:600;
+  background:color-mix(in srgb,var(--cfg-strong) 9%,transparent)!important;
+}
+#settingsModal button:hover:not(:disabled){background:color-mix(in srgb,var(--cfg-strong) 15%,transparent)!important;filter:none}
+#settingsModal button.cfg-primary,#settingsModal #otaStartBtn,#settingsModal #c5FwStartBtn,#settingsModal #elrsSave{
+  background:var(--cfg-action)!important;color:var(--cfg-action-ink)!important;
+}
+#settingsModal button.cfg-primary:hover:not(:disabled){filter:brightness(1.08)}
+
+/* Muted status pills & dots (exact refined.css) */
+#settingsModal .rf-pill{
+  display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;
+  background:var(--rf-tint);color:var(--cfg-body);font-size:11px;font-weight:600;line-height:1.5;white-space:nowrap;
+}
+#settingsModal .rf-dot{width:7px;height:7px;border-radius:50%;background:var(--cfg-muted);flex:none}
+#settingsModal .rf-dot.ok{background:color-mix(in srgb,var(--rf-ok) 72%,var(--cfg-muted))}
+#settingsModal .rf-dot.warn{background:var(--rf-warn)}
+#settingsModal .rf-dot.bad{background:var(--rf-bad)}
+#settingsModal .rf-dot.live{animation:rf-pulse 2.4s ease-in-out infinite}
+@keyframes rf-pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* === LEDs & gate control (V1 inside Config shell, exact m1b_refined_leds) === */
+#settingsModal .led-preview-bar{
+  position:sticky;top:-14px;z-index:5;
+  margin:4px -22px 2px;padding:10px 22px;
+  background:color-mix(in srgb,var(--cfg-panel) 94%,transparent);
+  backdrop-filter:blur(6px);
+  border-bottom:1px solid var(--rf-div);
+  display:grid;gap:6px;
+}
+#settingsModal .led-strip{
+  display:flex;gap:5px;align-items:center;justify-content:center;flex-wrap:nowrap;
+  padding:10px 12px;border-radius:10px;background:#07080c;border:0;
+}
+#settingsModal .led-dot{
+  display:block;flex:1 1 0;height:16px;max-width:22px;border-radius:4px;
+  background:#151820;box-shadow:inset 0 0 0 1px #ffffff12;transition:background .07s linear;
+}
+#settingsModal .led-preview-meta{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  font-size:12px;color:var(--cfg-muted);
+}
+#settingsModal .led-preview-meta b{color:var(--cfg-strong);font-weight:600}
+#settingsModal .lx-boardnote{font-size:11px;color:var(--cfg-muted)}
+#settingsModal .lx-evbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;color:var(--cfg-muted)}
+#settingsModal .lx-evbar>span{text-transform:uppercase;letter-spacing:.1em;font-weight:700;font-size:10px;margin-right:2px}
+#settingsModal .lx-evbtn{
+  min-height:26px!important;padding:2px 9px!important;margin:0!important;
+  font-size:11.5px!important;font-weight:600;border-radius:6px;
+  background:var(--rf-tint)!important;color:var(--cfg-strong)!important;
+}
+#settingsModal .lx-evbtn:hover{background:color-mix(in srgb,var(--cfg-strong) 15%,transparent)!important}
+#settingsModal .cfg-row:has(.led-color-wrap){grid-template-columns:minmax(140px,1fr) auto!important}
+#settingsModal .led-color-wrap{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;width:auto}
+#settingsModal .led-swatches{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+#settingsModal .led-swatch{
+  width:22px!important;min-width:22px!important;height:22px!important;min-height:22px!important;
+  padding:0!important;margin:0!important;border:0!important;border-radius:50%!important;
+  background:var(--sw)!important;cursor:pointer;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cfg-strong) 16%,transparent)!important;
+}
+#settingsModal .led-swatch[aria-pressed="true"]{
+  box-shadow:0 0 0 2px var(--cfg-panel),0 0 0 4px var(--cfg-accent)!important;
+}
+#settingsModal .led-hex{font:600 12px/1 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:var(--cfg-muted);width:62px}
+
+/* Gate LED webhook Send-on pill cards (.l1-ev) */
+#settingsModal .l1-evs{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;width:100%}
+#settingsModal .l1-ev{
+  display:inline-flex;align-items:center;gap:8px;padding:5px 10px 5px 8px;
+  border-radius:9px;border:1px solid transparent;
+  background:color-mix(in srgb,var(--cfg-strong) 6%,var(--cfg-field));cursor:pointer;
+}
+#settingsModal .l1-ev:has(:checked){background:color-mix(in srgb,var(--cfg-accent-fill) 18%,var(--cfg-field))}
+#settingsModal .l1-ev input.l1-ev-cb{
+  appearance:auto!important;-webkit-appearance:auto!important;position:static!important;
+  width:16px!important;min-width:16px!important;height:16px!important;margin:0!important;
+  accent-color:var(--cfg-accent-fill);cursor:pointer;flex:none;
+}
+#settingsModal .l1-ev b{display:block;font-size:12.5px;color:var(--cfg-strong);font-weight:600;line-height:1.2}
+#settingsModal .l1-ev small{display:block;font-size:10.5px;color:var(--cfg-muted);line-height:1.2}
+
+/* === Diagnostics V2 Bento Cards + S3 & C5 System Monitors (exact m1c_refined_diag) === */
+#settingsModal #settings-diagnostics{container-type:inline-size}
+#settingsModal .diag-bento{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:8px;align-items:start;
+}
+@container (min-width:860px){#settingsModal .diag-bento{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (max-width:600px){#settingsModal .diag-bento{grid-template-columns:1fr}}
+#settingsModal .diag-card{
+  background:var(--rf-card);border:0;border-radius:10px;padding:12px 14px;
+  display:flex;flex-direction:column;gap:10px;min-width:0;
+}
+#settingsModal .diag-card[hidden]{display:none!important}
+#settingsModal .diag-card-wide{grid-column:1/-1}
+#settingsModal .diag-card>header{
+  display:flex!important;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding:0!important;margin:0!important;border:0!important;
+  background:transparent!important;box-shadow:none!important;min-height:0!important;
+}
+#settingsModal .diag-card>header>b{font-size:13.5px;font-weight:650;color:var(--cfg-strong)}
+#settingsModal .diag-desc{margin:0;font-size:12.5px;line-height:1.45;color:var(--cfg-muted)}
+#settingsModal .d2-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#settingsModal .diag-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#settingsModal .diag-actions>button{flex:1 1 auto;min-width:100px}
+#settingsModal .diag-tog{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 10px;border-radius:10px;background:var(--rf-well);border:0;
+}
+#settingsModal .diag-tog>div{min-width:0}
+#settingsModal .diag-tog label:not(.switch){display:block;font-size:13px;font-weight:500;color:var(--cfg-strong);margin:0}
+#settingsModal .diag-tog small,#settingsModal .diag-tog span:not(.slider){display:block;font-size:11.5px;color:var(--cfg-muted);margin-top:1px}
+#settingsModal .diag-status-msg{margin:0;font-size:12px;color:var(--cfg-body);min-height:0}
+#settingsModal .diag-status-msg:empty{display:none}
+#settingsModal .diag-block-btn{width:100%;justify-content:center}
+#settingsModal .diag-link-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;
+  min-height:32px;padding:5px 12px;border-radius:6px;
+  background:var(--rf-tint);color:var(--cfg-strong);font-size:12.5px;font-weight:600;text-decoration:none;
+}
+#settingsModal .diag-link-btn:hover{background:color-mix(in srgb,var(--cfg-strong) 15%,transparent)}
+#settingsModal #serialMonitor{
+  border:0!important;border-radius:8px!important;
+  background:var(--rf-well)!important;color:var(--cfg-body)!important;
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace!important;
+  font-size:12px!important;line-height:1.45!important;height:220px!important;
+}
+
+/* Self-test circular SVG progress ring (exact d2-stb / d2-ring) */
+#settingsModal .d2-stb{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:center}
+#settingsModal .d2-ring{width:96px;height:96px;display:block}
+#settingsModal .d2-ring text{fill:var(--cfg-strong);font:700 20px ui-monospace,Menlo,Consolas,monospace}
+#settingsModal .d2-ring text.s{fill:var(--cfg-muted);font-size:9px;font-weight:600}
+#settingsModal .d2-stl{min-width:0}
+#settingsModal .d2-stl p{margin:0 0 4px;font-size:12.5px;color:var(--cfg-body)}
+#settingsModal .d2-stl small{font-size:11.5px;color:var(--cfg-muted)}
+
+/* S3 & C5 Monitor tiles, sparklines, meters, kv & 8-slot RSSI bars */
+#settingsModal .dx-meter{height:6px;border-radius:99px;background:color-mix(in srgb,var(--cfg-strong) 8%,var(--cfg-panel));overflow:hidden}
+#settingsModal .dx-meter>i{display:block;height:100%;background:var(--rf-fill);border-radius:99px;transition:width .35s ease}
+#settingsModal .dx-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#settingsModal .dx-tile{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:8px;background:var(--rf-well);min-width:0}
+#settingsModal .dx-tile>span,#settingsModal .c5m-lab{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--cfg-muted);font-weight:700}
+#settingsModal .dx-tile>b{font:700 15px/1.3 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:var(--cfg-strong);font-variant-numeric:tabular-nums}
+#settingsModal .dx-tile>small{font-size:11px;color:var(--cfg-muted)}
+#settingsModal .dx-tile svg{width:100%;height:24px;display:block;margin-top:2px}
+#settingsModal .dx-tile polyline{fill:none;stroke:var(--cfg-accent);stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}
+#settingsModal .dx-tile-wide{grid-column:1/-1}
+
+#settingsModal .fg-kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:0;font-size:12.5px;align-items:center}
+#settingsModal .fg-kv dt{color:var(--cfg-muted)}
+#settingsModal .fg-kv dd{margin:0;color:var(--cfg-strong);text-align:right;display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12px}
+
+#settingsModal .c5m-id{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0}
+#settingsModal .c5m-id>div{min-width:0}
+#settingsModal .c5m-id dt{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--cfg-muted);font-weight:700}
+#settingsModal .c5m-id dd{margin:1px 0 0;color:var(--cfg-strong);font:600 12px/1.4 ui-monospace,"SF Mono",Menlo,Consolas,monospace;display:flex;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}
+#settingsModal .c5m-copy{min-height:22px!important;padding:1px 7px!important;font-size:11px!important;margin:0!important;border-radius:6px!important}
+#settingsModal .c5m-rows{margin:0;display:grid;font-size:12px}
+#settingsModal .c5m-rows>div{display:grid;grid-template-columns:80px minmax(0,1fr);gap:8px;padding:5px 0;border-top:1px solid var(--rf-hair)}
+#settingsModal .c5m-rows>div:first-child{border-top:0}
+#settingsModal .c5m-rows dt{color:var(--cfg-muted);font-size:11.5px}
+#settingsModal .c5m-rows dd{margin:0;color:var(--cfg-strong);font:11.5px/1.45 ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+#settingsModal .c5m-rssi{display:grid;gap:5px}
+#settingsModal .c5m-bars{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+#settingsModal .c5m-slot{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;color:var(--cfg-muted);min-width:0}
+#settingsModal .c5m-bw{width:100%;height:30px;border-radius:4px;background:var(--rf-well);display:flex;align-items:flex-end;overflow:hidden}
+#settingsModal .c5m-bw>i{display:block;width:100%;background:var(--rf-fill);transition:height .35s ease}
+#settingsModal .c5m-slot>b{font:600 10.5px ui-monospace,Menlo,Consolas,monospace;color:var(--cfg-strong)}
+#settingsModal .c5m-slot.off>b{color:var(--cfg-muted);font-weight:400}
+#settingsModal .c5m-note{margin:0;padding:8px 10px;border-radius:8px;background:var(--rf-tint);color:var(--cfg-body);font-size:12px;line-height:1.45}
+#settingsModal .c5m-wire{padding:8px 10px;border-radius:8px;background:var(--rf-well);font-size:12px;display:grid;gap:4px;color:var(--cfg-body)}
+#settingsModal .c5m-wire b{color:var(--cfg-strong)}
+#settingsModal .c5m-wire code{font-size:11px;padding:1px 5px;border-radius:4px;background:var(--rf-tint);color:var(--cfg-strong)}
+#settingsModal .c5m-src{margin:0;font-size:11px;color:var(--cfg-muted)}
+#settingsModal .c5m-src code{font-size:11px;color:var(--cfg-body)}
+
+/* Calm neutral check & self-test rows (zero neon green/blue highlights) */
+#settingsModal .dx-check-row,#settingsModal .dx-st-row{
+  display:flex;flex-direction:column;gap:2px;padding:7px 9px;margin-bottom:5px;
+  border-radius:8px;background:var(--rf-well);border:0!important;
+}
+#settingsModal .dx-check-row.st-fail,#settingsModal .dx-st-row.st-fail{background:color-mix(in srgb,var(--rf-bad) 9%,var(--rf-well))}
+#settingsModal .dx-check-row.st-warn,#settingsModal .dx-st-row.st-warn{background:color-mix(in srgb,var(--rf-warn) 9%,var(--rf-well))}
+#settingsModal .dx-check-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;font-weight:600;color:var(--cfg-strong)}
+#settingsModal .dx-check-head .dx-ic{margin-right:5px;font-weight:700}
+#settingsModal .st-pass .dx-ic{color:color-mix(in srgb,var(--rf-ok) 72%,var(--cfg-muted))}
+#settingsModal .st-warn .dx-ic{color:var(--rf-warn)}
+#settingsModal .st-fail .dx-ic{color:var(--rf-bad)}
+#settingsModal .st-skip .dx-ic{color:var(--cfg-muted)}
+#settingsModal .dx-check-detail{font-size:12px;color:var(--cfg-muted);line-height:1.4}
+#settingsModal .dx-st-summary{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding:7px 10px;margin-bottom:6px;border-radius:8px;background:var(--rf-tint);
+  font-size:12px;font-weight:600;color:var(--cfg-strong);
+}
+#settingsModal .dx-st-dur{font:11px ui-monospace,Menlo,Consolas,monospace;color:var(--cfg-muted)}
+
+@media(max-width:720px){
+  #settingsModal .cfg-body{grid-template-columns:1fr}
+  #settingsModal .cfg-row:not([style*="display: none"]):not([style*="display:none"]):not([hidden]){grid-template-columns:1fr;gap:4px}
+  #settingsModal .cfg-row>:not(label:not(.switch)):not(.cfg-row-help){grid-column:1;grid-row:auto;justify-self:start}
+  #settingsModal .cfg-row:has(.switch){grid-template-columns:minmax(0,1fr) auto!important}
+  #settingsModal .cfg-row:has(.switch)>:not(label:not(.switch)):not(.cfg-row-help){grid-column:2;grid-row:1/-1;justify-self:end}
+  #settingsModal .led-preview-bar{margin:4px -14px 2px;padding:8px 14px}
+}
+@media(max-width:560px){
+  #settingsModal .c5m-rows>div{grid-template-columns:1fr;gap:2px}
 }

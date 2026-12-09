@@ -11,7 +11,7 @@ const SettingsUI = (() => {
     ['tuning','tuning','Receiver Tuning','Maintenance'], ['maintenance','maintenance','Firmware & backup','Maintenance'], ['diagnostics','diagnostics','Diagnostics','Maintenance']
   ];
   const aliases = { webhooks:'led', race:'general', hardware:'system', connections:'wifi', lighting:'led', display:'osd' };
-  let modal, content, categorySelect, status, previousFocus, active = 'general', timer, c5El, c5Group, singlePilotGroup, c5Board, renderC5Board, tuningHost, tuningApi, tuningLoading = false;
+  let modal, content, categorySelect, status, previousFocus, active = 'general', timer, c5El, c5Group, singlePilotGroup, c5Board, renderC5Board, tuningHost, tuningApi, tuningLoading = false, ledPreviewApi = null, diagMonitorApi = null;
   const proxies = [];
   let saveSequence=0;
   const tr = (key, fallback) => {
@@ -105,7 +105,12 @@ const SettingsUI = (() => {
     if (!input) return;
     input.type = 'number'; input.inputMode = 'decimal'; input.classList.add('cfg-number');
     const units={maxLaps:'',minLap:'s',novaStepMax:'',batteryVoltageDivider:':1',lowBatteryAlarmPerCell:'V / cell'};
-    if(units[id]){const unit=element('small','cfg-unit');unit.textContent=units[id];input.after(unit);}
+    if(units[id]){
+      const unit=element('small','cfg-unit');unit.textContent=units[id];
+      if(input.parentElement&&input.parentElement.classList.contains('config-item')){
+        const wrap=element('div','cfg-num');input.before(wrap);wrap.append(input,unit);
+      }else{input.after(unit);}
+    }
     input.addEventListener('input', event => {
       if (input.validity.valid) return;
       if (typeof saveTimeout !== 'undefined') clearTimeout(saveTimeout);
@@ -406,6 +411,663 @@ const SettingsUI = (() => {
   function focusables() {
     return [...modal.querySelectorAll('button,a[href],input,select,textarea,summary,[tabindex="0"]')].filter(n=>!n.disabled&&!n.hidden&&n.getClientRects().length);
   }
+
+  const LED_SWATCHES = ['#FF0000','#FF6A00','#FFD400','#00FF44','#00E5FF','#0080FF','#7A3CFF','#FF00FF','#FFFFFF'];
+  const LED_PRESET_NAMES = ['Off','Solid Colour','Rainbow Wave','Color Fade','Fire','Ocean','Police','Strobe','Comet','Pilot Colour'];
+  const C5_RESET_REASONS = {1:'Power-on',2:'External',3:'SW reset',4:'Panic',5:'Int WDT',6:'Task WDT',7:'WDT',8:'Deep sleep',9:'Brownout',10:'SDIO'};
+  const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const hexToRgb = hex => {
+    const h = String(hex || '#0080FF').replace('#', '');
+    if (h.length !== 6) return [0, 128, 255];
+    return [parseInt(h.slice(0,2),16)||0, parseInt(h.slice(2,4),16)||0, parseInt(h.slice(4,6),16)||0];
+  };
+  const hsvToRgb = (h, s, v) => {
+    h = ((h % 360) + 360) % 360;
+    const c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c;
+    const [r, g, b] = h < 60 ? [c,x,0] : h < 120 ? [x,c,0] : h < 180 ? [0,c,x] : h < 240 ? [0,x,c] : h < 300 ? [x,0,c] : [c,0,x];
+    return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+  };
+  const fmtDur = sec => {
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return h ? (h + 'h ' + m + 'm') : m ? (m + 'm ' + s + 's') : (s + 's');
+  };
+
+  function setupLedPreview(page) {
+    if (!page || page.querySelector('.led-preview-bar')) return null;
+    const presetSel = $('ledPreset');
+    const speedInp = $('ledSpeed');
+    const brightInp = $('ledBrightness');
+    const solidInp = $('ledSolidColor');
+    const fadeInp = $('ledFadeColor');
+    const strobeInp = $('ledStrobeColor');
+    const manualInp = $('ledManualOverride');
+    if (!presetSel) return null;
+
+    // Subtitle matching refined mockup
+    const h2 = page.querySelector('h2');
+    if (h2 && !page.querySelector('.cfg-page-sub')) {
+      const sub = element('p', 'cfg-page-sub');
+      sub.textContent = 'Device LEDs, external gate LED webhooks and master control for every gate.';
+      h2.after(sub);
+    }
+
+    // Group webhook event toggles into exact 3-card "Send on" row while preserving original checkboxes
+    const gateOpts = $('gateLEDOptions');
+    const evDefs = [
+      ['webhookRaceStart', 'Race start', '2× green'],
+      ['webhookRaceStop', 'Race stop', '2× red'],
+      ['webhookLap', 'Lap', 'white']
+    ];
+    const evInputs = evDefs.map(([id]) => $(id)).filter(Boolean);
+    if (gateOpts && evInputs.length === 3 && !gateOpts.querySelector('.l1-evs')) {
+      const firstRow = evInputs[0].closest('.config-item');
+      const sendRow = element('div', 'config-item cfg-row');
+      const sendLab = document.createElement('label');
+      sendLab.textContent = 'Send on';
+      const evWrap = element('div', 'l1-evs');
+      evDefs.forEach(([id, title, sub]) => {
+        const cb = $(id);
+        const origRow = cb.closest('.config-item');
+        cb.classList.add('l1-ev-cb');
+        const card = element('label', 'l1-ev');
+        card.htmlFor = id;
+        const txt = document.createElement('span');
+        txt.innerHTML = '<b>' + title + '</b><small>' + sub + '</small>';
+        card.append(cb, txt);
+        evWrap.append(card);
+        if (origRow) origRow.remove();
+      });
+      sendRow.append(sendLab, evWrap);
+      if (firstRow && firstRow.parentNode) firstRow.before(sendRow);
+      else gateOpts.prepend(sendRow);
+    }
+
+    // Sticky live 24-LED preview bar matching m1b_refined_leds
+    const bar = element('div', 'led-preview-bar');
+    const strip = element('div', 'led-strip');
+    strip.setAttribute('aria-label', 'Live LED strip preview');
+    const dots = [];
+    for (let i = 0; i < 24; i++) {
+      const d = element('span', 'led-dot');
+      strip.append(d);
+      dots.push(d);
+    }
+    const meta = element('div', 'led-preview-meta');
+    const summary = document.createElement('span');
+    const boardNote = element('span', 'lx-boardnote');
+    meta.append(summary, boardNote);
+
+    const evBar = element('div', 'lx-evbar');
+    const evLbl = document.createElement('span');
+    evLbl.textContent = 'Simulate race event';
+    evBar.append(evLbl);
+    let simEvent = null;
+    let simStart = 0;
+    [
+      ['start', '▶ Race start'],
+      ['lap', '⏱ Lap'],
+      ['stop', '■ Race stop']
+    ].forEach(([kind, label]) => {
+      const b = element('button', 'lx-evbtn');
+      b.type = 'button';
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        simEvent = kind;
+        simStart = performance.now();
+        updateMeta();
+      });
+      evBar.append(b);
+    });
+
+    bar.append(strip, meta, evBar);
+    const subNode = page.querySelector('.cfg-page-sub') || h2;
+    if (subNode) subNode.after(bar);
+    else page.prepend(bar);
+
+    // Quick colour swatches alongside each colour picker (zero white outlines)
+    const SWATCHES = ['#ff2d55','#ff7a18','#ffd60a','#30d158','#00c7be','#0a84ff','#bf5af2','#ffffff'];
+    [solidInp, fadeInp, strobeInp].forEach(inp => {
+      if (!inp || inp.parentElement?.classList.contains('led-color-wrap')) return;
+      const wrap = element('div', 'led-color-wrap');
+      const hex = element('code', 'led-hex');
+      const swRow = element('div', 'led-swatches');
+      const syncSw = () => {
+        const cur = (inp.value || '').toLowerCase();
+        hex.textContent = cur.toUpperCase();
+        swRow.querySelectorAll('.led-swatch').forEach(b => {
+          b.setAttribute('aria-pressed', b.dataset.sw === cur ? 'true' : 'false');
+        });
+      };
+      SWATCHES.forEach(c => {
+        const b = element('button', 'led-swatch');
+        b.type = 'button';
+        b.dataset.sw = c;
+        b.style.setProperty('--sw', c);
+        b.title = c.toUpperCase();
+        b.setAttribute('aria-label', 'Set colour ' + c.toUpperCase());
+        b.addEventListener('click', () => {
+          inp.value = c;
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+          syncSw();
+        });
+        swRow.append(b);
+      });
+      inp.before(wrap);
+      wrap.append(inp, hex, swRow);
+      inp.addEventListener('input', syncSw);
+      inp.addEventListener('change', syncSw);
+      syncSw();
+    });
+
+    const hexToRgb = h => {
+      const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(h || '');
+      return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [199, 146, 234];
+    };
+    const hslToRgb = (h, s, l) => {
+      h = ((h % 360) + 360) % 360;
+      const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
+      let r = 0, g = 0, b = 0;
+      if (h < 60) [r,g,b] = [c,x,0]; else if (h < 120) [r,g,b] = [x,c,0];
+      else if (h < 180) [r,g,b] = [0,c,x]; else if (h < 240) [r,g,b] = [0,x,c];
+      else if (h < 300) [r,g,b] = [x,0,c]; else [r,g,b] = [c,0,x];
+      return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+    };
+
+    const updateMeta = () => {
+      const opt = presetSel.options[presetSel.selectedIndex];
+      const name = opt ? opt.textContent.trim() : 'LEDs';
+      const br = Number(brightInp?.value ?? 80);
+      const sp = Number(speedInp?.value ?? 5);
+      const manual = manualInp?.checked ? ' · manual lock' : '';
+      const simTag = simEvent ? (' · simulating ' + simEvent) : '';
+      summary.innerHTML = '<b>' + name + '</b> · ' + br + '/255 · speed ' + sp + manual + simTag;
+      const b = String(window.fpvgateBoard || '');
+      boardNote.textContent = b === 'FPVGateC5MKAIO'
+        ? 'C5MK AIO drives 3 × WS2812 on D7 · preview stretches the pattern'
+        : '24-segment live preview · scales to your LED count';
+    };
+
+    let rafId = 0;
+    const renderFrame = ts => {
+      rafId = 0;
+      if (!modal || !modal.classList.contains('active') || active !== 'led') return;
+      const p = Number(presetSel.value || 0);
+      const rawBr = Math.max(0, Math.min(255, Number(brightInp?.value ?? 80))); const br = rawBr === 0 ? 0 : (0.28 + 0.72 * Math.pow(rawBr / 255, 0.6));
+      const sp = Math.max(1, Number(speedInp?.value ?? 5));
+      const t = (ts / 1000) * (0.4 + sp * 0.22);
+
+      // Handle simulated race event overlay (1.5s)
+      let overrideRgb = null;
+      if (simEvent) {
+        const dt = (ts - simStart) / 1000;
+        if (dt > 1.45) {
+          simEvent = null;
+          updateMeta();
+        } else if (simEvent === 'start') {
+          const on = (dt < 0.26) || (dt > 0.42 && dt < 0.72);
+          overrideRgb = on ? [48, 224, 96] : [10, 14, 18];
+        } else if (simEvent === 'stop') {
+          const on = (dt < 0.26) || (dt > 0.42 && dt < 0.72);
+          overrideRgb = on ? [255, 64, 64] : [10, 14, 18];
+        } else if (simEvent === 'lap') {
+          const k = Math.max(0, 1 - dt / 0.55);
+          overrideRgb = [Math.round(255 * k), Math.round(255 * k), Math.round(255 * k)];
+        }
+      }
+
+      const solidRgb = hexToRgb(solidInp?.value || '#c792ea');
+      const fadeRgb = hexToRgb(fadeInp?.value || '#0080ff');
+      const strobeRgb = hexToRgb(strobeInp?.value || '#ffffff');
+      const pilotRgb = hexToRgb($('pilotColor')?.value || '#00d4ff');
+
+      for (let i = 0; i < 24; i++) {
+        let rgb = [18, 22, 30];
+        if (overrideRgb) {
+          rgb = overrideRgb;
+        } else if (p === 1) { rgb = solidRgb; }
+        else if (p === 2) { rgb = hslToRgb((i * 15 + t * 120) % 360, 0.92, 0.52); }
+        else if (p === 3) {
+          const k = 0.22 + 0.78 * (0.5 + 0.5 * Math.sin(t * 2.4));
+          rgb = fadeRgb.map(v => Math.round(v * k));
+        } else if (p === 4) {
+          const f = 0.5 + 0.5 * Math.sin(t * 6.5 + i * 0.9) * Math.cos(t * 3.1 + i * 0.4);
+          rgb = [255, Math.round(40 + 135 * f), Math.round(12 * f)];
+        } else if (p === 5) {
+          const f = 0.5 + 0.5 * Math.sin(t * 2.2 + i * 0.45);
+          rgb = [Math.round(10 + 35 * f), Math.round(95 + 115 * f), Math.round(180 + 75 * f)];
+        } else if (p === 6) {
+          const phase = Math.floor(t * 4.5) % 2;
+          const half = i < 12;
+          rgb = (half === (phase === 0)) ? [255, 32, 32] : [24, 108, 255];
+        } else if (p === 7) {
+          rgb = (Math.floor(t * 7) % 2 === 0) ? strobeRgb : [16, 20, 26];
+        } else if (p === 8) {
+          const head = (t * 14) % 24;
+          const dist = (head - i + 24) % 24;
+          const k = dist < 7 ? Math.pow(1 - dist / 7, 1.8) : 0;
+          rgb = solidRgb.map(v => Math.round(v * k));
+        } else if (p === 9) { rgb = pilotRgb; }
+
+        if (p === 0 && !overrideRgb) {
+          dots[i].style.background = '#141720';
+          dots[i].style.boxShadow = 'inset 0 0 0 1px #ffffff12';
+        } else {
+          const scale = overrideRgb ? 1 : br;
+          const r = Math.round(rgb[0] * scale), g = Math.round(rgb[1] * scale), b = Math.round(rgb[2] * scale);
+          const col = 'rgb(' + r + ',' + g + ',' + b + ')';
+          dots[i].style.background = col;
+          dots[i].style.boxShadow = (r + g + b) > 36 ? ('0 0 8px rgba(' + r + ',' + g + ',' + b + ',0.6)') : 'inset 0 0 0 1px #ffffff12';
+        }
+      }
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
+    const syncAnim = () => {
+      updateMeta();
+      const shouldRun = Boolean(modal && modal.classList.contains('active') && active === 'led');
+      if (shouldRun && !rafId) rafId = requestAnimationFrame(renderFrame);
+      else if (!shouldRun && rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    };
+    [presetSel, speedInp, brightInp, solidInp, fadeInp, strobeInp, manualInp].forEach(el => {
+      if (!el) return;
+      el.addEventListener('input', updateMeta);
+      el.addEventListener('change', updateMeta);
+    });
+    updateMeta();
+    return { sync: syncAnim };
+  }
+
+  function setupDiagnosticsBento(page, sourceDiag) {
+    if (!page || !sourceDiag) return null;
+
+    // Page subtitle matching m1c_refined_diag
+    const h2 = page.querySelector('h2');
+    if (h2 && !page.querySelector('.cfg-page-sub')) {
+      const sub = element('p', 'cfg-page-sub');
+      sub.textContent = 'Health, self-test, receiver monitoring and logs for this gate.';
+      h2.after(sub);
+    }
+
+    const bento = element('div', 'diag-bento');
+    const makeCard = (title, extraCls, pillHtml) => {
+      const c = element('section', 'diag-card' + (extraCls ? ' ' + extraCls : ''));
+      const h = document.createElement('header');
+      const b = document.createElement('b');
+      b.textContent = title;
+      h.append(b);
+      if (pillHtml) {
+        const p = document.createElement('span');
+        p.innerHTML = pillHtml;
+        if (p.firstElementChild) h.append(p.firstElementChild);
+      }
+      c.append(h);
+      return c;
+    };
+    const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    const fmtDur = sec => {
+      sec = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      if (h > 0) return `${h}h ${m}m`;
+      if (m > 0) return `${m}m ${s}s`;
+      return `${s}s`;
+    };
+    const C5_RESET_REASONS = { 1:'Power-on', 3:'Software', 4:'Watchdog', 5:'Deep sleep', 6:'Task WDT', 7:'Int WDT', 8:'Brownout' };
+    const grab = id => sourceDiag.querySelector('#' + id) || $(id);
+
+    const sdRetryBtn = grab('sdMountRetryButton');
+    const sdRetryStatus = grab('sdMountRetryStatus');
+    const sdLogCb = grab('sdLogToggle') || grab('sdLoggingToggle');
+    const sdLogWrap = sdLogCb ? (sdLogCb.closest('.config-item') || sdLogCb.closest('div[style*="display: flex"]') || sdLogCb.closest('.switch')?.parentElement) : null;
+    const downloadLogBtn = grab('downloadLogButton') || grab('downloadLogBtn');
+    const runTestsBtn = grab('runTestsButton') || grab('selfTestButton');
+    const testBuzzerBtn = grab('testBuzzerButton') || grab('testBuzzerBtn');
+    const testBuzzerStatus = grab('testBuzzerStatus');
+    const testLoading = grab('testLoading') || grab('selfTestLoading');
+    const testResults = grab('testResults') || grab('selfTestResults');
+    const runC5Btn = grab('runC5ChecksButton') || grab('runC5ChecksBtn');
+    const c5CheckResults = grab('c5CheckResults') || grab('c5ChecksResults');
+    const debugCb = grab('debugModeToggle');
+    const debugWrap = debugCb ? (debugCb.closest('.config-item') || debugCb.closest('div[style*="display: flex"]') || debugCb.closest('.switch')?.parentElement) : null;
+    const runSpiBtn = grab('runSPITestButton') || grab('spiTestButton');
+    const spiLoading = grab('spiTestLoading');
+    const spiResults = grab('spiTestResults');
+    const monToggleBtn = grab('serialMonitorToggle');
+    const monControlsWrap = monToggleBtn ? monToggleBtn.parentElement : null;
+    const serialMonitor = grab('serialMonitor');
+
+    [runTestsBtn, testBuzzerBtn, runC5Btn, downloadLogBtn, runSpiBtn, sdRetryBtn].forEach(btn => {
+      if (!btn) return;
+      btn.removeAttribute('style');
+    });
+    if (runTestsBtn) {
+      runTestsBtn.classList.add('cfg-primary', 'diag-block-btn');
+      if (!runTestsBtn.textContent.trim().startsWith('▶')) runTestsBtn.textContent = '▶ Run all tests';
+    }
+    if (runC5Btn) runC5Btn.classList.add('cfg-primary');
+    if (downloadLogBtn) {
+      downloadLogBtn.classList.add('diag-block-btn');
+      if (!downloadLogBtn.textContent.trim().startsWith('↓')) downloadLogBtn.textContent = '↓ Download log.txt';
+    }
+    if (sdRetryBtn && !sdRetryBtn.textContent.trim().startsWith('↻')) sdRetryBtn.textContent = '↻ Retry SD mount';
+    if (testBuzzerBtn && !testBuzzerBtn.textContent.trim().startsWith('♪')) testBuzzerBtn.textContent = '♪ Test buzzer';
+    if (sdRetryStatus) { sdRetryStatus.className = 'diag-status-msg'; sdRetryStatus.removeAttribute('style'); }
+    if (testBuzzerStatus) { testBuzzerStatus.className = 'diag-status-msg'; testBuzzerStatus.removeAttribute('style'); }
+    if (monControlsWrap) {
+      monControlsWrap.removeAttribute('style');
+      monControlsWrap.className = 'diag-actions';
+      monControlsWrap.querySelectorAll('button').forEach(b => b.removeAttribute('style'));
+    }
+
+    // Card 1: SD card (matches m1c_refined_diag)
+    const sdCard = makeCard('SD card', 'diag-sd', '<span class="rf-pill" id="diagSdPill"><i class="rf-dot ok"></i>FAT32</span>');
+    const sdMeter = element('div', 'dx-meter');
+    sdMeter.innerHTML = '<i id="diagSdBar" style="width:12%"></i>';
+    const sdTopRow = element('div', 'd2-row');
+    const sdCapTag = element('span', 'rf-pill');
+    sdCapTag.textContent = '≤ 32 GB · FAT32';
+    sdTopRow.append(sdCapTag);
+    if (sdRetryBtn) sdTopRow.append(sdRetryBtn);
+    sdCard.append(sdMeter, sdTopRow);
+    if (sdRetryStatus) sdCard.append(sdRetryStatus);
+    if (sdLogWrap) {
+      sdLogWrap.removeAttribute('style');
+      sdLogWrap.className = 'diag-tog';
+      if (!sdLogWrap.querySelector('label:not(.switch)')) {
+        const info = document.createElement('div');
+        info.innerHTML = '<label for="sdLogToggle">Save log to SD</label><small>Writes runtime events to /log.txt</small>';
+        sdLogWrap.prepend(info);
+      }
+      sdCard.append(sdLogWrap);
+    }
+    if (downloadLogBtn) sdCard.append(downloadLogBtn);
+
+    // Card 2: Self-test with circular SVG progress ring (matches m1c_refined_diag)
+    const stCard = makeCard('Self-test', 'diag-st', '<span class="rf-pill" id="diagStPill">Not run yet</span>');
+    const stRingBox = element('div', 'd2-stb');
+    stRingBox.innerHTML =
+      '<svg class="d2-ring" viewBox="0 0 110 110" aria-hidden="true">' +
+      '<circle cx="55" cy="55" r="44" fill="none" stroke="color-mix(in srgb,var(--cfg-strong) 10%,transparent)" stroke-width="9"/>' +
+      '<circle id="diagStArc" cx="55" cy="55" r="44" fill="none" stroke="var(--cfg-accent)" stroke-width="9" stroke-linecap="round" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 55 55)"/>' +
+      '<text id="diagStCount" x="55" y="54" text-anchor="middle">0</text>' +
+      '<text id="diagStTotal" class="s" x="55" y="70" text-anchor="middle">of 18</text>' +
+      '</svg>' +
+      '<div class="d2-stl"><p id="diagStSummaryLine">18 hardware &amp; software checks · ~3 s.</p><small id="diagStSubLine">Storage, LittleFS, SD, Wi-Fi, radio, audio &amp; LEDs.</small></div>';
+    stCard.append(stRingBox);
+    if (runTestsBtn) stCard.append(runTestsBtn);
+    if (testLoading) { testLoading.removeAttribute('style'); testLoading.style.display = 'none'; testLoading.className = 'c5m-note'; stCard.append(testLoading); }
+    if (testResults) { testResults.removeAttribute('style'); testResults.style.display = 'none'; stCard.append(testResults); }
+
+    // Card 3: S3 System Monitor with 2x3 tiles & real live SVG sparklines (matches m1c_refined_diag)
+    const s3Card = makeCard('S3 System Monitor', 'diag-s3', '<span class="rf-pill" id="diagS3Pill"><i class="rf-dot ok live"></i>Live · 1.5 s</span>');
+    const s3Body = element('div');
+    s3Body.id = 'diagS3Body';
+    s3Body.innerHTML = '<div class="dx-tiles">' +
+      '<div class="dx-tile"><span>Free heap</span><b id="dS3Heap">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3HeapSpark" points=""/></svg><small id="dS3HeapMin">min —</small></div>' +
+      '<div class="dx-tile"><span>PSRAM free</span><b id="dS3Psram">—</b><div class="dx-meter"><i id="dS3PsramBar" style="width:0%"></i></div><small id="dS3PsramSub">of —</small></div>' +
+      '<div class="dx-tile"><span>Largest block</span><b id="dS3Block">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3BlockSpark" points=""/></svg><small>contiguous RAM</small></div>' +
+      '<div class="dx-tile"><span>Active HTTP</span><b id="dS3Req">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3ReqSpark" points=""/></svg><small id="dS3Busy">0 busy refusals</small></div>' +
+      '<div class="dx-tile"><span>RH passes</span><b id="dS3Rh">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3RhSpark" points=""/></svg><small id="dS3RhSub">0 discarded</small></div>' +
+      '<div class="dx-tile"><span>Firmware</span><b id="dS3Ver">—</b><small id="dS3Slot">slot —</small></div>' +
+      '</div>';
+    s3Card.append(s3Body);
+
+    // Card 4: C5 System Monitor (live GET /api/c5/monitor, auto-hidden on RX5808)
+    const c5MonCard = makeCard('C5 System Monitor', 'diag-c5mon', '<span class="rf-pill" id="diagC5MonPill"><i class="rf-dot"></i>Checking</span>');
+    c5MonCard.id = 'diagC5MonCard';
+    const c5MonBody = element('div');
+    c5MonBody.id = 'diagC5MonBody';
+    c5MonBody.innerHTML = '<p class="diag-desc">Loading C5 receiver telemetry…</p>';
+    c5MonCard.append(c5MonBody);
+
+    // Card 5: ESP32-C5 receiver (matches m1c_refined_diag with kv + Run C5 checks + Test buzzer)
+    const c5Card = makeCard('ESP32-C5 receiver', 'diag-c5', '<span class="rf-pill" id="diagC5CheckPill"><i class="rf-dot"></i>Checking</span>');
+    c5Card.id = 'diagC5ChecksCard';
+    const c5Kv = element('dl', 'fg-kv');
+    c5Kv.id = 'diagC5Kv';
+    c5Kv.innerHTML =
+      '<dt>Firmware</dt><dd id="dC5Fw">—</dd>' +
+      '<dt>Factory serial</dt><dd><span id="dC5Serial">—</span><button type="button" class="c5m-copy" id="dC5CopyBtn" hidden>Copy serial</button></dd>' +
+      '<dt>Link</dt><dd>921600 baud</dd>';
+    const c5Btns = element('div', 'diag-actions');
+    if (runC5Btn) c5Btns.append(runC5Btn);
+    if (testBuzzerBtn) c5Btns.append(testBuzzerBtn);
+    c5Card.append(c5Kv, c5Btns);
+    if (testBuzzerStatus) c5Card.append(testBuzzerStatus);
+    if (c5CheckResults) { c5CheckResults.removeAttribute('style'); c5CheckResults.style.display = 'none'; c5Card.append(c5CheckResults); }
+
+    // Card 6: Debug (matches m1c_refined_diag)
+    const dbgCard = makeCard('Debug', 'diag-dbg');
+    if (debugWrap) {
+      debugWrap.removeAttribute('style');
+      debugWrap.className = 'diag-tog';
+      if (!debugWrap.querySelector('label:not(.switch)')) {
+        const info = document.createElement('div');
+        info.innerHTML = '<label for="debugModeToggle">Debug mode</label><small>RSSI graph overlay on the race screen</small>';
+        debugWrap.prepend(info);
+      }
+      dbgCard.append(debugWrap);
+    }
+    const rssiLink = document.createElement('a');
+    rssiLink.href = '/rssi-debug.html'; rssiLink.target = '_blank'; rssiLink.rel = 'noopener';
+    rssiLink.className = 'diag-link-btn';
+    rssiLink.textContent = 'Open RSSI debug page ↗';
+    dbgCard.append(rssiLink);
+
+    // Card 7: RX5808 SPI Mod Test (hidden on C5 builds so C5MK AIO shows clean 3x2 grid!)
+    const spiCard = makeCard('RX5808 SPI Mod Test', 'diag-spi', '<span class="rf-pill" id="diagSpiPill"><i class="rf-dot ok"></i>RX5808</span>');
+    spiCard.id = 'diagSpiCard';
+    const spiDesc = element('p', 'diag-desc');
+    spiDesc.id = 'diagSpiDesc';
+    spiDesc.textContent = 'Sweeps RaceBand frequencies to verify the RX5808 SPI mod.';
+    spiCard.append(spiDesc);
+    if (runSpiBtn) spiCard.append(runSpiBtn);
+    if (spiLoading) { spiLoading.removeAttribute('style'); spiLoading.style.display = 'none'; spiLoading.className = 'c5m-note'; spiCard.append(spiLoading); }
+    if (spiResults) { spiResults.removeAttribute('style'); spiResults.style.display = 'none'; spiCard.append(spiResults); }
+
+    // Card 8: Live Event Monitor (full-width)
+    const monCard = makeCard('Live Event Monitor', 'diag-card-wide diag-log');
+    if (monControlsWrap) {
+      monControlsWrap.className = 'd2-row';
+      monCard.querySelector('header').append(monControlsWrap);
+    }
+    if (serialMonitor) monCard.append(serialMonitor);
+
+    // Preserve any stray controls left in sourceDiag so originalControls invariant always passes
+    const leftovers = [...sourceDiag.querySelectorAll('input,select,textarea,button')];
+    if (leftovers.length) {
+      const extraCard = makeCard('Other tools', '');
+      leftovers.forEach(n => extraCard.append(n));
+      bento.append(extraCard);
+    }
+
+    bento.append(sdCard, stCard, s3Card, c5MonCard, c5Card, dbgCard, spiCard, monCard);
+    page.append(bento);
+
+    // Sparkline rolling buffers
+    const hist = { heap: [], block: [], req: [], rh: [] };
+    const pushHist = (arr, v) => { arr.push(v); if (arr.length > 24) arr.shift(); };
+    const drawSpark = (id, arr) => {
+      const pl = $(id);
+      if (!pl || !arr.length) return;
+      const pts = arr.length === 1 ? [arr[0], arr[0]] : arr;
+      let mn = Math.min(...pts), mx = Math.max(...pts);
+      if (mx === mn) { mn -= 1; mx += 1; }
+      const d = pts.map((v, i) => {
+        const x = ((i / (pts.length - 1)) * 100).toFixed(1);
+        const y = (21 - ((v - mn) / (mx - mn)) * 18).toFixed(1);
+        return x + ',' + y;
+      }).join(' ');
+      pl.setAttribute('points', d);
+    };
+
+    let pollTimer = null, busy = false, lastSerial = '';
+    const copyBtn = $('dC5CopyBtn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        if (!lastSerial) return;
+        const done = () => { copyBtn.textContent = 'Copied'; setTimeout(() => { copyBtn.textContent = 'Copy serial'; }, 1600); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(lastSerial).then(done).catch(() => {});
+      });
+    }
+
+    const boardWiringHtml = () => {
+      const b = String(window.fpvgateBoard || '');
+      if (b === 'FPVGateC5MKAIO') {
+        return '<div class="c5m-wire"><b>FPVGate C5MK AIO</b><div>Internal UART: <code>S3 GPIO4/5</code> ↔ <code>C5 D6/D7</code></div><small>Factory-wired on the PCB. If silent, check Firmware &amp; backup → C5 receiver firmware.</small></div>';
+      }
+      if (b === 'WaveshareS3ETH') {
+        return '<div class="c5m-wire"><b>Waveshare ESP32-S3-ETH</b><div><code>Header 21 (GPIO43 TX)</code> → <code>C5 RX</code> · <code>Header 22 (GPIO44 RX)</code> ← <code>C5 TX</code></div><small>Cross TX→RX and share GND.</small></div>';
+      }
+      return '<div class="c5m-wire"><b>DIY ESP32-S3 + C5</b><div><code>S3 D3 (GPIO4 TX)</code> → <code>C5 RX</code> · <code>S3 D4 (GPIO5 RX)</code> ← <code>C5 TX</code></div><small>Cross TX→RX, power C5 from 5 V / VUSB, and share GND.</small></div>';
+    };
+
+    const renderC5Monitor = d => {
+      const monPill = $('diagC5MonPill');
+      const rxPill = $('diagC5CheckPill');
+      if (!d || d.enabled === false) {
+        c5MonCard.hidden = true;
+        c5Card.hidden = true;
+        spiCard.hidden = false;
+        return;
+      }
+      c5MonCard.hidden = false;
+      c5Card.hidden = false;
+      spiCard.hidden = true;
+      const online = Boolean(d.online);
+      const h = d.health || {};
+      const link = d.link || {};
+      if (monPill) {
+        monPill.innerHTML = online
+          ? (h.supported ? '<i class="rf-dot ok"></i>OK' : '<i class="rf-dot warn"></i>1.3.0')
+          : '<i class="rf-dot bad"></i>Offline';
+      }
+      if (rxPill && !rxPill.dataset.checked) {
+        rxPill.innerHTML = online ? '<i class="rf-dot ok"></i>Connected' : '<i class="rf-dot bad"></i>Offline';
+      }
+      const fwShort = (d.version || '—') + (d.board ? '+' + d.board : '');
+      const fwParens = (d.version || '—') + (d.board ? ' (' + d.board + ')' : '');
+      const serial = d.serial || '';
+      lastSerial = serial;
+      const fwEl = $('dC5Fw'); if (fwEl) fwEl.textContent = fwParens;
+      const serEl = $('dC5Serial'); if (serEl) serEl.textContent = serial || '—';
+      if (copyBtn) copyBtn.hidden = !serial;
+
+      const hb = d.heartbeatAgeMs != null ? (d.heartbeatAgeMs / 1000).toFixed(1) + 's' : '—';
+      let html = '<dl class="c5m-id">' +
+        '<div><dt>Firmware</dt><dd>' + escHtml(fwShort) + '</dd></div>' +
+        '<div><dt>Factory serial</dt><dd>' + escHtml(serial || '—') + '</dd></div>' +
+        '<div><dt>Heartbeat</dt><dd>' + escHtml(hb) + '</dd></div></dl>';
+
+      if (!online) {
+        html += '<p class="c5m-note">No heartbeat from the C5 receiver.</p>' + boardWiringHtml();
+      } else {
+        const rssiArr = Array.isArray(d.rssi) ? d.rssi.slice(0, 8) : [];
+        const rssiHtml = rssiArr.length
+          ? '<div class="c5m-rssi"><span class="c5m-lab">Live pilot RSSI</span><div class="c5m-bars">' +
+            rssiArr.map((v, i) => {
+              const val = Number(v) || 0;
+              const pct = Math.min(100, Math.round((val / 255) * 100));
+              return '<div class="c5m-slot' + (val ? '' : ' off') + '" title="Slot ' + (i+1) + ' · RSSI ' + val + '"><div class="c5m-bw"><i style="height:' + pct + '%"></i></div><b>' + (val || '—') + '</b><small>' + (i+1) + '</small></div>';
+            }).join('') + '</div></div>'
+          : '';
+        const uartTxt = `${((link.acceptedSamples||0)/1000).toFixed(1)}k samples · ${link.badCrcs||0} CRC · ${link.sampleSequenceGaps||0} gaps · ${link.sampleQueueDrops||0} drops`;
+        if (h.supported) {
+          const freeKB = Math.round((h.freeHeap || 0) / 1024);
+          const minKB = Math.round((h.minFreeHeap || 0) / 1024);
+          const blkKB = Math.round((h.largestBlock || 0) / 1024);
+          const heapPct = Math.min(100, Math.round((freeKB / 272) * 100));
+          const resetLbl = C5_RESET_REASONS[h.resetReason] || ('Code ' + (h.resetReason ?? '—'));
+          const tempStr = h.tempC != null ? Number(h.tempC).toFixed(1) + ' °C' : '—';
+          const rfTxt = `${Number(h.cycles||0).toLocaleString('en-US')} cycles · ${h.abortedCycles||0} aborted · ${h.radioTimeouts||0} timeouts`;
+          html += '<div class="dx-tiles">' +
+            '<div class="dx-tile"><span>C5 temp</span><b>' + escHtml(tempStr) + '</b></div>' +
+            '<div class="dx-tile"><span>Uptime &amp; reset</span><b>' + escHtml(fmtDur(h.uptimeSec)) + ' · ' + escHtml(resetLbl) + '</b></div>' +
+            '<div class="dx-tile dx-tile-wide"><span>C5 heap</span><b>' + freeKB + ' KB free</b><div class="dx-meter"><i style="width:' + heapPct + '%"></i></div><small>min ' + minKB + ' KB · largest block ' + blkKB + ' KB</small></div>' +
+            '</div>' +
+            '<dl class="c5m-rows"><div><dt>RF sweeps</dt><dd>' + escHtml(rfTxt) + '</dd></div>' +
+            '<div><dt>UART link</dt><dd>' + escHtml(uartTxt) + '</dd></div></dl>' + rssiHtml;
+        } else {
+          html += '<p class="c5m-note">Update C5 receiver firmware to C5MK 1.3.1+ for on-chip temperature, heap &amp; RF diagnostics.</p>' +
+            '<dl class="c5m-rows"><div><dt>UART link</dt><dd>' + escHtml(uartTxt) + '</dd></div></dl>' + rssiHtml;
+        }
+      }
+      c5MonBody.innerHTML = html;
+    };
+
+    const pollOnce = async () => {
+      if (busy || !modal || !modal.classList.contains('active') || active !== 'diagnostics') return;
+      busy = true;
+      try {
+        const isC5 = Number($('receiverRadio')?.value) === 2;
+        c5MonCard.hidden = !isC5;
+        c5Card.hidden = !isC5;
+        spiCard.hidden = isC5;
+
+        const sysP = fetch('/api/system/info', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
+        const c5P = isC5 ? fetch('/api/c5/monitor', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null);
+        const [sys, c5m] = await Promise.all([sysP, c5P]);
+        if (sys) {
+          if (sys.board) window.fpvgateBoard = sys.board;
+          const heapKB = Math.round((sys.heapFree || 0) / 1024);
+          const lowKB = Math.round((sys.heapLow || 0) / 1024);
+          const blkKB = Math.round((sys.heapLargest || 0) / 1024);
+          const psramMB = ((sys.psramFree || 0) / 1048576).toFixed(2);
+          const psramTotMB = ((sys.psramSize || 0) / 1048576).toFixed(1);
+          const psramPct = sys.psramSize ? (sys.psramFree / sys.psramSize) * 100 : 0;
+          const reqNow = Number(sys.requestsNow || 0);
+          const rhSent = Number(sys.rhPasses?.sent || 0);
+          const rhDisc = Number(sys.rhPasses?.discarded || 0);
+
+          pushHist(hist.heap, heapKB);
+          pushHist(hist.block, blkKB);
+          pushHist(hist.req, reqNow);
+          pushHist(hist.rh, rhSent);
+
+          const setT = (id, v) => { const n = $(id); if (n) n.textContent = v; };
+          setT('dS3Heap', heapKB + ' KB');
+          setT('dS3HeapMin', 'min ' + lowKB + ' KB');
+          drawSpark('dS3HeapSpark', hist.heap);
+
+          setT('dS3Psram', sys.psramSize ? (psramMB + ' MB') : 'None');
+          setT('dS3PsramSub', sys.psramSize ? ('of ' + psramTotMB + ' MB') : 'not fitted');
+          const pb = $('dS3PsramBar'); if (pb) pb.style.width = Math.min(100, Math.round(psramPct)) + '%';
+
+          setT('dS3Block', blkKB + ' KB');
+          drawSpark('dS3BlockSpark', hist.block);
+
+          setT('dS3Req', String(reqNow));
+          setT('dS3Busy', (sys.busyRefusals || 0) + ' busy refusals');
+          drawSpark('dS3ReqSpark', hist.req);
+
+          setT('dS3Rh', String(rhSent));
+          setT('dS3RhSub', rhDisc + ' discarded');
+          drawSpark('dS3RhSpark', hist.rh);
+
+          setT('dS3Ver', sys.version || '—');
+          setT('dS3Slot', (sys.app ? (sys.app.running + ' · ' + Math.round((sys.app.used||0)/1024) + ' KB') : (sys.board || '')));
+        }
+        if (isC5 && c5m) renderC5Monitor(c5m);
+      } finally {
+        busy = false;
+      }
+    };
+
+    return {
+      sync() {
+        const shouldPoll = Boolean(modal && modal.classList.contains('active') && active === 'diagnostics');
+        if (shouldPoll && !pollTimer) {
+          pollOnce();
+          pollTimer = setInterval(pollOnce, 1500);
+        } else if (!shouldPoll && pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+    };
+  }
+
   function initialise() {
     modal=$('settingsModal');if(!modal||modal.dataset.redesigned)return;
     const originalControls=[...modal.querySelectorAll('input,select,textarea,button')];
@@ -476,7 +1138,7 @@ const SettingsUI = (() => {
     add(pages.maintenance,'Gate firmware','firmware',gateFirmware);
     c5Group=add(pages.maintenance,'C5 receiver firmware','c5Firmware',[c5]);
     add(pages.maintenance,'Configuration backup','backup',backup);
-    add(pages.diagnostics,'Diagnostics','diagnostics',contents(source.diagnostics));
+    diagMonitorApi = setupDiagnosticsBento(pages.diagnostics, source.diagnostics);
 
     const nav=element('nav','settings-nav');nav.setAttribute('aria-label',tr('categories','Configuration categories'));
     let last='';sections.forEach(([id,key,label,navGroup])=>{
@@ -497,15 +1159,16 @@ const SettingsUI = (() => {
     modal.dataset.redesigned='true';
     if(!originalControls.every(n=>modal.contains(n)))throw new Error('Configuration restructuring lost an original control');
     setupVoice();enhanceRows(modal);
+    ledPreviewApi = setupLedPreview(pages.led);
     ['maxLaps','minLap','novaStepMax','batteryVoltageDivider','lowBatteryAlarmPerCell'].forEach(numeric);
     proxy('maxHeatTime',30,'s');proxy('novaKalmanQ',.01,'');proxy('novaEmaAlpha',.01,'');
     const legacySwitch=switchSettingsSection;
-    switchSettingsSection=function(event,id){const resolved=aliases[id]||id;legacySwitch(event,resolved);active=resolved;categorySelect.value=resolved;nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.settingsSection===resolved;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});content.scrollTop=0;const heading=$('settings-'+resolved)?.querySelector('h2');if(event||document.activeElement===categorySelect)heading?.focus({preventScroll:true});sync();syncTuning();};
+    switchSettingsSection=function(event,id){const resolved=aliases[id]||id;legacySwitch(event,resolved);active=resolved;categorySelect.value=resolved;nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.settingsSection===resolved;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});content.scrollTop=0;const heading=$('settings-'+resolved)?.querySelector('h2');if(event||document.activeElement===categorySelect)heading?.focus({preventScroll:true});sync();syncTuning();ledPreviewApi?.sync();diagMonitorApi?.sync();};
     const trigger=$('nav-link-config');
     if(trigger){trigger.tabIndex=0;trigger.setAttribute('role','button');trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls','settingsModal');trigger.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openSettingsModal();}});}
     const legacyOpen=openSettingsModal,legacyClose=closeSettingsModal;
-    openSettingsModal=function(){previousFocus=document.activeElement;document.documentElement.classList.add('configuration-open');legacyOpen();theme();sync();switchSettingsSection(null,active);syncTuning();if(typeof refreshEthernetLiveStatus==='function')refreshEthernetLiveStatus();document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=true);close.focus();};
-    closeSettingsModal=function(){legacyClose();syncTuning();document.documentElement.classList.remove('configuration-open');document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=false);previousFocus?.focus?.();};
+    openSettingsModal=function(){previousFocus=document.activeElement;document.documentElement.classList.add('configuration-open');legacyOpen();theme();sync();switchSettingsSection(null,active);syncTuning();ledPreviewApi?.sync();diagMonitorApi?.sync();if(typeof refreshEthernetLiveStatus==='function')refreshEthernetLiveStatus();document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=true);close.focus();};
+    closeSettingsModal=function(){legacyClose();syncTuning();ledPreviewApi?.sync();diagMonitorApi?.sync();document.documentElement.classList.remove('configuration-open');document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=false);previousFocus?.focus?.();};
     const legacySave=saveConfig;
     saveConfig=async function(...args){
       if(modal.classList.contains('active')&&!valid())throw new Error(tr('invalid','Check the highlighted settings.'));
