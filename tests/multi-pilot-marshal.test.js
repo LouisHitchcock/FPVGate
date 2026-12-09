@@ -89,7 +89,7 @@ test('saving graph edits posts all eight pilots and leaves other results intact'
     pilots: Array.from({length: 8}, (_, slot) => ({slot, lapTimes: [1000, 2000 + slot]}))
   };
   const fetch = jest.fn().mockResolvedValue({ json: async () => ({status:'OK'}) });
-  const functions = ['saveRaceChanges', 'marshalStorePilot', 'absPassesToSegments', 'assertSaved'];
+  const functions = ['saveRaceChanges', 'marshalStorePilot', 'absPassesToSegments', 'segmentsToAbsPasses', 'countedLapTimes', 'assertSaved'];
   const save = new Function('document', 'marshalState', 'fetch', 'URLSearchParams', `
     const alert = () => {}, i18n = {t: k => k}, closeMarshalModal = () => {},
       loadRaceHistory = () => Promise.resolve(), refreshRaceHistoryViews = () => {};

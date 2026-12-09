@@ -1007,7 +1007,7 @@ function c5ColorInt(hex) {
 }
 
 function c5RaceReset(active) {
-  c5Race = { active: !!active, racers: active ? c5RacePilotsNow() : [], laps: {}, finished: {}, pilotStats: {}, practiceMode: !!(typeof practiceMode !== "undefined" && practiceMode), practiceUnsaved: false };
+  c5Race = { active: !!active, racers: active ? c5RacePilotsNow() : [], laps: {}, raw: {}, finished: {}, pilotStats: {}, practiceMode: !!(typeof practiceMode !== "undefined" && practiceMode), practiceUnsaved: false };
 }
 
 function c5HasRaceLaps() {
@@ -1064,6 +1064,12 @@ function c5RaceResync() {
       for (const p of d.pilots || []) {
         if (!((d.racers >> p.slot) & 1)) continue;
         c5Race.laps[p.slot] = (p.laps || []).map((ms) => ms / 1000);
+        // laps count; rawLaps/discarded (only sent once a lap is discarded)
+        // are every pass, for showing the discarded ones in the table.
+        if (!c5Race.raw) c5Race.raw = {};
+        if (Array.isArray(p.rawLaps) && Array.isArray(p.discarded) && p.discarded.length) {
+          c5Race.raw[p.slot] = { laps: p.rawLaps.map(Number), discarded: new Set(p.discarded.map(Number)) };
+        } else delete c5Race.raw[p.slot];
         c5Race.pilotStats[p.slot] = {
           totalLaps: Number(p.totalLaps) || (p.laps ? p.laps.length : 0),
           bestLapMs: Number(p.bestLapMs) || 0,
@@ -1226,8 +1232,11 @@ function handleC5RaceLap(d) {
   const racer = c5Race.racers.find((r) => r.slot === +d.pilot);
   if (!racer) return;   // Race switched on after the start
   const laps = c5Race.laps[racer.slot] || (c5Race.laps[racer.slot] = []);
-  const idx = +d.lap;
-  const lapSec = d.lapTimeMs / 1000;
+  // The lap as it counts: discarded laps drop out of the numbering and their
+  // time folds into this one (older firmware sends only lap/lapTimeMs).
+  const idx = d.countedLap != null ? +d.countedLap : +d.lap;
+  const lapMs = d.countedMs != null ? +d.countedMs : +d.lapTimeMs;
+  const lapSec = lapMs / 1000;
   const inPractice = !!(c5Race.practiceMode || (typeof practiceMode !== "undefined" && practiceMode));
   if (inPractice && idx >= 64) {
     // Ring-buffer wrap: keep Gate 1 at [0], roll latest 63 laps in [1..63].
@@ -1246,8 +1255,10 @@ function handleC5RaceLap(d) {
   if (!c5Race.pilotStats) c5Race.pilotStats = {};
   const st = c5Race.pilotStats[racer.slot] || (c5Race.pilotStats[racer.slot] = { totalLaps: 0, bestLapMs: 0, best3Ms: 0 });
   if (idx + 1 > st.totalLaps) st.totalLaps = idx + 1;
-  if (idx > 0 && (!st.bestLapMs || d.lapTimeMs < st.bestLapMs)) st.bestLapMs = d.lapTimeMs;
+  if (idx > 0 && (!st.bestLapMs || lapMs < st.bestLapMs)) st.bestLapMs = lapMs;
   renderUnifiedRaceView();
+  // With discards the table also shows every pass; fetch them again.
+  if (c5Race.raw && c5Race.raw[racer.slot]) c5RaceResync();
   updateAnalysisSectionVisibility();
   updateRaceLeader(racer.color);
   announceC5RaceLap(racer, idx, lapSec);
@@ -1267,51 +1278,40 @@ function handleC5RaceLap(d) {
   }
 }
 
-// A missed pass, added by hand: the gate times it now and sends it back as
-// a normal "c5Lap" event, so the tables, callouts and saved race all see it.
-function deleteC5LiveLap(slot, idx, button) {
-  if (!raceRunning) return;
-  const laps = c5Race.laps[slot] || [];
-  const label = idx === 0 ? "Gate 1" : `Lap ${idx}`;
-  const isMiddle = idx > 0 && idx + 1 < laps.length;
-  const stEl = document.getElementById("raceLiveStatus");
-  if (button && button.dataset.armed !== "1") {
-    document.querySelectorAll(".live-lap-del.armed").forEach((b) => {
-      if (b !== button) { b.dataset.armed = "0"; b.classList.remove("armed"); b.textContent = "×"; }
-    });
-    button.dataset.armed = "1";
-    button.classList.add("armed");
-    button.textContent = isMiddle ? "Merge?" : "Delete?";
-    button.title = isMiddle
-      ? `Click again to delete ${label} and merge into Lap ${idx + 1}`
-      : `Click again to delete ${label}`;
-    if (button._armTimer) clearTimeout(button._armTimer);
-    button._armTimer = setTimeout(() => {
-      if (button.dataset.armed === "1") {
-        button.dataset.armed = "0";
-        button.classList.remove("armed");
-        button.textContent = "×";
-      }
-    }, 3500);
-    return;
-  }
-  if (button) {
-    if (button._armTimer) clearTimeout(button._armTimer);
-    button.disabled = true;
-    button.textContent = "…";
-  }
-  fetch(`/api/c5/deleteLap?pilot=${encodeURIComponent(slot)}&index=${encodeURIComponent(idx)}&merge=${isMiddle ? 1 : 0}`, { method: "POST" })
-    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return c5RaceResync(); })
-    .then(() => {
-      if (stEl) stEl.textContent = isMiddle ? `Deleted ${label} (merged into Lap ${idx + 1})` : `Deleted ${label}`;
-    })
-    .catch(err => {
-      console.error("[C5] deleteLap failed:", err);
-      if (stEl) stEl.textContent = "Delete failed";
-      if (button) { button.disabled = false; button.dataset.armed = "0"; button.classList.remove("armed"); button.textContent = "×"; }
-    });
+// For the live table: which recorded pass each counted lap is, the
+// discarded passes folded into it, and any discarded after the last one.
+function c5LapMap(slot) {
+  const raw = c5Race.raw && c5Race.raw[slot];
+  if (!raw) return { rawOf: (c) => c, folded: () => [], trailing: [] };
+  const rawOf = [], folded = [];
+  let pending = [];
+  raw.laps.forEach((ms, k) => {
+    if (raw.discarded.has(k)) { pending.push({ k, ms }); return; }
+    rawOf.push(k);
+    folded.push(pending);
+    pending = [];
+  });
+  return { rawOf: (c) => (rawOf[c] ?? c), folded: (c) => folded[c] || [], trailing: pending };
 }
 
+// Mark a lap false, as RotorHazard does: it stays recorded and can be
+// restored, but stops counting and its time folds into the next lap.
+function discardC5LiveLap(slot, rawIdx, discard, button) {
+  if (!raceRunning) return;
+  if (button) button.disabled = true;
+  const stEl = document.getElementById("raceLiveStatus");
+  fetch(`/api/c5/discardLap?pilot=${encodeURIComponent(slot)}&index=${encodeURIComponent(rawIdx)}&discard=${discard ? 1 : 0}`, { method: "POST" })
+    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return c5RaceResync(); })
+    .then(() => {
+      const racer = c5Race.racers.find((r) => r.slot === slot);
+      if (stEl) stEl.textContent = `${discard ? "Discarded" : "Restored"} a lap for ${racer ? racer.label : `Pilot ${slot + 1}`}`;
+    })
+    .catch((err) => {
+      console.error("[C5] discardLap failed:", err);
+      if (stEl) stEl.textContent = discard ? "Discard failed" : "Restore failed";
+      if (button) button.disabled = false;
+    });
+}
 
 function addC5ManualLap(slot, button) {
   if (button) button.disabled = true;
@@ -1508,11 +1508,20 @@ function renderMultiPilotRaceView() {
     });
   }
   
+  // C5 racers' discarded passes, and a row for any after their last lap.
+  const slotOf = (pilot) => (pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1);
+  const lapMaps = {};
+  for (const pilot of pilots) if (slotOf(pilot) >= 0) lapMaps[pilot.id] = c5LapMap(slotOf(pilot));
+  const discardedHtml = (slot, passes) => passes.map((f) => `<div class="lap-discarded" title="Discarded: recorded, but not counted">
+      <s>${(f.ms / 1000).toFixed(3)}s</s>${raceRunning ? `<button type="button" class="lap-restore-btn" onclick="event.stopPropagation(); discardC5LiveLap(${slot}, ${f.k}, false, this)" ondblclick="event.stopPropagation()">Restore</button>` : ""}
+    </div>`).join("");
+
   // Find max laps across all pilots
   let maxLapCount = 0;
   for (const pilot of pilots) {
-    if (pilot.lapTimes.length > maxLapCount) {
-      maxLapCount = pilot.lapTimes.length;
+    const rows = pilot.lapTimes.length + (lapMaps[pilot.id]?.trailing.length ? 1 : 0);
+    if (rows > maxLapCount) {
+      maxLapCount = rows;
     }
   }
 
@@ -1620,16 +1629,24 @@ function renderMultiPilotRaceView() {
           gapHtml = `<div class="lap-gap ${gapClass}">${diff > 0 ? '+' : ''}${diff}s</div>`;
         }
         
-        const c5Slot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
+        const c5Slot = slotOf(pilot);
         const cellDbl = (c5Slot >= 0 && raceRunning)
           ? ` ondblclick="openLiveMarshalEditor(${c5Slot})" title="Double-click to open live RSSI marshal editor"`
           : '';
+        const map = lapMaps[pilot.id];
+        const lapName = lapIdx === 0 ? "Gate 1" : `Lap ${lapIdx}`;
+        const discardBtn = (map && raceRunning)
+          ? `<button type="button" class="lap-discard-btn" onclick="event.stopPropagation(); discardC5LiveLap(${c5Slot}, ${map.rawOf(lapIdx)}, true, this)" ondblclick="event.stopPropagation()" title="Discard ${lapName}: it stays recorded but stops counting" aria-label="Discard ${lapName}">✕</button>`
+          : '';
         bodyHtml += `
           <td class="pilot-lap${isFastest ? ' fastest' : ''}" style="border-left: 3px solid ${colorHex};"${cellDbl}>
-            <div class="lap-time">${lapTime.toFixed(3)}s</div>
+            <div class="lap-time"><span>${lapTime.toFixed(3)}s</span>${discardBtn}</div>
             ${gapHtml}
+            ${map ? discardedHtml(c5Slot, map.folded(lapIdx)) : ''}
           </td>
         `;
+      } else if (lapIdx === pilot.lapTimes.length && lapMaps[pilot.id]?.trailing.length) {
+        bodyHtml += `<td class="pilot-lap" style="border-left: 3px solid ${colorHex};">${discardedHtml(slotOf(pilot), lapMaps[pilot.id].trailing)}</td>`;
       } else {
         bodyHtml += `<td class="pilot-lap" style="border-left: 3px solid ${colorHex}; opacity: 0.3;">-</td>`;
       }
@@ -7222,17 +7239,37 @@ function renderHistoryConsistencyChart() {
 }
 
 // Render multi-pilot race history with side-by-side lap table
+// For lap tables: the discarded passes folded into each counted lap (their
+// own split times) and any after the last counted lap.
+function discardedByLap(lapTimes, discardedPasses) {
+  const { lapTimes: raw, discardedPasses: off } = withDiscardedPasses(lapTimes, discardedPasses);
+  const offSet = new Set(off), folded = [];
+  let pending = [], at = 0;
+  for (const ms of raw) {
+    at += ms;
+    if (offSet.has(at)) { pending.push(ms); continue; }
+    folded.push(pending);
+    pending = [];
+  }
+  return { folded: (i) => folded[i] || [], trailing: pending, count: off.length };
+}
+
+function discardedNoteHtml(splits) {
+  return splits.map((ms) => `<div class="lap-discarded" title="Discarded: recorded, but not counted"><s>${(ms / 1000).toFixed(2)}s</s></div>`).join("");
+}
+
 function renderMultiPilotDetailHistory() {
   if (!currentDetailRace || !currentDetailRace.pilots) return;
   
   const pilots = currentDetailRace.pilots;
+  const discards = pilots.map((p) => discardedByLap(p.lapTimes, p.discardedPasses));
   
   // Find max laps across all pilots
   let maxLapCount = 0;
-  for (const pilot of pilots) {
-    const lapCount = pilot.lapTimes ? pilot.lapTimes.length : 0;
+  pilots.forEach((pilot, pIdx) => {
+    const lapCount = (pilot.lapTimes ? pilot.lapTimes.length : 0) + (discards[pIdx].trailing.length ? 1 : 0);
     if (lapCount > maxLapCount) maxLapCount = lapCount;
-  }
+  });
   
   // Find fastest lap for each pilot (excluding gate 1)
   const fastestLaps = {};
@@ -7273,7 +7310,9 @@ function renderMultiPilotDetailHistory() {
       if (lapIdx < laps.length) {
         const lapTime = (laps[lapIdx] / 1000).toFixed(2);
         const style = isFastest ? 'background-color: rgba(243, 156, 18, 0.3); font-weight: bold;' : '';
-        html += `<td style="${style}">${lapTime}s</td>`;
+        html += `<td style="${style}">${lapTime}s${discardedNoteHtml(discards[pIdx].folded(lapIdx))}</td>`;
+      } else if (lapIdx === laps.length && discards[pIdx].trailing.length) {
+        html += `<td>${discardedNoteHtml(discards[pIdx].trailing)}</td>`;
       } else {
         html += '<td style="color: var(--secondary-color);">-</td>';
       }
@@ -7294,6 +7333,7 @@ function renderMultiPilotDetailHistory() {
         <div style="font-weight: bold; margin-bottom: 8px;">${pilot.name || i18n.t("history.unknown_pilot")}${pilot.isLocal ? ' *' : ''}</div>
         <div style="font-size: 13px; color: var(--secondary-color);">${i18n.t("history.fastest_label")} <strong style="color: var(--primary-color);">${fastest}s</strong></div>
         <div style="font-size: 13px; color: var(--secondary-color);">${i18n.t("history.total_label")} <strong>${totalTime}s</strong></div>
+        ${discards[pilots.indexOf(pilot)].count ? `<div style="font-size: 12px; color: var(--secondary-color);">${discards[pilots.indexOf(pilot)].count} discarded</div>` : ""}
       </div>
     `;
   }
@@ -7440,16 +7480,22 @@ let marshalState = null;
 
 function marshalStorePilot() {
   if (!marshalState || !marshalState.pilots.length) return true;
-  let laps;
-  if (marshalState.hasHistory) laps = absPassesToSegments(marshalState.absPasses);
-  else {
+  let laps, discardedPasses;
+  if (marshalState.hasHistory) {
+    laps = absPassesToSegments(marshalState.absPasses);
+    const off = marshalState.discarded || new Set();
+    discardedPasses = marshalState.absPasses.filter((t) => off.has(t)).sort((a, b) => a - b);
+  } else {
     const rows = readLapEditInputs();
     rows.forEach(row => row.input.classList.toggle("is-invalid", !row.valid));
     if (rows.some(row => !row.valid)) return false;
     laps = rows.map(row => row.ms);
+    const flags = marshalState.editDiscarded || [];
+    discardedPasses = segmentsToAbsPasses(laps).filter((_, i) => flags[i]);
   }
   const p = marshalState.pilots[marshalState.pilotIndex];
   p.lapTimes = laps;
+  p.discardedPasses = discardedPasses;
   p.enter = marshalState.enter;
   p.exit = marshalState.exit;
   return true;
@@ -7463,6 +7509,8 @@ function marshalSwitchPilot(index, initial = false) {
   const p = s.pilots[index];
   s.absPasses = segmentsToAbsPasses(p.lapTimes || []);
   s.editLaps = (p.lapTimes || []).slice();
+  s.discarded = new Set(p.discardedPasses || []);
+  s.editDiscarded = s.absPasses.map((t) => s.discarded.has(t));
   s.enter = p.enter ?? 120;
   s.exit = p.exit ?? 100;
   s.selected = [];
@@ -7485,7 +7533,10 @@ function renderMarshalPilotList() {
   const s = marshalState, host = document.getElementById("marshalPilotList");
   if (!s || !host) return;
   host.innerHTML = s.pilots.map((p, i) => {
-    const laps = i === s.pilotIndex && s.hasHistory ? absPassesToSegments(s.absPasses) : (p.lapTimes || []);
+    // Counted laps: discarded passes fold into the lap after them.
+    const laps = i === s.pilotIndex && s.hasHistory
+      ? countedLapTimes(absPassesToSegments(s.absPasses), s.absPasses.filter((t) => s.discarded && s.discarded.has(t)))
+      : countedLapTimes(p.lapTimes || [], p.discardedPasses);
     const valid = laps.slice(1).filter(t => t > 0);
     const best = valid.length ? (Math.min(...valid) / 1000).toFixed(2) + "s" : "--";
     const color = "#" + ((Number(p.color) || 0) >>> 0 & 0xffffff).toString(16).padStart(6, "0");
@@ -7535,6 +7586,41 @@ function absPassesToSegments(absPasses) {
     prev = sorted[i];
   }
   return segs;
+}
+
+// Saved laps count; a discarded pass is kept beside them as its time from
+// the start (RotorHazard's discard). The editor works on every pass.
+function withDiscardedPasses(lapTimes, discardedPasses) {
+  const counted = segmentsToAbsPasses(lapTimes || []);
+  const taken = new Set(counted);
+  const off = [...new Set((discardedPasses || []).map(Number))]
+    .filter((t) => Number.isFinite(t) && t > 0 && !taken.has(t))
+    .sort((a, b) => a - b);
+  return { lapTimes: absPassesToSegments([...counted, ...off]), discardedPasses: off };
+}
+
+// Every pass's laps back to the laps that count: a discarded pass drops out
+// and its time folds into the next counted lap.
+function countedLapTimes(rawLaps, discardedPasses) {
+  const off = new Set(discardedPasses || []);
+  const out = [];
+  let prev = 0;
+  for (const t of segmentsToAbsPasses(rawLaps || [])) {
+    if (off.has(t)) continue;
+    out.push(t - prev);
+    prev = t;
+  }
+  return out;
+}
+
+function marshalIsDiscarded(i) {
+  return !!(marshalState && marshalState.discarded && marshalState.discarded.has(marshalState.absPasses[i]));
+}
+
+// Discard only applies to timed pilots (C5 races); older single races keep
+// their plain lap list.
+function marshalCanDiscard() {
+  return !!(marshalState && marshalState.pilots && marshalState.pilots.length);
 }
 
 function marshalNormalizeSelection() {
@@ -7672,14 +7758,24 @@ function setMarshalGraphVisible(visible) {
 function renderLapEditList() {
   const container = document.getElementById("marshalLapEditList");
   if (!container || !marshalState) return;
+  const canDiscard = marshalCanDiscard();
+  const flags = marshalState.editDiscarded || (marshalState.editDiscarded = []);
+  let counted = 0;
   container.innerHTML = marshalState.editLaps
     .map((ms, i) => {
-      const label = i === 0 ? i18n.t("race.gate1") : i18n.t("race.lap_counter", { n: i });
+      const off = canDiscard && !!flags[i];
+      const label = off ? (i18n.t("history.marshal_discarded") || "Discarded")
+        : counted === 0 ? i18n.t("race.gate1") : i18n.t("race.lap_counter", { n: counted });
+      if (!off) counted++;
+      const toggle = canDiscard
+        ? `<button type="button" class="marshal-btn" onclick="toggleLapDiscardInEditor(${i})" title="${off ? "Count this lap again" : "Keep this lap but stop it counting"}">${off ? (i18n.t("history.edit_lap_restore") || "Restore") : (i18n.t("history.edit_lap_discard") || "Discard")}</button>`
+        : "";
       return `
-      <div class="marshal-lap-edit-row${i === 0 ? " is-gate" : ""}">
+      <div class="marshal-lap-edit-row${!off && counted === 1 ? " is-gate" : ""}${off ? " is-discarded" : ""}">
         <span class="marshal-lap-edit-label">${label}</span>
         <input type="number" step="0.001" min="0" value="${(ms / 1000).toFixed(3)}" data-lap-index="${i}" aria-label="${label} ${i18n.t("history.marshal_time_aria")}" />
         <span>s</span>
+        ${toggle}
         ${marshalState.editLaps.length > 1 ? `<button type="button" class="marshal-btn" onclick="mergeLapInEditor(${i})" title="${i18n.t(i === marshalState.editLaps.length - 1 ? "history.edit_lap_merge_previous" : "history.edit_lap_merge_next")}">${i18n.t("history.edit_lap_merge")}</button>` : ""}
         <button type="button" class="marshal-btn marshal-btn-danger" onclick="deleteLapFromEditor(${i})" title="${i18n.t("history.delete")}">&times;</button>
       </div>`;
@@ -7712,6 +7808,8 @@ function addLapToEditor() {
   const laps = marshalState.editLaps;
   const average = laps.length ? Math.round(laps.reduce((a, b) => a + b, 0) / laps.length) : 10000;
   laps.push(average);
+  if (marshalState.editDiscarded) marshalState.editDiscarded.length = laps.length - 1;
+  if (marshalState.editDiscarded) marshalState.editDiscarded.push(false);
   renderLapEditList();
   const container = document.getElementById("marshalLapEditList");
   if (container) container.scrollTop = container.scrollHeight;
@@ -7726,6 +7824,15 @@ function deleteLapFromEditor(index) {
   if (!confirm(i18n.t("history.edit_lap_delete_confirm"))) return;
   syncLapEditState();
   marshalState.editLaps.splice(index, 1);
+  if (marshalState.editDiscarded) marshalState.editDiscarded.splice(index, 1);
+  renderLapEditList();
+}
+
+function toggleLapDiscardInEditor(index) {
+  if (!marshalState || !marshalCanDiscard()) return;
+  syncLapEditState();
+  const flags = marshalState.editDiscarded || (marshalState.editDiscarded = []);
+  flags[index] = !flags[index];
   renderLapEditList();
 }
 
@@ -7741,6 +7848,7 @@ function mergeLapInEditor(index) {
   const into = index < laps.length - 1 ? index + 1 : index - 1;
   laps[into] += laps[index];
   laps.splice(index, 1);
+  if (marshalState.editDiscarded) marshalState.editDiscarded.splice(index, 1);
   renderLapEditList();
 }
 
@@ -7761,9 +7869,11 @@ function openRaceEditor(index) {
   marshalState = {
     index,
     race,
-    pilots: (race.pilots || []).map(p => ({ ...p, lapTimes: (p.lapTimes || []).slice() })),
+    pilots: (race.pilots || []).map(p => ({ ...p, ...withDiscardedPasses(p.lapTimes, p.discardedPasses) })),
     pilotIndex: 0,
     hasHistory,
+    discarded: new Set(),
+    editDiscarded: [],
     // A copy, so closing without saving leaves raceHistoryData untouched.
     editLaps: (race.lapTimes || []).slice(),
     raceTimestamp: race.timestamp,
@@ -7880,6 +7990,19 @@ function closeMarshalModal() {
   marshalState = null;
 }
 
+// The gate's counted laps, or every pass with the discarded ones marked.
+function liveMarshalLaps(p) {
+  const discarded = Array.isArray(p.discarded) ? p.discarded.map(Number) : [];
+  if (!Array.isArray(p.rawLaps) || !discarded.length) {
+    return { lapTimes: (p.laps || []).map(ms => Math.round(Number(ms) || 0)).filter(ms => ms > 0), discardedPasses: [] };
+  }
+  const lapTimes = p.rawLaps.map(ms => Math.round(Number(ms) || 0));
+  const discardedPasses = [];
+  let at = 0;
+  lapTimes.forEach((ms, k) => { at += ms; if (discarded.includes(k)) discardedPasses.push(at); });
+  return { lapTimes, discardedPasses };
+}
+
 async function openLiveMarshalEditor(initialSlot) {
   try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
   if (!raceRunning || !c5ReceiverSelected()) return;
@@ -7901,7 +8024,7 @@ async function openLiveMarshalEditor(initialSlot) {
         color: p.color ?? c5ColorInt(cfg.color),
         enter: Number.isFinite(cfg.enter) ? cfg.enter : 120,
         exit: Number.isFinite(cfg.exit) ? cfg.exit : 100,
-        lapTimes: (p.laps || []).map(ms => Math.round(Number(ms) || 0)).filter(ms => ms > 0),
+        ...liveMarshalLaps(p),
       });
     }
   } else {
@@ -7931,6 +8054,8 @@ async function openLiveMarshalEditor(initialSlot) {
     pilots,
     pilotIndex: startIdx,
     hasHistory: true,
+    discarded: new Set(pilots[startIdx].discardedPasses || []),
+    editDiscarded: [],
     editLaps: pilots[startIdx].lapTimes.slice(),
     raceTimestamp: raceData?.timestamp || 0,
     samples: [],
@@ -8069,8 +8194,24 @@ async function marshalApplyThresholds() {
 }
 
 function marshalPassLabel(i) {
-  if (i === 0) return i18n.t("race.gate1");
-  return i18n.t("race.lap_counter", { n: i });
+  if (marshalIsDiscarded(i)) return i18n.t("history.marshal_discarded") || "Discarded";
+  let n = 0;
+  for (let k = 0; k < i; k++) if (!marshalIsDiscarded(k)) n++;
+  if (n === 0) return i18n.t("race.gate1");
+  return i18n.t("race.lap_counter", { n });
+}
+
+// Discard the selected passes, or restore them when all are discarded.
+function marshalToggleDiscardSelected() {
+  if (!marshalState || !marshalCanDiscard()) return;
+  marshalNormalizeSelection();
+  const picked = marshalState.selected.map((i) => marshalState.absPasses[i]);
+  if (!picked.length) return;
+  if (!marshalState.discarded) marshalState.discarded = new Set();
+  const restore = picked.every((t) => marshalState.discarded.has(t));
+  picked.forEach((t) => (restore ? marshalState.discarded.delete(t) : marshalState.discarded.add(t)));
+  renderMarshalLapsList();
+  drawMarshalChart();
 }
 
 function toggleMarshalGuide() {
@@ -8101,8 +8242,17 @@ function updateMarshalSelectionUI() {
   marshalNormalizeSelection();
   const statusEl = document.getElementById("marshalSelectionStatus");
   const deleteBtn = document.getElementById("marshalDeleteBtn");
+  const discardBtn = document.getElementById("marshalDiscardBtn");
   const segs = absPassesToSegments(marshalState.absPasses);
   const selected = marshalState.selected;
+  if (discardBtn) {
+    discardBtn.hidden = !marshalCanDiscard();
+    const restore = selected.length > 0 && selected.every((i) => marshalIsDiscarded(i));
+    discardBtn.textContent = restore
+      ? (i18n.t("history.marshal_restore_pass") || "Restore Selected")
+      : (i18n.t("history.marshal_discard_pass") || "Discard Selected");
+    discardBtn.disabled = !selected.length;
+  }
 
   if (!selected.length) {
     if (statusEl) statusEl.textContent = i18n.t("history.marshal_none_selected");
@@ -8135,7 +8285,8 @@ function renderMarshalLapsList() {
   segs.forEach((ms, i) => {
     const label = marshalPassLabel(i);
     const sel = marshalIsSelected(i);
-    html += `<button type="button" role="option" aria-selected="${sel ? "true" : "false"}" class="marshal-pass-item${sel ? " is-selected" : ""}" onclick="marshalSelectPass(${i}, event)">
+    const off = marshalIsDiscarded(i);
+    html += `<button type="button" role="option" aria-selected="${sel ? "true" : "false"}" class="marshal-pass-item${sel ? " is-selected" : ""}${off ? " is-discarded" : ""}" onclick="marshalSelectPass(${i}, event)">
       <div class="marshal-pass-label">${label}</div>
       <div class="marshal-pass-time">${(ms / 1000).toFixed(3)}s</div>
       <div class="marshal-pass-abs">${i18n.t("history.marshal_at", { time: (marshalState.absPasses[i] / 1000).toFixed(3) })}</div>
@@ -8180,6 +8331,7 @@ function marshalDeleteSelected() {
     return;
   }
   const remove = new Set(marshalState.selected);
+  marshalState.selected.forEach((i) => marshalState.discarded && marshalState.discarded.delete(marshalState.absPasses[i]));
   marshalState.absPasses = marshalState.absPasses.filter((_, idx) => !remove.has(idx));
   marshalState.selected = [];
   renderMarshalLapsList();
@@ -8299,7 +8451,11 @@ function onMarshalPointerMove(ev) {
         peakIdx = i;
       }
     }
+    const draggedFrom = marshalState.absPasses[marshalState.drag.markerIndex];
     marshalState.absPasses[marshalState.drag.markerIndex] = Math.max(1, marshalTimeAt(peakIdx));
+    if (marshalState.discarded && marshalState.discarded.delete(draggedFrom)) {
+      marshalState.discarded.add(marshalState.absPasses[marshalState.drag.markerIndex]);
+    }
     // Keep order stable while dragging one marker: resort and remap selection/drag index
     const oldSelectedTimes = marshalState.selected.map((i) => marshalState.absPasses[i]);
     const dragTime = marshalState.absPasses[marshalState.drag.markerIndex];
@@ -8521,14 +8677,19 @@ function drawMarshalChart() {
       ctx.fillRect(x - 10, padT, 20, plotH);
     }
 
-    ctx.strokeStyle = selected ? "#ffe566" : "#ffffff";
+    // A discarded pass stays on the chart, dashed and grey.
+    const off = marshalIsDiscarded(idx);
+    const ink = selected ? "#ffe566" : off ? "#8a8f98" : "#ffffff";
+    ctx.strokeStyle = ink;
     ctx.lineWidth = selected ? 3.5 : 2;
+    if (off) ctx.setLineDash([5, 4]);
     ctx.beginPath();
     ctx.moveTo(x, padT);
     ctx.lineTo(x, padT + plotH);
     ctx.stroke();
+    ctx.setLineDash([]);
 
-    ctx.fillStyle = selected ? "#ffe566" : "#ffffff";
+    ctx.fillStyle = ink;
     ctx.beginPath();
     ctx.arc(x, y, selected ? 7 : 5, 0, Math.PI * 2);
     ctx.fill();
@@ -8536,12 +8697,14 @@ function drawMarshalChart() {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const badge = idx === 0 ? "G1" : "L" + idx;
+    let counted = 0;
+    for (let k = 0; k < idx; k++) if (!marshalIsDiscarded(k)) counted++;
+    const badge = off ? "\u2715" : counted === 0 ? "G1" : "L" + counted;
     ctx.font = "bold 11px sans-serif";
     const tw = ctx.measureText(badge).width;
     const bx = x - tw / 2 - 4;
     const by = padT - 2;
-    ctx.fillStyle = selected ? "#ffe566" : "#ffffff";
+    ctx.fillStyle = ink;
     ctx.fillRect(bx, by - 12, tw + 8, 14);
     ctx.fillStyle = "#000000";
     ctx.fillText(badge, bx + 4, by - 1);
@@ -8596,6 +8759,7 @@ function marshalRecalculate() {
   }
   if (abs.length) {
     marshalState.absPasses = abs;
+    marshalState.discarded = new Set();
     marshalState.selected = [];
     renderMarshalLapsList();
     drawMarshalChart();
@@ -8629,7 +8793,7 @@ function saveRaceChanges() {
   if (marshalState.isLive) {
     const payload = {
       minLapMs: Number(marshalState.minLapMs) || undefined,
-      pilots: marshalState.pilots.map(p => ({ slot: p.slot, lapTimes: (p.lapTimes || []).map(ms => Math.round(Number(ms) || 0)).filter(ms => ms > 0) })),
+      pilots: marshalState.pilots.map(p => ({ slot: p.slot, lapTimes: countedLapTimes(p.lapTimes, p.discardedPasses).map(ms => Math.round(Number(ms) || 0)).filter(ms => ms > 0) })),
     };
     const btn = document.getElementById("marshalSaveBtn");
     if (btn) btn.disabled = true;
@@ -8656,7 +8820,10 @@ function saveRaceChanges() {
       })
       .finally(() => { if (btn) btn.disabled = false; });
   }
-  const pilotEdits = marshalState.pilots.map(p => ({ lapTimes: p.lapTimes.slice() }));
+  const pilotEdits = marshalState.pilots.map(p => ({
+    lapTimes: countedLapTimes(p.lapTimes, p.discardedPasses),
+    discardedPasses: (p.discardedPasses || []).slice(),
+  }));
   const ts = marshalState.raceTimestamp || marshalState.race.timestamp;
 
   const details = new URLSearchParams();

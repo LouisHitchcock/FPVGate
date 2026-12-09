@@ -14,6 +14,10 @@ struct C5LapEvent {
     uint16_t lap;
     uint32_t lapTimeMs;
     bool racer;   // the slot races (its laps count in the race result)
+    // The lap as it counts: discarded laps before it fold into its time and
+    // drop out of the numbering (RotorHazard's discard).
+    uint16_t countedLap;
+    uint32_t countedMs;
 };
 
 // One pass of one slot through the gate, unfiltered (no Gate 1 or minimum
@@ -147,9 +151,16 @@ public:
     // The race pilot's next gate crossing (micros(), at the RSSI peak of the
     // pass), for LapTimer::recordCrossing(). Single-racer races only.
     bool takeRaceCrossing(uint32_t &crossingUs);
-    // This race's laps so far (ms; [0] is Gate 1). Copies up to max; returns
+    // This race's laps so far as they count (ms; [0] is Gate 1): a discarded
+    // lap's time folds into the next counted lap. Copies up to max; returns
     // the count. Safe from another task.
     uint8_t copyLaps(uint8_t pilot, uint32_t *out, uint8_t max);
+    // Every recorded pass, discarded or not, and which ones are discarded
+    // (bit k = raw lap k). Safe from another task.
+    uint8_t copyRawLaps(uint8_t pilot, uint32_t *out, uint8_t max, uint64_t *discarded);
+    // Mark a lap false (or restore it). It stays recorded so the marshal can
+    // change their mind; it just stops counting. Running race only.
+    bool setLapDiscarded(uint8_t pilot, uint8_t index, bool discarded);
     bool practiceMode() const { return practiceMode_; }
     uint16_t totalLaps(uint8_t pilot);
     uint32_t bestLapMs(uint8_t pilot);
@@ -213,6 +224,10 @@ private:
     uint32_t lastCrossingUs_[C5Link::C5_MAX_PILOTS] = {};
     uint32_t laps_[C5Link::C5_MAX_PILOTS][MAX_RACE_LAPS] = {};
     uint8_t lapCount_[C5Link::C5_MAX_PILOTS] = {};
+    uint64_t discarded_[C5Link::C5_MAX_PILOTS] = {};   // bit k: laps_[p][k] is discarded
+    static_assert(MAX_RACE_LAPS <= 64, "discarded_ holds one bit per lap");
+    // From laps_ and discarded_: best lap, best 3 and finished. lapMux_ held.
+    void recountLocked(uint8_t pilot);
     bool practiceMode_ = false;
     uint16_t totalLaps_[C5Link::C5_MAX_PILOTS] = {};
     uint32_t bestLapMs_[C5Link::C5_MAX_PILOTS] = {};

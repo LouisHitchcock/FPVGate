@@ -47,6 +47,20 @@ static String raceFilePathForTimestamp(uint32_t timestamp) {
     return String(RACES_DIR) + "/" + String(filename);
 }
 
+void writeDiscardedPasses(JsonObject pilotObj, const PilotData& pilot) {
+    if (pilot.discardedPasses.empty()) return;
+    JsonArray passes = pilotObj["discardedPasses"].to<JsonArray>();
+    for (uint32_t ms : pilot.discardedPasses) passes.add(ms);
+}
+
+void readDiscardedPasses(JsonObject pilotObj, PilotData& pilot) {
+    for (JsonVariant v : pilotObj["discardedPasses"].as<JsonArray>()) {
+        if (pilot.discardedPasses.size() >= MAX_DISCARDED_PASSES) break;
+        const uint32_t ms = v | 0u;
+        if (ms) pilot.discardedPasses.push_back(ms);
+    }
+}
+
 void RaceHistory::writeRaceObject(JsonObject raceObj, const RaceSession& race) const {
     raceObj["timestamp"] = race.timestamp;
     raceObj["importedAt"] = race.importedAt;
@@ -89,6 +103,7 @@ void RaceHistory::writeRaceObject(JsonObject raceObj, const RaceSession& race) c
             for (uint32_t lap : pilot.lapTimes) {
                 pilotLaps.add(lap);
             }
+            writeDiscardedPasses(pilotObj, pilot);
         }
     }
 
@@ -283,6 +298,7 @@ bool RaceHistory::loadRaces() {
                 for (uint32_t lap : pilotLaps) {
                     pilot.lapTimes.push_back(lap);
                 }
+                readDiscardedPasses(pilotObj, pilot);
                 race.pilots.push_back(pilot);
             }
         }
@@ -388,11 +404,13 @@ bool RaceHistory::updateRace(uint32_t timestamp, const String& name, const Strin
     return writeRaceFile(*targetRace);
 }
 
-bool RaceHistory::updatePilotLaps(uint32_t timestamp, const std::vector<std::vector<uint32_t>>& laps) {
+bool RaceHistory::updatePilotLaps(uint32_t timestamp, const std::vector<std::vector<uint32_t>>& laps,
+                                  const std::vector<std::vector<uint32_t>>* discarded) {
     HistoryLock lock;
     for (auto& race : races) {
         if (race.timestamp != timestamp) continue;
         if (laps.size() != race.pilots.size() || laps.empty() || laps.size() > MAX_PILOTS) return false;
+        if (discarded && discarded->size() != laps.size()) return false;
         RaceSession updated = race;
         size_t leader = 0;
         uint64_t leaderTime = UINT64_MAX;
@@ -401,6 +419,12 @@ bool RaceHistory::updatePilotLaps(uint32_t timestamp, const std::vector<std::vec
             uint64_t total = 0;
             for (auto ms : laps[i]) { if (!ms) return false; total += ms; }
             updated.pilots[i].lapTimes = laps[i];
+            std::vector<uint32_t> passes;
+            if (discarded) passes = (*discarded)[i];
+            std::sort(passes.begin(), passes.end());
+            passes.erase(std::unique(passes.begin(), passes.end()), passes.end());
+            if (passes.size() > MAX_DISCARDED_PASSES || (!passes.empty() && !passes.front())) return false;
+            updated.pilots[i].discardedPasses = passes;
             updated.pilots[i].fastestLap = laps[i].size() > 1 ? *std::min_element(laps[i].begin() + 1, laps[i].end()) : 0;
             if (laps[i].size() > laps[leader].size() || (laps[i].size() == laps[leader].size() && total < leaderTime)) {
                 leader = i; leaderTime = total;
@@ -709,6 +733,7 @@ bool RaceHistory::fromJson(JsonVariant json) {
                 for (uint32_t lap : pilotLaps) {
                     pilot.lapTimes.push_back(lap);
                 }
+                readDiscardedPasses(pilotObj, pilot);
                 race.pilots.push_back(pilot);
             }
         }

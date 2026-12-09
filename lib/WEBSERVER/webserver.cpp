@@ -797,6 +797,8 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             lapDoc["lap"] = lap.lap;   // 0 = Gate 1
             lapDoc["lapTimeMs"] = lap.lapTimeMs;
             lapDoc["racer"] = lap.racer;
+            lapDoc["countedLap"] = lap.countedLap;   // after discarded laps drop out
+            lapDoc["countedMs"] = lap.countedMs;     // including discarded laps folded in
             String lapPayload;
             serializeJson(lapDoc, lapPayload);
             events.send(lapPayload.c_str(), "c5Lap");
@@ -1732,6 +1734,15 @@ EEPROM:\n";
             JsonArray a = p["laps"].to<JsonArray>();
             const uint8_t n = c5MultiPilot->copyLaps(i, laps, C5MultiPilot::MAX_RACE_LAPS);
             for (uint8_t k = 0; k < n; ++k) a.add(laps[k]);
+            // Every pass with the discarded ones marked, for the race screen.
+            uint64_t discarded = 0;
+            const uint8_t raw = c5MultiPilot->copyRawLaps(i, laps, C5MultiPilot::MAX_RACE_LAPS, &discarded);
+            if (discarded) {
+                JsonArray r = p["rawLaps"].to<JsonArray>();
+                for (uint8_t k = 0; k < raw; ++k) r.add(laps[k]);
+                JsonArray d = p["discarded"].to<JsonArray>();
+                for (uint8_t k = 0; k < raw; ++k) if ((discarded >> k) & 1) d.add(k);
+            }
         }
         String out;
         serializeJson(doc, out);
@@ -1785,6 +1796,24 @@ EEPROM:\n";
         const long pilot = request->getParam("pilot")->value().toInt();
         if (pilot < 0 || !c5MultiPilot->requestManualLap((uint8_t)pilot)) {
             request->send(409, "application/json", "{\"error\":\"no race running for that pilot\"}");
+            return;
+        }
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+
+    // Mark a lap false, or restore it, during a running race
+    // (?pilot=0..7&index=0..63&discard=1|0). The pass stays recorded.
+    server.on("/api/c5/discardLap", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!c5MultiPilot || !request->hasParam("pilot") || !request->hasParam("index")) {
+            request->send(400, "application/json", "{\"error\":\"pilot and index required\"}");
+            return;
+        }
+        const long pilot = request->getParam("pilot")->value().toInt();
+        const long index = request->getParam("index")->value().toInt();
+        const bool discard = !request->hasParam("discard") || request->getParam("discard")->value() != "0";
+        if (pilot < 0 || pilot >= 8 || index < 0 || index >= C5MultiPilot::MAX_RACE_LAPS ||
+            !c5MultiPilot->setLapDiscarded((uint8_t)pilot, (uint8_t)index, discard)) {
+            request->send(409, "application/json", "{\"error\":\"no running race or lap for that pilot\"}");
             return;
         }
         request->send(200, "application/json", "{\"status\":\"OK\"}");
@@ -3125,6 +3154,7 @@ EEPROM:\n";
                 for (uint32_t lap : pilotLaps) {
                     pilot.lapTimes.push_back(lap);
                 }
+                readDiscardedPasses(pilotObj, pilot);
                 race.pilots.push_back(pilot);
             }
             DEBUG("Parsed %d pilots\n", race.pilots.size());
@@ -3186,7 +3216,7 @@ EEPROM:\n";
         if (!!jsonObj["timestamp"].isNull() || !!jsonObj["lapTimes"].isNull()) {
             if (jsonObj["timestamp"].is<uint32_t>() && jsonObj["pilots"].is<JsonArray>()) {
                 JsonArray entries = jsonObj["pilots"];
-                std::vector<std::vector<uint32_t>> edited;
+                std::vector<std::vector<uint32_t>> edited, discarded;
                 bool valid = entries.size() > 0 && entries.size() <= MAX_PILOTS;
                 for (JsonObject p : entries) {
                     if (!p["lapTimes"].is<JsonArray>()) { valid = false; break; }
@@ -3197,8 +3227,16 @@ EEPROM:\n";
                         if (!t.is<uint32_t>() || t.as<uint32_t>() == 0) { valid = false; break; }
                         edited.back().push_back(t.as<uint32_t>());
                     }
+                    // Discarded passes (ms from the start) stay with the race.
+                    discarded.emplace_back();
+                    JsonArray passes = p["discardedPasses"];
+                    if (passes.size() > MAX_DISCARDED_PASSES) { valid = false; break; }
+                    for (JsonVariant t : passes) {
+                        if (!t.is<uint32_t>() || t.as<uint32_t>() == 0) { valid = false; break; }
+                        discarded.back().push_back(t.as<uint32_t>());
+                    }
                 }
-                bool ok = valid && history->updatePilotLaps(jsonObj["timestamp"], edited);
+                bool ok = valid && history->updatePilotLaps(jsonObj["timestamp"], edited, &discarded);
                 request->send(ok ? 200 : 400, "application/json", ok ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\"}");
                 return;
             }
@@ -3268,6 +3306,7 @@ EEPROM:\n";
                             for (uint32_t lap : pilot.lapTimes) {
                                 pilotLaps.add(lap);
                             }
+                            writeDiscardedPasses(pilotObj, pilot);
                         }
                     }
                     

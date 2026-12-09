@@ -345,6 +345,18 @@ void C5RaceControl::finish(const char* reason) {
     for (auto& pilot : race_.pilots) {
         const uint8_t n = detector_->copyLaps(pilot.slot, laps, C5MultiPilot::MAX_RACE_LAPS);
         pilot.lapTimes.assign(laps, laps + n);
+        // Keep the passes the marshal discarded, as times from the start.
+        {
+            uint32_t raw[C5MultiPilot::MAX_RACE_LAPS];
+            uint64_t discarded = 0;
+            const uint8_t rawN = detector_->copyRawLaps(pilot.slot, raw, C5MultiPilot::MAX_RACE_LAPS, &discarded);
+            pilot.discardedPasses.clear();
+            uint32_t at = 0;
+            for (uint8_t k = 0; k < rawN; ++k) {
+                at += raw[k];
+                if ((discarded >> k) & 1) pilot.discardedPasses.push_back(at);
+            }
+        }
         uint64_t total = 0;
         for (uint8_t k = 0; k < n; ++k) {
             total += laps[k];

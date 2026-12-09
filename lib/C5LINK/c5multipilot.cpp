@@ -34,6 +34,7 @@ void C5MultiPilot::start(uint32_t raceStartMs) {
         belowUs_[i] = 0;
         peak_[i] = {};
         lapCount_[i] = 0;
+        discarded_[i] = 0;
         totalLaps_[i] = 0;
         bestLapMs_[i] = 0;
         best3ConsecMs_[i] = 0;
@@ -58,6 +59,7 @@ void C5MultiPilot::clear() {
     xSemaphoreTake(updateMutex_, portMAX_DELAY);
     portENTER_CRITICAL(&lapMux_);
     memset(lapCount_, 0, sizeof(lapCount_));
+    memset(discarded_, 0, sizeof(discarded_));
     memset(totalLaps_, 0, sizeof(totalLaps_));
     memset(bestLapMs_, 0, sizeof(bestLapMs_));
     memset(best3ConsecMs_, 0, sizeof(best3ConsecMs_));
@@ -336,18 +338,31 @@ void C5MultiPilot::crossing(uint8_t pilot, uint32_t crossingUs, bool manual) {
             laps_[pilot][k] = laps_[pilot][k + 1];
         }
         laps_[pilot][MAX_RACE_LAPS - 1] = lapMs;
+        const uint64_t d = discarded_[pilot];
+        discarded_[pilot] = (d & 1ULL) | ((d >> 1) & ~1ULL);
     }
-    if (lapIdx > 0) {
-        if (!bestLapMs_[pilot] || lapMs < bestLapMs_[pilot]) bestLapMs_[pilot] = lapMs;
-        const uint8_t curN = lapCount_[pilot];
-        if (curN >= 4) {
-            const uint32_t sum3 = laps_[pilot][curN - 3] + laps_[pilot][curN - 2] + laps_[pilot][curN - 1];
-            if (!best3ConsecMs_[pilot] || sum3 < best3ConsecMs_[pilot]) best3ConsecMs_[pilot] = sum3;
+    // Discarded passes just before this one fold into its counted time.
+    const uint64_t discarded = discarded_[pilot];
+    const uint8_t at = lapCount_[pilot] - 1;
+    uint32_t countedMs = lapMs;
+    for (int k = (int)at - 1; k >= 0 && ((discarded >> k) & 1); --k) countedMs += laps_[pilot][k];
+    const uint16_t dropped = (uint16_t)__builtin_popcountll(discarded);
+    const uint16_t countedLap = lapIdx >= dropped ? (uint16_t)(lapIdx - dropped) : 0;
+    if (discarded) {
+        recountLocked(pilot);
+    } else {
+        if (lapIdx > 0) {
+            if (!bestLapMs_[pilot] || lapMs < bestLapMs_[pilot]) bestLapMs_[pilot] = lapMs;
+            const uint8_t curN = lapCount_[pilot];
+            if (curN >= 4) {
+                const uint32_t sum3 = laps_[pilot][curN - 3] + laps_[pilot][curN - 2] + laps_[pilot][curN - 1];
+                if (!best3ConsecMs_[pilot] || sum3 < best3ConsecMs_[pilot]) best3ConsecMs_[pilot] = sum3;
+            }
         }
+        if (!practiceMode_ && racer && maxLaps_ > 0 && n >= maxLaps_) finishedMask_ |= 1u << pilot;
     }
-    const C5LapEvent lap = {pilot, lapIdx, lapMs, racer};
+    const C5LapEvent lap = {pilot, lapIdx, lapMs, racer, countedLap, countedMs};
     if (pendingCount_ < LAP_QUEUE) pending_[pendingCount_++] = lap;
-    if (!practiceMode_ && racer && maxLaps_ > 0 && n >= maxLaps_) finishedMask_ |= 1u << pilot;
     portEXIT_CRITICAL(&lapMux_);
 }
 
@@ -422,16 +437,81 @@ void C5MultiPilot::takeCaptureFrame(uint8_t* values) {
 uint8_t C5MultiPilot::copyLaps(uint8_t pilot, uint32_t *out, uint8_t max) {
     if (pilot >= C5Link::C5_MAX_PILOTS) return 0;
     portENTER_CRITICAL(&lapMux_);
-    uint8_t n = lapCount_[pilot] < max ? lapCount_[pilot] : max;
+    const uint8_t n = lapCount_[pilot];
+    const uint64_t discarded = discarded_[pilot];
+    uint8_t c = 0;
+    uint32_t carry = 0;
+    for (uint8_t k = 0; k < n && c < max; ++k) {
+        carry += laps_[pilot][k];
+        if ((discarded >> k) & 1) continue;
+        out[c++] = carry;
+        carry = 0;
+    }
+    portEXIT_CRITICAL(&lapMux_);
+    return c;
+}
+
+uint8_t C5MultiPilot::copyRawLaps(uint8_t pilot, uint32_t *out, uint8_t max, uint64_t *discarded) {
+    if (pilot >= C5Link::C5_MAX_PILOTS) return 0;
+    portENTER_CRITICAL(&lapMux_);
+    const uint8_t n = lapCount_[pilot] < max ? lapCount_[pilot] : max;
     memcpy(out, laps_[pilot], n * sizeof(uint32_t));
+    if (discarded) *discarded = discarded_[pilot] & (n >= 64 ? ~0ULL : ((1ULL << n) - 1));
     portEXIT_CRITICAL(&lapMux_);
     return n;
+}
+
+bool C5MultiPilot::setLapDiscarded(uint8_t pilot, uint8_t index, bool discard) {
+    if (pilot >= C5Link::C5_MAX_PILOTS || !updateMutex_) return false;
+    xSemaphoreTake(updateMutex_, portMAX_DELAY);
+    bool ok = false;
+    if (running_) {
+        portENTER_CRITICAL(&lapMux_);
+        if (index < lapCount_[pilot]) {
+            const uint64_t bit = 1ULL << index;
+            discarded_[pilot] = discard ? (discarded_[pilot] | bit) : (discarded_[pilot] & ~bit);
+            recountLocked(pilot);
+            ok = true;
+        }
+        portEXIT_CRITICAL(&lapMux_);
+    }
+    xSemaphoreGive(updateMutex_);
+    return ok;
+}
+
+void C5MultiPilot::recountLocked(uint8_t pilot) {
+    const uint8_t n = lapCount_[pilot];
+    const uint64_t discarded = discarded_[pilot];
+    uint32_t counted[MAX_RACE_LAPS];
+    uint8_t c = 0;
+    uint32_t carry = 0;
+    for (uint8_t k = 0; k < n; ++k) {
+        carry += laps_[pilot][k];
+        if ((discarded >> k) & 1) continue;
+        counted[c++] = carry;
+        carry = 0;
+    }
+    uint32_t best1 = 0, best3 = 0;
+    for (uint8_t k = 1; k < c; ++k) {
+        if (!best1 || counted[k] < best1) best1 = counted[k];
+        if (k >= 3) {
+            const uint32_t s3 = counted[k - 2] + counted[k - 1] + counted[k];
+            if (!best3 || s3 < best3) best3 = s3;
+        }
+    }
+    bestLapMs_[pilot] = best1;
+    best3ConsecMs_[pilot] = best3;
+    // Discarding a finishing lap puts the pilot back in the race.
+    const bool racer = (racerMask_ >> pilot) & 1;
+    if (!practiceMode_ && racer && maxLaps_ > 0 && c > maxLaps_) finishedMask_ |= (uint8_t)(1u << pilot);
+    else finishedMask_ &= (uint8_t)~(1u << pilot);
 }
 
 uint16_t C5MultiPilot::totalLaps(uint8_t pilot) {
     if (pilot >= C5Link::C5_MAX_PILOTS) return 0;
     portENTER_CRITICAL(&lapMux_);
-    const uint16_t v = totalLaps_[pilot];
+    const uint16_t dropped = (uint16_t)__builtin_popcountll(discarded_[pilot]);
+    const uint16_t v = totalLaps_[pilot] > dropped ? (uint16_t)(totalLaps_[pilot] - dropped) : 0;
     portEXIT_CRITICAL(&lapMux_);
     return v;
 }
@@ -488,7 +568,7 @@ void C5MultiPilot::updateLiveRoster() {
         if (maxLaps_ > 0) {
             for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
                 if ((mask >> i) & 1) {
-                    if (lapCount_[i] > maxLaps_) finishedMask_ |= (uint8_t)(1u << i);
+                    if (lapCount_[i] - __builtin_popcountll(discarded_[i]) > maxLaps_) finishedMask_ |= (uint8_t)(1u << i);
                     else finishedMask_ &= (uint8_t)~(1u << i);
                 }
             }
@@ -517,6 +597,10 @@ bool C5MultiPilot::deleteLap(uint8_t pilot, uint8_t index, bool merge) {
             const uint8_t newCount = (uint8_t)(n - 1);
             laps_[pilot][newCount] = 0;
             lapCount_[pilot] = newCount;
+            const uint64_t d = discarded_[pilot];
+            const uint64_t below = index ? (d & ((1ULL << index) - 1)) : 0;
+            const uint64_t above = index + 1 < 64 ? ((d >> (index + 1)) << index) : 0;
+            discarded_[pilot] = below | above;
             if (totalLaps_[pilot] > 0) totalLaps_[pilot]--;
             uint32_t sumMs = 0, best1 = 0, best3 = 0;
             for (uint8_t k = 0; k < newCount; ++k) {
@@ -533,6 +617,7 @@ bool C5MultiPilot::deleteLap(uint8_t pilot, uint8_t index, bool merge) {
             if (maxLaps_ == 0 || newCount <= maxLaps_) {
                 finishedMask_ &= (uint8_t)~(1u << pilot);
             }
+            if (discarded_[pilot]) recountLocked(pilot);
             ok = true;
         }
         portEXIT_CRITICAL(&lapMux_);
@@ -560,6 +645,7 @@ bool C5MultiPilot::setPilotLaps(uint8_t pilot, const uint32_t* lapMs, uint8_t co
         }
         for (uint8_t k = count; k < MAX_RACE_LAPS; ++k) laps_[pilot][k] = 0;
         lapCount_[pilot] = count;
+        discarded_[pilot] = 0;
         totalLaps_[pilot] = count;
         bestLapMs_[pilot] = best1;
         best3ConsecMs_[pilot] = best3;
@@ -701,6 +787,7 @@ bool C5MultiPilot::applyRecalculatedFrames(
             memcpy(laps_[p], ws->laps[p], n * sizeof(uint32_t));
             if (n < MAX_RACE_LAPS) memset(laps_[p] + n, 0, (MAX_RACE_LAPS - n) * sizeof(uint32_t));
             lapCount_[p] = n;
+            discarded_[p] = 0;
             totalLaps_[p] = n;
             uint32_t sumMs = 0, best1 = 0, best3 = 0;
             for (uint8_t k = 0; k < n; ++k) {

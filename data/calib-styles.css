@@ -613,6 +613,16 @@
   color: var(--secondary-color);
 }
 
+.marshal-lap-edit-row.is-discarded input,
+.marshal-lap-edit-row.is-discarded .marshal-lap-edit-label {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.marshal-pass-item.is-discarded .marshal-pass-label,
+.marshal-pass-item.is-discarded .marshal-pass-time {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
 .marshal-lap-edit-row.is-gate .marshal-lap-edit-label {
   font-weight: bold;
   color: var(--accent-color);

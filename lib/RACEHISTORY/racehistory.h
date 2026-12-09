@@ -22,9 +22,19 @@ struct PilotData {
     String callsign;
     uint32_t color;  // RGB color as 0xRRGGBB
     std::vector<uint32_t> lapTimes;
+    // Passes the marshal discarded (ms from the race start). lapTimes are the
+    // laps as they count, so a discarded pass's time is already folded into
+    // the next lap; these keep it so it can be shown and restored.
+    std::vector<uint32_t> discardedPasses;
     uint32_t fastestLap;
     bool isLocal;  // True if this is the local pilot on this device
 };
+
+static constexpr size_t MAX_DISCARDED_PASSES = 64;
+
+// A pilot's discardedPasses in history JSON (omitted when empty).
+void writeDiscardedPasses(JsonObject pilotObj, const PilotData& pilot);
+void readDiscardedPasses(JsonObject pilotObj, PilotData& pilot);
 
 struct RaceSession {
     uint32_t minLapMs = 2000;
@@ -64,7 +74,10 @@ class RaceHistory {
     bool deleteRace(uint32_t timestamp);
     bool updateRace(uint32_t timestamp, const String& name, const String& tag, float totalDistance = -1.0f, const String& notes = "");
     bool updateLaps(uint32_t timestamp, const std::vector<uint32_t>& newLapTimes);
-    bool updatePilotLaps(uint32_t timestamp, const std::vector<std::vector<uint32_t>>& laps);
+    // discarded: each pilot's discarded passes (ms from the start); null
+    // clears them, as laps edited without them can't keep them consistent.
+    bool updatePilotLaps(uint32_t timestamp, const std::vector<std::vector<uint32_t>>& laps,
+                         const std::vector<std::vector<uint32_t>>* discarded = nullptr);
     bool clearAll();
     String toJsonString();
     bool tryToJsonString(String& output);

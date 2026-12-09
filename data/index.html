@@ -244,6 +244,7 @@
               <!-- Lap rows added dynamically -->
             </tbody>
           </table>
+          <div id="raceLiveStatus" class="race-live-status" aria-live="polite"></div>
         </div>
 
         <!-- Personal Mode: Lap Analysis -->
@@ -653,6 +654,7 @@
             <div class="marshal-actions">
               <button type="button" id="marshalRecalcBtn" onclick="marshalRecalculate()" class="marshal-btn" data-i18n="history.marshal_recalc">Recalculate Laps</button>
               <button type="button" id="marshalApplyThresholdsBtn" onclick="marshalApplyThresholds()" class="marshal-btn" hidden style="display:none">Apply to Current Pilot</button>
+              <button type="button" id="marshalDiscardBtn" onclick="marshalToggleDiscardSelected()" class="marshal-btn" disabled hidden title="Keep the pass but stop it counting (restore it later)" data-i18n="history.marshal_discard_pass">Discard Selected</button>
               <button type="button" id="marshalDeleteBtn" onclick="marshalDeleteSelected()" class="marshal-btn marshal-btn-danger" disabled data-i18n="history.marshal_delete_pass">Delete Selected Pass</button>
               <button type="button" id="marshalSaveBtn" onclick="saveRaceChanges()" class="marshal-btn marshal-btn-primary" data-i18n="history.edit_save">Save Changes</button>
             </div>

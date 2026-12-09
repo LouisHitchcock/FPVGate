@@ -2548,6 +2548,62 @@ footer {
   color: #2ecc71;
 }
 
+/* Discard a lap (RotorHazard style): quiet until hovered, no outline */
+.unified-lap-table td.pilot-lap .lap-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.unified-lap-table .lap-discard-btn,
+.unified-lap-table .lap-restore-btn {
+  border: none;
+  background: transparent;
+  color: var(--secondary-color);
+  font: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.unified-lap-table .lap-discard-btn {
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 4px;
+  opacity: 0.35;
+}
+.unified-lap-table td.pilot-lap:hover .lap-discard-btn,
+.unified-lap-table .lap-discard-btn:focus-visible {
+  opacity: 1;
+}
+.unified-lap-table .lap-discard-btn:hover {
+  color: #e74c3c;
+  background: rgba(231, 76, 60, 0.12);
+}
+.unified-lap-table .lap-discarded {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--secondary-color);
+}
+.unified-lap-table .lap-discarded s {
+  opacity: 0.75;
+}
+.unified-lap-table .lap-restore-btn {
+  font-size: 11px;
+  padding: 1px 5px;
+  background: color-mix(in srgb, var(--secondary-color) 14%, transparent);
+}
+.unified-lap-table .lap-restore-btn:hover {
+  color: var(--text-color);
+}
+.race-live-status {
+  min-height: 1.2em;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--secondary-color);
+}
+
 .unified-lap-table td.lap-number {
   font-weight: bold;
   background-color: var(--bg-secondary);
