@@ -34,6 +34,7 @@ public:
     bool consumeCountdownRequest();
     bool requestStop(); // also retries a failed save, without stopping twice
     bool requestClear();
+    bool requestDiscard();
     void update();
     Status status();
     const char* takeStateEvent();
@@ -45,7 +46,7 @@ private:
     RaceHistory* history_ = nullptr;
     C5RaceEvents* events_ = nullptr;
     bool historySaved_ = false;
-    enum class Command { None, Start, Stop, Clear };
+    enum class Command { None, Start, Stop, Clear, Discard };
     Command command_ = Command::None;
     uint32_t requestedTimestamp_ = 0;
     bool stopAfterStart_ = false;

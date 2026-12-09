@@ -100,6 +100,10 @@ void LapTimer::setRssiRecorder(RaceRssiRecorder *recorder) {
     rssiRecorder = recorder;
 }
 
+void LapTimer::discardRssiPending() {
+    if (rssiRecorder) rssiRecorder->discardPending();
+}
+
 void LapTimer::start() {
     DEBUG("\n=== RACE STARTED ===\n");
     DEBUG("Current Thresholds:\n");

@@ -4,6 +4,35 @@
 #include <FS.h>
 #include "../LCD_UI/spi_mutex.h"
 
+static SemaphoreHandle_t g_sdMutex = nullptr;
+static portMUX_TYPE g_sdMutexInitMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void ensureSdMutex() {
+    if (g_sdMutex) return;
+    SemaphoreHandle_t created = xSemaphoreCreateRecursiveMutex();
+    portENTER_CRITICAL(&g_sdMutexInitMux);
+    if (!g_sdMutex) { g_sdMutex = created; created = nullptr; }
+    portEXIT_CRITICAL(&g_sdMutexInitMux);
+    if (created) vSemaphoreDelete(created);
+}
+
+bool Storage::lockSdGlobal(TickType_t timeout) {
+    ensureSdMutex();
+    if (g_sdMutex && xSemaphoreTakeRecursive(g_sdMutex, timeout) != pdTRUE) return false;
+    if (!spiMutexTake(timeout)) {
+        if (g_sdMutex) xSemaphoreGiveRecursive(g_sdMutex);
+        return false;
+    }
+    return true;
+}
+
+void Storage::unlockSdGlobal() {
+    unlockSdGlobal();
+    if (g_sdMutex) xSemaphoreGiveRecursive(g_sdMutex);
+}
+
+void Storage::markUsedBytesDirty() { usedBytesDirty = true; }
+
 Storage::Storage() : sdAvailable(false) {
 #ifdef HAS_SD_CARD_SUPPORT
     spi = nullptr;
@@ -12,8 +41,7 @@ Storage::Storage() : sdAvailable(false) {
 
 bool Storage::init() {
     DEBUG("Initializing storage...\n");
-    
-    // SD card init deferred to after boot to prevent watchdog timeout
+    ensureSdMutex();
     sdAvailable = false;
     DEBUG("Storage: Using LittleFS (SD card will be initialized after boot)\n");
     return true;
@@ -60,9 +88,7 @@ bool Storage::initSD() {
     digitalWrite(PIN_SD_CS, HIGH);
     
 #if defined(WAVESHARE_ESP32S3_LCD2)
-    // Take mutex before touching shared FSPI so we don't reconfigure the bus while the LCD is
-    // mid-blit (which causes tearing/corruption during boot overlay).
-    if (!spiMutexTake(pdMS_TO_TICKS(500))) {
+    if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
         DEBUG("SPI mutex timeout - skipping SD init\n");
         return false;
     }
@@ -83,21 +109,19 @@ bool Storage::initSD() {
     spi->begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
     DEBUG("SPI bus initialized\n");
     
-    // Try to initialize SD card at 10MHz (safe for short wires)
-    DEBUG("Attempting SD.begin() at 10MHz...\n");
+    static const uint32_t kSdSpeeds[] = {10000000u, 4000000u, 1000000u};
+    bool sdOk = false;
+    for (size_t si = 0; si < sizeof(kSdSpeeds) / sizeof(kSdSpeeds[0]); ++si) {
+        DEBUG("Attempting SD.begin() at %uMHz...\n", (unsigned)(kSdSpeeds[si] / 1000000u));
+        if (si > 0) SD.end();
 #if !defined(WAVESHARE_ESP32S3_LCD2)
-    spiMutexTake();
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) break;
+#else
+        if (si > 0 && !lockSdGlobal(pdMS_TO_TICKS(2000))) break;
 #endif
-    bool sdOk = SD.begin(PIN_SD_CS, *spi, 10000000);
-    spiMutexGive();
-    if (!sdOk) {
-        // Some cards/socket revisions need a slower first negotiation even
-        // though normal transfers are reliable at 10 MHz.
-        DEBUG("SD.begin() failed at 10MHz; retrying at 1MHz...\n");
-        SD.end();
-        spiMutexTake();
-        sdOk = SD.begin(PIN_SD_CS, *spi, 1000000);
-        spiMutexGive();
+        sdOk = SD.begin(PIN_SD_CS, *spi, kSdSpeeds[si]);
+        unlockSdGlobal();
+        if (sdOk) break;
     }
     if (!sdOk) {
         DEBUG("ERROR: SD.begin() failed!\n");
@@ -149,7 +173,11 @@ bool Storage::initSD() {
     uint64_t cardSize = SD.cardSize() / (1024 * 1024);
     DEBUG("SD Card Size: %lluMB\n", cardSize);
     
-    uint64_t usedBytes = SD.usedBytes() / (1024 * 1024);
+    cachedUsedBytes = SD.usedBytes();
+    usedBytesValid = true;
+    usedBytesDirty = false;
+    lastUsedRefreshMs = millis();
+    uint64_t usedBytes = cachedUsedBytes / (1024 * 1024);
     DEBUG("SD Card Used: %lluMB\n", usedBytes);
     
     return true;
@@ -161,12 +189,11 @@ void Storage::shutdownForPowerOff() {
     if (!sdAvailable) {
         return;
     }
-    if (!spiMutexTake(pdMS_TO_TICKS(3000))) {
-        return;
-    }
+    if (!lockSdGlobal(pdMS_TO_TICKS(3000))) return;
     SD.end();
     sdAvailable = false;
-    spiMutexGive();
+    usedBytesValid = false;
+    unlockSdGlobal();
 #endif
 }
 
@@ -175,22 +202,21 @@ bool Storage::writeFile(const String& path, const String& data) {
     
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
         File file = SD.open(path, FILE_WRITE);
         if (!file) {
-            DEBUG("[SPI] writeFile: Failed to open, releasing mutex\n");
-            spiMutexGive();
+            unlockSdGlobal();
             DEBUG("Failed to open file on SD: %s\n", path.c_str());
             return false;
         }
         size_t written = file.print(data);
         file.close();
-        spiMutexGive();
-        return written > 0;
+        markUsedBytesDirty();
+        unlockSdGlobal();
+        return written == data.length();
     }
 #endif
     
-    // Fall back to LittleFS
     File file = LittleFS.open(path, "w");
     if (!file) {
         DEBUG("Failed to open file on LittleFS: %s\n", path.c_str());
@@ -198,7 +224,7 @@ bool Storage::writeFile(const String& path, const String& data) {
     }
     size_t written = file.print(data);
     file.close();
-    return written > 0;
+    return written == data.length();
 }
 
 bool Storage::writeBinaryFile(const String& path, const uint8_t* data, size_t len) {
@@ -207,17 +233,17 @@ bool Storage::writeBinaryFile(const String& path, const uint8_t* data, size_t le
     }
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(200))) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
         File file = SD.open(path, FILE_WRITE);
         if (!file) {
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         size_t written = (len == 0) ? 0 : file.write(data, len);
         file.close();
-        spiMutexGive();
+        unlockSdGlobal();
         return written == len;
     }
 #endif
@@ -236,7 +262,7 @@ bool Storage::appendBinaryFile(const String& path, const uint8_t* data, size_t l
     }
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(200))) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
         File file = SD.open(path, FILE_APPEND);
@@ -249,12 +275,12 @@ bool Storage::appendBinaryFile(const String& path, const uint8_t* data, size_t l
             }
         }
         if (!file) {
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         size_t written = file.write(data, len);
         file.close();
-        spiMutexGive();
+        unlockSdGlobal();
         return written == len;
     }
 #endif
@@ -271,23 +297,23 @@ bool Storage::readBinaryFile(const String& path, std::vector<uint8_t>& out) {
     out.clear();
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(500))) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
         if (!SD.exists(path)) {
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         File file = SD.open(path, FILE_READ);
         if (!file) {
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         size_t sz = file.size();
         out.resize(sz);
         size_t got = (sz == 0) ? 0 : file.read(out.data(), sz);
         file.close();
-        spiMutexGive();
+        unlockSdGlobal();
         if (got != sz) {
             out.clear();
             return false;
@@ -316,11 +342,11 @@ bool Storage::readBinaryFile(const String& path, std::vector<uint8_t>& out) {
 size_t Storage::readBinaryRange(const String& path, size_t offset, uint8_t* out, size_t len) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(500))) return 0;
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return 0;
         File file = SD.open(path, FILE_READ);
         size_t got = file && file.seek(offset) ? file.read(out, len) : 0;
         if (file) file.close();
-        spiMutexGive();
+        unlockSdGlobal();
         return got;
     }
 #endif
@@ -336,19 +362,19 @@ bool Storage::patchBinaryFile(const String& path, size_t offset, const uint8_t* 
     }
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(500))) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
         // "r+" keeps the existing contents; FILE_WRITE ("w") would truncate.
         File file = SD.open(path, "r+");
         if (!file) {
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         bool ok = file.seek(offset);
         size_t written = ok ? file.write(data, len) : 0;
         file.close();
-        spiMutexGive();
+        unlockSdGlobal();
         return ok && written == len;
     }
 #endif
@@ -366,17 +392,17 @@ bool Storage::fileSize(const String& path, size_t& out) {
     out = 0;
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(500))) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
         File file = SD.open(path, FILE_READ);
         if (!file) {
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         out = file.size();
         file.close();
-        spiMutexGive();
+        unlockSdGlobal();
         return true;
     }
 #endif
@@ -392,14 +418,15 @@ bool Storage::fileSize(const String& path, size_t& out) {
 bool Storage::renameFile(const String& fromPath, const String& toPath) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(500))) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
         if (SD.exists(toPath)) {
             SD.remove(toPath);
         }
         bool ok = SD.rename(fromPath, toPath);
-        spiMutexGive();
+        if (ok) markUsedBytesDirty();
+        unlockSdGlobal();
         return ok;
     }
 #endif
@@ -414,7 +441,7 @@ bool Storage::recoverFile(const String& path) {
     bool locked = false;
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(500))) return false;
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
         locked = true;
         fs = &SD;
     }
@@ -422,7 +449,7 @@ bool Storage::recoverFile(const String& path) {
     const String backup = path + ".bak";
     const bool ok = fs->exists(path) ? (!fs->exists(backup) || fs->remove(backup)) :
         (!fs->exists(backup) || fs->rename(backup, path));
-    if (locked) spiMutexGive();
+    if (locked) unlockSdGlobal();
     return ok;
 }
 
@@ -431,7 +458,7 @@ bool Storage::replaceFileSafely(const String& fromPath, const String& toPath) {
     bool locked = false;
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        if (!spiMutexTake(pdMS_TO_TICKS(500))) return false;
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
         locked = true;
         fs = &SD;
     }
@@ -447,23 +474,23 @@ bool Storage::replaceFileSafely(const String& fromPath, const String& toPath) {
     if (!ok && !fs->exists(toPath) && fs->exists(backup)) fs->rename(backup, toPath);
     // Failure to remove an obsolete backup is harmless: the destination won.
     if (ok && fs->exists(backup)) fs->remove(backup);
-    if (locked) spiMutexGive();
+    if (locked) unlockSdGlobal();
     return ok;
 }
 
 bool Storage::readFile(const String& path, String& data) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
         if (!SD.exists(path)) {
             DEBUG("[SPI] readFile: File not found, releasing mutex\n");
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         File file = SD.open(path, FILE_READ);
         if (!file) {
             DEBUG("[SPI] readFile: Failed to open, releasing mutex\n");
-            spiMutexGive();
+            unlockSdGlobal();
             DEBUG("Failed to open file on SD: %s\n", path.c_str());
             return false;
         }
@@ -472,7 +499,7 @@ bool Storage::readFile(const String& path, String& data) {
         file.setTimeout(0);
         data = file.readString();
         file.close();
-        spiMutexGive();
+        unlockSdGlobal();
         return true;
     }
 #endif
@@ -495,9 +522,10 @@ bool Storage::readFile(const String& path, String& data) {
 bool Storage::deleteFile(const String& path) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
         bool ok = SD.remove(path);
-        spiMutexGive();
+        if (ok) markUsedBytesDirty();
+        unlockSdGlobal();
         return ok;
     }
 #endif
@@ -507,9 +535,9 @@ bool Storage::deleteFile(const String& path) {
 bool Storage::exists(const String& path) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
         bool ok = SD.exists(path);
-        spiMutexGive();
+        unlockSdGlobal();
         return ok;
     }
 #endif
@@ -519,9 +547,9 @@ bool Storage::exists(const String& path) {
 bool Storage::mkdir(const String& path) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
         bool ok = SD.mkdir(path);
-        spiMutexGive();
+        unlockSdGlobal();
         return ok;
     }
 #endif
@@ -533,10 +561,10 @@ bool Storage::listDir(const String& path, std::vector<String>& files) {
     
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
+        if (!lockSdGlobal()) return false;
         File root = SD.open(path);
         if (!root || !root.isDirectory()) {
-            spiMutexGive();
+            unlockSdGlobal();
             return false;
         }
         
@@ -549,7 +577,7 @@ bool Storage::listDir(const String& path, std::vector<String>& files) {
             if (!name.length()) break;
             if (!isDirectory) files.push_back(name.substring(name.lastIndexOf('/') + 1));
         }
-        spiMutexGive();
+        unlockSdGlobal();
         return true;
     }
 #endif
@@ -572,9 +600,9 @@ bool Storage::listDir(const String& path, std::vector<String>& files) {
 uint64_t Storage::getTotalBytes() {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return 0;
         uint64_t size = SD.cardSize();
-        spiMutexGive();
+        unlockSdGlobal();
         return size;
     }
 #endif
@@ -584,10 +612,16 @@ uint64_t Storage::getTotalBytes() {
 uint64_t Storage::getUsedBytes() {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        spiMutexTake();
-        uint64_t used = SD.usedBytes();
-        spiMutexGive();
-        return used;
+        const uint32_t now = millis();
+        const bool shouldRefresh = !usedBytesValid || (usedBytesDirty && (now - lastUsedRefreshMs) >= 15000u);
+        if (shouldRefresh && lockSdGlobal(pdMS_TO_TICKS(50))) {
+            cachedUsedBytes = SD.usedBytes();
+            usedBytesValid = true;
+            usedBytesDirty = false;
+            lastUsedRefreshMs = now;
+            unlockSdGlobal();
+        }
+        return cachedUsedBytes;
     }
 #endif
     return LittleFS.usedBytes();
@@ -607,7 +641,7 @@ bool Storage::migrateSoundsToSD() {
     // Check if sounds already exist on SD
     spiMutexTake();
     bool soundsExist = SD.exists("/sounds");
-    spiMutexGive();
+    unlockSdGlobal();
     
     if (soundsExist) {
         DEBUG("Sounds directory already exists on SD card\n");
@@ -625,7 +659,7 @@ bool Storage::migrateSoundsToSD() {
     // Create sounds directory on SD
     spiMutexTake();
     bool mkdirOk = SD.mkdir("/sounds");
-    spiMutexGive();
+    unlockSdGlobal();
     
     if (!mkdirOk) {
         DEBUG("Failed to create /sounds directory on SD\n");
@@ -671,10 +705,10 @@ bool Storage::copyDirectory(const String& srcPath, const String& dstPath, bool d
             
             // Open destination file on SD
 #ifdef HAS_SD_CARD_SUPPORT
-            spiMutexTake();
+            if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
             File dstFile = SD.open(dstFilePath, FILE_WRITE);
             if (!dstFile) {
-                spiMutexGive();
+                unlockSdGlobal();
                 DEBUG(" [FAIL - can't open dest]\n");
                 errorCount++;
                 file = srcDir.openNextFile();
@@ -691,7 +725,7 @@ bool Storage::copyDirectory(const String& srcPath, const String& dstPath, bool d
             }
             
             dstFile.close();
-            spiMutexGive();
+            unlockSdGlobal();
             
             totalBytes += fileSize;
             fileCount++;
@@ -714,4 +748,110 @@ bool Storage::copyDirectory(const String& srcPath, const String& dstPath, bool d
           fileCount, totalBytes / 1024, errorCount);
     
     return errorCount == 0;
+}
+
+bool Storage::streamAppendOpen(File& file, const String& path) {
+    if (file) return true;
+#ifdef HAS_SD_CARD_SUPPORT
+    if (sdAvailable) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
+        file = SD.open(path, FILE_APPEND);
+        if (!file) {
+            file = SD.open(path, FILE_WRITE);
+            if (file) { file.close(); file = SD.open(path, FILE_APPEND); }
+        }
+        unlockSdGlobal();
+        return (bool)file;
+    }
+#endif
+    file = LittleFS.open(path, "a");
+    return (bool)file;
+}
+
+bool Storage::streamAppendWrite(File& file, const uint8_t* data, size_t len, bool flushNow) {
+    if (!file || (!data && len > 0)) return false;
+    if (len == 0) return flushNow ? streamAppendFlush(file) : true;
+#ifdef HAS_SD_CARD_SUPPORT
+    if (sdAvailable) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
+        size_t written = file.write(data, len);
+        if (flushNow && written == len) file.flush();
+        markUsedBytesDirty();
+        unlockSdGlobal();
+        return written == len;
+    }
+#endif
+    size_t written = file.write(data, len);
+    if (flushNow && written == len) file.flush();
+    return written == len;
+}
+
+bool Storage::streamAppendFlush(File& file) {
+    if (!file) return true;
+#ifdef HAS_SD_CARD_SUPPORT
+    if (sdAvailable) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
+        file.flush();
+        unlockSdGlobal();
+        return true;
+    }
+#endif
+    file.flush();
+    return true;
+}
+
+void Storage::streamAppendClose(File& file) {
+    if (!file) return;
+#ifdef HAS_SD_CARD_SUPPORT
+    if (sdAvailable) {
+        if (lockSdGlobal(pdMS_TO_TICKS(1000))) {
+            file.flush();
+            file.close();
+            unlockSdGlobal();
+        } else {
+            file.close();
+        }
+        return;
+    }
+#endif
+    file.flush();
+    file.close();
+}
+
+bool Storage::readBinaryStream(const String& path, size_t startOffset, uint8_t* chunkBuf, size_t chunkSize,
+                               bool (*onChunk)(const uint8_t* data, size_t len, void* ctx), void* ctx) {
+    if (!chunkBuf || chunkSize == 0 || !onChunk) return false;
+#ifdef HAS_SD_CARD_SUPPORT
+    if (sdAvailable) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
+        File file = SD.open(path, FILE_READ);
+        if (!file || (startOffset > 0 && !file.seek(startOffset))) {
+            if (file) file.close();
+            unlockSdGlobal();
+            return false;
+        }
+        bool ok = true;
+        while (ok) {
+            size_t got = file.read(chunkBuf, chunkSize);
+            if (got == 0) break;
+            ok = onChunk(chunkBuf, got, ctx);
+        }
+        file.close();
+        unlockSdGlobal();
+        return ok;
+    }
+#endif
+    File file = LittleFS.open(path, "r");
+    if (!file || (startOffset > 0 && !file.seek(startOffset))) {
+        if (file) file.close();
+        return false;
+    }
+    bool ok = true;
+    while (ok) {
+        size_t got = file.read(chunkBuf, chunkSize);
+        if (got == 0) break;
+        ok = onChunk(chunkBuf, got, ctx);
+    }
+    file.close();
+    return ok;
 }

@@ -2,6 +2,9 @@
 #define STORAGE_H
 
 #include <Arduino.h>
+#include <FS.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <vector>
 #include "config.h"
 
@@ -57,11 +60,37 @@ class Storage {
     bool migrateSoundsToSD();
     bool copyDirectory(const String& srcPath, const String& dstPath, bool deleteSource = false);
 
+    // Keep-open streaming append helpers for high-rate captures (RaceRssiRecorder).
+    bool streamAppendOpen(File& file, const String& path);
+    bool streamAppendWrite(File& file, const uint8_t* data, size_t len, bool flushNow);
+    bool streamAppendFlush(File& file);
+    void streamAppendClose(File& file);
+
+    // Zero-heap sequential chunked reader (used for mid-race RSSI recalculation).
+    bool readBinaryStream(const String& path, size_t startOffset, uint8_t* chunkBuf, size_t chunkSize,
+                          bool (*onChunk)(const uint8_t* data, size_t len, void* ctx), void* ctx);
+
+    // Universal recursive SD mutex (active on all boards, independent of LCD_UI).
+    static bool lockSdGlobal(TickType_t timeout = pdMS_TO_TICKS(2000));
+    static void unlockSdGlobal();
+    struct SdGuard {
+        bool locked;
+        explicit SdGuard(TickType_t timeout = pdMS_TO_TICKS(2000)) : locked(lockSdGlobal(timeout)) {}
+        ~SdGuard() { if (locked) unlockSdGlobal(); }
+        SdGuard(const SdGuard&) = delete;
+        SdGuard& operator=(const SdGuard&) = delete;
+    };
+
     // Unmount SD cleanly before deep sleep / power-off (flush FAT). Safe to call if SD not mounted.
     void shutdownForPowerOff();
     
    private:
     bool sdAvailable;
+    uint64_t cachedUsedBytes = 0;
+    bool usedBytesValid = false;
+    bool usedBytesDirty = false;
+    uint32_t lastUsedRefreshMs = 0;
+    void markUsedBytesDirty();
     
 #ifdef HAS_SD_CARD_SUPPORT
     bool initSD();

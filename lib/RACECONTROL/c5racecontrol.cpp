@@ -97,6 +97,17 @@ bool C5RaceControl::requestClear() {
     return accepted;
 }
 
+bool C5RaceControl::requestDiscard() {
+    portENTER_CRITICAL(&mux_);
+    const bool accepted = !status_.running && !status_.busy;
+    if (accepted) {
+        status_.busy = true;
+        command_ = Command::Discard;
+    }
+    portEXIT_CRITICAL(&mux_);
+    return accepted;
+}
+
 void C5RaceControl::update() {
     if (countdownActive_) {
         if ((int32_t)(millis() - countdownUntilMs_) < 0) return;
@@ -112,9 +123,14 @@ void C5RaceControl::update() {
     timestamp = requestedTimestamp_;
     command_ = Command::None;
     portEXIT_CRITICAL(&mux_);
-    if (command == Command::Clear) {
+    if (command == Command::Clear || command == Command::Discard) {
+        if (command == Command::Discard) {
+            if (events_) events_->cancel();
+            if (timer_) timer_->discardRssiPending();
+        }
         detector_->clear();
         race_ = {};
+        historySaved_ = false;
         portENTER_CRITICAL(&mux_);
         status_ = {};
         portEXIT_CRITICAL(&mux_);

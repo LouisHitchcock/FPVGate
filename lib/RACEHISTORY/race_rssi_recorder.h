@@ -111,12 +111,16 @@ class RaceRssiRecorder {
     void cleanupOrphans();
 
     uint32_t droppedSamples() const { return dropped; }
+    bool timedOutOnEnd() const { return endTimedOut; }
+    bool flushActive(TickType_t timeout = pdMS_TO_TICKS(1500));
+    bool streamActiveFrames(bool (*onFrame)(uint32_t elapsedMs, const uint8_t values[8], void* ctx), void* ctx);
 
    private:
-    // One filled staging buffer handed to the writer task.
+    enum class WriteCmd : uint8_t { Data = 0, Flush = 1, Close = 2 };
     struct WriteJob {
         uint8_t index;
         uint16_t length;
+        WriteCmd cmd;
     };
 
     Storage* storage;
@@ -138,7 +142,9 @@ class RaceRssiRecorder {
     QueueHandle_t writeQueue;
     QueueHandle_t freeBuffers;
     TaskHandle_t writerTask;
+    SemaphoreHandle_t syncDone = nullptr;
     volatile bool writeFailed;
+    volatile bool endTimedOut = false;
 
     static void writerTaskEntry(void* arg);
     void runWriter();

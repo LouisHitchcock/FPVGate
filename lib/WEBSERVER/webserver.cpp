@@ -1108,7 +1108,7 @@ static void handleNotFound(AsyncWebServerRequest *request) {
 
 #ifdef HAS_SD_CARD_SUPPORT
     // Try SD card as a fallback for any unknown path (e.g. /voice_*/file.mp3 or /sounds_*/file.mp3)
-    if (g_storage && g_storage->isSDAvailable() && SD.exists(path)) {
+    if (g_storage && g_storage->isSDAvailable() && g_storage->exists(path)) {
         const char* contentType = "application/octet-stream";
         if (path.endsWith(".mp3")) contentType = "audio/mpeg";
         else if (path.endsWith(".svg")) contentType = "image/svg+xml";
@@ -1509,6 +1509,16 @@ EEPROM:\n";
         request->send(response);
     });
     
+    server.on("/api/c5/race/discard", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (conf->getReceiverRadio() != 2 || !c5RaceControl) {
+            request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"C5 race control unavailable\"}");
+            return;
+        }
+        const bool accepted = c5RaceControl->requestDiscard();
+        request->send(accepted ? 202 : 409, "application/json", accepted
+            ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"Cannot discard while race is running or busy\"}");
+    });
+
     server.on("/timer/clearLaps", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
         if (conf->getReceiverRadio() == 2 && c5RaceControl) {
             const bool accepted = c5RaceControl->requestClear();
@@ -2193,7 +2203,7 @@ EEPROM:\n";
         DEBUG("Audio request: %s\n", path.c_str());
 
 #ifdef HAS_SD_CARD_SUPPORT
-        if (storage->isSDAvailable() && SD.exists(path)) {
+        if (storage->isSDAvailable() && storage->exists(path)) {
             DEBUG("Serving from SD: %s\n", path.c_str());
             request->send(SD, path, "audio/mpeg");
             return;
@@ -3324,8 +3334,9 @@ EEPROM:\n";
         response += "Storage Type: " + storage->getStorageType() + "\n";
         
         if (storage->isSDAvailable()) {
+            Storage::SdGuard sdGuard(pdMS_TO_TICKS(2000));
             response += "\nRoot directories:\n";
-            File root = SD.open("/");
+            File root = sdGuard.locked ? SD.open("/") : File();
             if (root) {
                 File entry = root.openNextFile();
                 while (entry) {

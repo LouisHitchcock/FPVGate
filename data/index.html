@@ -207,6 +207,15 @@
             <span id="raceNotesIndicator" class="race-notes-indicator" style="display: none" data-i18n="race.notes_saved">Notes saved</span>
           </div>
         </div>
+        <div id="c5SaveFailedBanner" class="settings-callout settings-callout-warn" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #f59e0b; background: rgba(245,158,11,0.14);" role="alert">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span id="c5SaveFailedMessage" style="font-weight: 600;">Race history could not be saved.</span>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="c5RetrySaveButton" onclick="retryC5RaceSave()">Retry Save</button>
+              <button type="button" id="c5DiscardRaceButton" onclick="discardC5Race()" style="background: #dc2626; color: #fff;">Discard &amp; Reset</button>
+            </div>
+          </div>
+        </div>
         <div id="raceCountdownOverlay" class="race-countdown-overlay" style="display: none;" aria-hidden="true">
           <span id="raceCountdownNumber">10</span>
         </div>

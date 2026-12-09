@@ -28,6 +28,8 @@ class LapTimer {
    public:
     void init(Config *config, RX5808 *rx5808, Buzzer *buzzer, Led *l, WebhookManager *webhook = nullptr);
     void setRssiRecorder(RaceRssiRecorder *recorder);
+    RaceRssiRecorder *getRssiRecorder() const { return rssiRecorder; }
+    void discardRssiPending();
     void start();
     void stop();
     void handleLapTimerUpdate(uint32_t currentTimeMs);

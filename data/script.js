@@ -990,6 +990,14 @@ function c5RaceResync() {
           startRaceButton.disabled = true;
           stopRaceButton.disabled = !d.saveFailed;
         }
+        const saveBanner = typeof document !== "undefined" ? document.getElementById("c5SaveFailedBanner") : null;
+        if (saveBanner) {
+          saveBanner.style.display = d.saveFailed ? "" : "none";
+          const msgEl = document.getElementById("c5SaveFailedMessage");
+          if (msgEl && d.saveFailed) {
+            msgEl.textContent = (d.error || "Race history could not be saved to SD.") + " Retry saving or discard to reset the timer.";
+          }
+        }
         if (!raceRunning) {
           timer.innerHTML = i18n.t("race.timer_default");
           currentLapStartMs = 0;
@@ -1004,6 +1012,30 @@ function c5RaceResync() {
     .catch((e) => console.warn("[C5] race resync failed", e))
     .finally(() => { c5RaceResyncing = false; c5RaceRequest = null; });
   return c5RaceRequest;
+}
+
+async function retryC5RaceSave() {
+  try {
+    await fetch("/timer/stop", { method: "POST" });
+    await completeC5RaceInBrowser();
+  } catch (e) {
+    alert(e.message || "Retry save failed");
+  }
+}
+
+async function discardC5Race() {
+  if (!confirm("Discard unsaved laps from this race and reset the timer?")) return;
+  try {
+    const r = await fetch("/api/c5/race/discard", { method: "POST" });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err.message || `HTTP ${r.status}`);
+    }
+    await c5RaceResync();
+    if (typeof clearC5RaceViewState === "function") clearC5RaceViewState();
+  } catch (e) {
+    alert(e.message || "Discard failed");
+  }
 }
 
 async function waitForC5RaceSave() {

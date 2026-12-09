@@ -1873,6 +1873,11 @@ bool Config::saveToSD() {
     DEBUG("Saving config to SD: %s\n", CONFIG_BACKUP_PATH);
     
 #ifdef ESP32S3
+    Storage::SdGuard sdGuard(pdMS_TO_TICKS(2000));
+    if (!sdGuard.locked) {
+        DEBUG("Failed to lock SD for config backup\n");
+        return false;
+    }
     File file = SD.open(CONFIG_BACKUP_PATH, FILE_WRITE);
     if (!file) {
         DEBUG("Failed to open config backup file for writing\n");
@@ -1902,6 +1907,11 @@ bool Config::loadFromSD() {
     DEBUG("Attempting to load config from SD: %s\n", CONFIG_BACKUP_PATH);
     
 #ifdef ESP32S3
+    Storage::SdGuard sdGuard(pdMS_TO_TICKS(2000));
+    if (!sdGuard.locked) {
+        DEBUG("Failed to lock SD for config restore\n");
+        return false;
+    }
     if (!SD.exists(CONFIG_BACKUP_PATH)) {
         DEBUG("No config backup file found on SD\n");
         return false;

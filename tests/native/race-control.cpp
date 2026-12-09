@@ -266,5 +266,18 @@ int main() {
         f.rfPass(0, 61000);
         assert(f.detector.copyLaps(0, laps, 64) == 2);
     }
+    {
+        // Explicit discard escapes a saveFailed lockout without reboot.
+        Fixture f;
+        f.start();
+        f.pass(0);
+        failSave = true;
+        f.control.requestStop(); f.control.update();
+        assert(f.control.status().saveFailed && !f.control.requestStart() && !f.control.requestClear());
+        assert(f.control.requestDiscard());
+        f.control.update();
+        assert(!f.control.status().saveFailed && !f.control.status().busy && f.control.status().timestamp == 0);
+        assert(f.control.requestStart());
+    }
     std::cout << "PASS: C5 gate completion, heat limits, history, retries, idempotency and continued RH passes\n";
 }
