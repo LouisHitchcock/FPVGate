@@ -410,10 +410,20 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 /* === Diagnostics V2 Bento Cards + S3 & C5 System Monitors (exact m1c_refined_diag) === */
 #settingsModal #settings-diagnostics{container-type:inline-size}
 #settingsModal .diag-bento{
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:8px;align-items:start;
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:8px;align-items:stretch;
 }
-@container (min-width:860px){#settingsModal .diag-bento{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@container (max-width:600px){#settingsModal .diag-bento{grid-template-columns:1fr}}
+#settingsModal .diag-s3,#settingsModal .diag-c5mon,#settingsModal .diag-dbg{grid-column:1/-1}
+@container (min-width:820px){
+  #settingsModal .diag-bento{grid-template-columns:repeat(6,minmax(0,1fr))}
+  #settingsModal .diag-sd,#settingsModal .diag-st,#settingsModal .diag-c5,#settingsModal .diag-spi{grid-column:span 2}
+  #settingsModal .diag-s3,#settingsModal .diag-c5mon{grid-column:span 3}
+  #settingsModal .diag-s3.diag-s3-solo{grid-column:1/-1}
+  #settingsModal .diag-dbg{grid-column:1/-1}
+}
+@container (max-width:600px){
+  #settingsModal .diag-bento{grid-template-columns:1fr}
+  #settingsModal .diag-bento>.diag-card{grid-column:1/-1}
+}
 #settingsModal .diag-card{
   background:var(--rf-card);border:0;border-radius:10px;padding:12px 14px;
   display:flex;flex-direction:column;gap:10px;min-width:0;
@@ -534,3 +544,14 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 @media(max-width:560px){
   #settingsModal .c5m-rows>div{grid-template-columns:1fr;gap:2px}
 }
+#settingsModal .dx-s3-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding:0 2px;font-size:11px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+/* Balanced Bento card internals */
+#settingsModal .diag-sd>#downloadLogButton,#settingsModal .diag-st>#runTestsButton,#settingsModal .diag-c5>.diag-actions,#settingsModal .diag-spi>#runSPITestButton{margin-top:auto}
+#settingsModal .diag-s3>#diagS3Body{display:flex;flex-direction:column;flex:1 1 auto;justify-content:space-between}
+#settingsModal .diag-dbg-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#settingsModal .diag-dbg-row>.diag-tog{flex:1 1 280px}
+#settingsModal .diag-dbg-row>.diag-link-btn{flex:0 0 auto;padding:0 16px;white-space:nowrap}
+#settingsModal .c5m-id{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:6px 12px;align-items:start}
+#settingsModal .c5m-id dd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#settingsModal .dx-s3-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding:0 2px;font-size:11px;color:var(--cfg-muted);font-variant-numeric:tabular-nums}
+#settingsModal #diagC5MonBody{display:flex;flex-direction:column;gap:10px}

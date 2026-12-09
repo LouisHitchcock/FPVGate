@@ -803,14 +803,15 @@ const SettingsUI = (() => {
     const s3Card = makeCard('S3 System Monitor', 'diag-s3', '<span class="rf-pill" id="diagS3Pill"><i class="rf-dot ok live"></i>Live · 1.5 s</span>');
     const s3Body = element('div');
     s3Body.id = 'diagS3Body';
-    s3Body.innerHTML = '<div class="dx-tiles">' +
+    s3Body.innerHTML = '<div class="dx-tiles dx-tiles-s3">' +
       '<div class="dx-tile"><span>Free heap</span><b id="dS3Heap">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3HeapSpark" points=""/></svg><small id="dS3HeapMin">min —</small></div>' +
       '<div class="dx-tile"><span>PSRAM free</span><b id="dS3Psram">—</b><div class="dx-meter"><i id="dS3PsramBar" style="width:0%"></i></div><small id="dS3PsramSub">of —</small></div>' +
+      '<div class="dx-tile"><span>S3 temp</span><b id="dS3Temp">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3TempSpark" points=""/></svg><small id="dS3TempSub">ESP32-S3 die</small></div>' +
       '<div class="dx-tile"><span>Largest block</span><b id="dS3Block">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3BlockSpark" points=""/></svg><small>contiguous RAM</small></div>' +
       '<div class="dx-tile"><span>Active HTTP</span><b id="dS3Req">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3ReqSpark" points=""/></svg><small id="dS3Busy">0 busy refusals</small></div>' +
       '<div class="dx-tile"><span>RH passes</span><b id="dS3Rh">—</b><svg viewBox="0 0 100 24" preserveAspectRatio="none"><polyline id="dS3RhSpark" points=""/></svg><small id="dS3RhSub">0 discarded</small></div>' +
-      '<div class="dx-tile"><span>Firmware</span><b id="dS3Ver">—</b><small id="dS3Slot">slot —</small></div>' +
-      '</div>';
+      '</div>' +
+      '<div class="dx-s3-meta"><span id="dS3Ver">—</span><span id="dS3Slot">—</span></div>';
     s3Card.append(s3Body);
 
     // Card 4: C5 System Monitor (live GET /api/c5/monitor, auto-hidden on RX5808)
@@ -847,13 +848,15 @@ const SettingsUI = (() => {
         info.innerHTML = '<label for="debugModeToggle">Debug mode</label><small>RSSI graph overlay on the race screen</small>';
         debugWrap.prepend(info);
       }
-      dbgCard.append(debugWrap);
     }
     const rssiLink = document.createElement('a');
     rssiLink.href = '/rssi-debug.html'; rssiLink.target = '_blank'; rssiLink.rel = 'noopener';
     rssiLink.className = 'diag-link-btn';
     rssiLink.textContent = 'Open RSSI debug page ↗';
-    dbgCard.append(rssiLink);
+    const dbgRow = element('div', 'diag-dbg-row');
+    if (debugWrap) dbgRow.append(debugWrap);
+    dbgRow.append(rssiLink);
+    dbgCard.append(dbgRow);
 
     // Card 7: RX5808 SPI Mod Test (hidden on C5 builds so C5MK AIO shows clean 3x2 grid!)
     const spiCard = makeCard('RX5808 SPI Mod Test', 'diag-spi', '<span class="rf-pill" id="diagSpiPill"><i class="rf-dot ok"></i>RX5808</span>');
@@ -882,11 +885,11 @@ const SettingsUI = (() => {
       bento.append(extraCard);
     }
 
-    bento.append(sdCard, stCard, s3Card, c5MonCard, c5Card, dbgCard, spiCard, monCard);
+    bento.append(sdCard, stCard, c5Card, spiCard, s3Card, c5MonCard, dbgCard, monCard);
     page.append(bento);
 
     // Sparkline rolling buffers
-    const hist = { heap: [], block: [], req: [], rh: [] };
+    const hist = { heap: [], block: [], req: [], rh: [], temp: [] };
     const pushHist = (arr, v) => { arr.push(v); if (arr.length > 24) arr.shift(); };
     const drawSpark = (id, arr) => {
       const pl = $(id);
@@ -903,7 +906,7 @@ const SettingsUI = (() => {
     };
 
     let pollTimer = null, busy = false, lastSerial = '';
-    const copyBtn = $('dC5CopyBtn');
+    const copyBtn = c5Card.querySelector('#dC5CopyBtn');
     if (copyBtn) {
       copyBtn.addEventListener('click', () => {
         if (!lastSerial) return;
@@ -930,11 +933,13 @@ const SettingsUI = (() => {
         c5MonCard.hidden = true;
         c5Card.hidden = true;
         spiCard.hidden = false;
+        s3Card.classList.add('diag-s3-solo');
         return;
       }
       c5MonCard.hidden = false;
       c5Card.hidden = false;
       spiCard.hidden = true;
+      s3Card.classList.remove('diag-s3-solo');
       const online = Boolean(d.online);
       const h = d.health || {};
       const link = d.link || {};
@@ -983,7 +988,7 @@ const SettingsUI = (() => {
           const rfTxt = `${Number(h.cycles||0).toLocaleString('en-US')} cycles · ${h.abortedCycles||0} aborted · ${h.radioTimeouts||0} timeouts`;
           html += '<div class="dx-tiles">' +
             '<div class="dx-tile"><span>C5 temp</span><b>' + escHtml(tempStr) + '</b></div>' +
-            '<div class="dx-tile"><span>Uptime &amp; reset</span><b>' + escHtml(fmtDur(h.uptimeSec)) + ' · ' + escHtml(resetLbl) + '</b></div>' +
+            '<div class="dx-tile"><span>Uptime</span><b>' + escHtml(fmtDur(h.uptimeSec)) + '</b><small>Reset: ' + escHtml(resetLbl) + '</small></div>' +
             '<div class="dx-tile dx-tile-wide"><span>C5 heap</span><b>' + freeKB + ' KB free</b><div class="dx-meter"><i style="width:' + heapPct + '%"></i></div><small>min ' + minKB + ' KB · largest block ' + blkKB + ' KB</small></div>' +
             '</div>' +
             '<dl class="c5m-rows"><div><dt>RF sweeps</dt><dd>' + escHtml(rfTxt) + '</dd></div>' +
@@ -1004,6 +1009,7 @@ const SettingsUI = (() => {
         c5MonCard.hidden = !isC5;
         c5Card.hidden = !isC5;
         spiCard.hidden = isC5;
+        s3Card.classList.toggle('diag-s3-solo', !isC5);
 
         const sysP = fetch('/api/system/info', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
         const c5P = isC5 ? fetch('/api/c5/monitor', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null);
@@ -1045,8 +1051,22 @@ const SettingsUI = (() => {
           setT('dS3RhSub', rhDisc + ' discarded');
           drawSpark('dS3RhSpark', hist.rh);
 
-          setT('dS3Ver', sys.version || '—');
-          setT('dS3Slot', (sys.app ? (sys.app.running + ' · ' + Math.round((sys.app.used||0)/1024) + ' KB') : (sys.board || '')));
+          if (sys.tempC != null && Number.isFinite(Number(sys.tempC))) {
+            const tc = Number(sys.tempC);
+            pushHist(hist.temp, tc);
+            setT('dS3Temp', tc.toFixed(1) + ' °C');
+            const tMin = Math.min(...hist.temp), tMax = Math.max(...hist.temp);
+            setT('dS3TempSub', hist.temp.length > 1 ? (tMin.toFixed(1) + '–' + tMax.toFixed(1) + ' °C') : 'ESP32-S3 die');
+            drawSpark('dS3TempSpark', hist.temp);
+          } else {
+            setT('dS3Temp', '—');
+            setT('dS3TempSub', 'unavailable');
+          }
+          setT('dS3Ver', (sys.version || '—') + (sys.app ? (' · ' + sys.app.running) : ''));
+          const upParts = [];
+          if (sys.uptimeSec != null) upParts.push('up ' + fmtDur(sys.uptimeSec));
+          if (sys.app && sys.app.used) upParts.push(Math.round(sys.app.used / 1024) + ' KB');
+          setT('dS3Slot', upParts.join(' · ') || (sys.board || ''));
         }
         if (isC5 && c5m) renderC5Monitor(c5m);
       } finally {

@@ -2138,6 +2138,13 @@ EEPROM:\n";
         doc["chipRevision"] = ESP.getChipRevision();
         doc["flashSize"] = ESP.getFlashChipSize();
         doc["sdkVersion"] = ESP.getSdkVersion();
+        doc["uptimeSec"] = (uint32_t)(millis() / 1000UL);
+        const float s3TempC = temperatureRead();
+        if (isfinite(s3TempC) && s3TempC > -40.0f && s3TempC < 130.0f) {
+            doc["tempC"] = roundf(s3TempC * 10.0f) / 10.0f;
+        } else {
+            doc["tempC"] = nullptr;
+        }
         doc["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         doc["heapLow"] = heapLow;
         doc["heapLargest"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
