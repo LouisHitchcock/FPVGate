@@ -1919,6 +1919,78 @@ EEPROM:\n";
     });
 
     // The C5's firmware, the image waiting to be sent, and update progress.
+    server.on("/api/c5/monitor", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc(&webJsonAllocator);
+        const uint32_t nowMs = millis();
+        const bool enabled = conf && conf->getReceiverRadio() == 2;
+        doc["enabled"] = enabled;
+        doc["present"] = (c5Link != nullptr && c5Link->started());
+        if (c5Link && c5Link->started()) {
+            const bool isOnline = c5Link->online(nowMs);
+            if (isOnline && !c5Link->updating()) {
+                c5Link->requestHealth();
+            }
+            const C5Link::Identity id = c5Link->identity(nowMs);
+            const C5Link::Health h = c5Link->health(nowMs);
+            doc["online"] = isOnline;
+            doc["hearsS3"] = c5Link->hearsS3();
+            doc["hearingKnown"] = c5Link->hearingKnown();
+            doc["state"] = c5Link->state();
+            doc["scanMode"] = c5Link->scanMode();
+            doc["firmware"] = c5Link->firmware();
+            doc["version"] = id.version[0] ? id.version : c5Link->version();
+            doc["board"] = id.board[0] ? id.board : c5Link->board();
+            doc["serial"] = id.serial;
+            doc["gain"] = c5Link->reportedGain();
+            doc["enabledPilots"] = c5Link->enabledCount();
+            doc["heartbeatAgeMs"] = c5Link->lastHeartbeatMs() ? (nowMs - c5Link->lastHeartbeatMs()) : 0;
+
+            JsonObject link = doc["link"].to<JsonObject>();
+            link["rxBytes"] = c5Link->rxBytes();
+            link["txBytes"] = c5Link->txBytes();
+            link["acceptedSamples"] = c5Link->acceptedSamples();
+            link["scanRecords"] = c5Link->scanRecords();
+            link["sampleSequenceGaps"] = c5Link->sampleSequenceGaps();
+            link["sampleQueueDrops"] = c5Link->sampleQueueDrops();
+            link["badRecords"] = c5Link->badRecords();
+            link["badCrcs"] = c5Link->badCrcs();
+            link["badLengths"] = c5Link->badLengths();
+            link["badShapes"] = c5Link->badShapes();
+            link["uartFifoOverflows"] = c5Link->uartFifoOverflows();
+            link["uartBufferFull"] = c5Link->uartBufferFull();
+            link["uartFrameErrors"] = c5Link->uartFrameErrors();
+            link["maxPollGapUs"] = c5Link->maxPollGapUs();
+            link["deafEvents"] = c5Link->deafEvents();
+            link["echoLines"] = c5Link->echoLines();
+
+            JsonArray rssiArr = doc["rssi"].to<JsonArray>();
+            for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
+                rssiArr.add(c5Link->rssi(i));
+            }
+
+            JsonObject health = doc["health"].to<JsonObject>();
+            health["supported"] = h.valid;
+            if (h.valid) {
+                health["uptimeSec"] = h.uptimeSec;
+                health["freeHeap"] = h.freeHeap;
+                health["minFreeHeap"] = h.minFreeHeap;
+                health["largestBlock"] = h.largestBlock;
+                if (h.tempC10 != -999) health["tempC"] = h.tempC10 / 10.0f;
+                else health["tempC"] = nullptr;
+                health["resetReason"] = h.resetReason;
+                health["cycles"] = h.cycles;
+                health["abortedCycles"] = h.abortedCycles;
+                health["radioTimeouts"] = h.radioTimeouts;
+                health["radioIncomplete"] = h.radioIncomplete;
+                health["uartBadLines"] = h.uartBadLines;
+                health["uartDriverErrors"] = h.uartDriverErrors;
+                health["ageMs"] = h.ageMs;
+            }
+        }
+        String result;
+        serializeJson(doc, result);
+        request->send(200, "application/json", result);
+    });
     server.on("/api/c5/update", HTTP_GET, [this](AsyncWebServerRequest *request) {
         static const char *const states[] = {"idle", "starting", "sending", "finishing", "restarting", "done", "failed"};
         JsonDocument doc(&webJsonAllocator);

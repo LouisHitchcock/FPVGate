@@ -135,6 +135,27 @@ public:
     };
     Identity identity(uint32_t nowMs);
 
+    // On-demand C5 system telemetry from the H command (C5MK 1.3.1+).
+    struct Health {
+        bool valid = false;
+        uint32_t uptimeSec = 0;
+        uint32_t freeHeap = 0;
+        uint32_t minFreeHeap = 0;
+        uint32_t largestBlock = 0;
+        int16_t tempC10 = -999;       // tenths of deg C; -999 = unavailable
+        uint8_t resetReason = 0;
+        uint32_t cycles = 0;
+        uint32_t abortedCycles = 0;
+        uint32_t radioTimeouts = 0;
+        uint32_t radioIncomplete = 0;
+        uint32_t uartBadLines = 0;
+        uint32_t uartDriverErrors = 0;
+        uint32_t ageMs = 0;
+    };
+    static constexpr uint32_t HEALTH_TIMEOUT_MS = 10000;
+    void requestHealth() { healthRequested_ = true; }
+    Health health(uint32_t nowMs);
+
     // Firmware update over the link. requestUpdate() is called from the web
     // task; the C5 task does the work in poll().
     enum class UpdateState : uint8_t { Idle, Starting, Sending, Finishing, Restarting, Done, Failed };
@@ -182,6 +203,11 @@ private:
     Identity identity_;
     uint32_t identityStatusMs_ = 0;
     uint32_t identitySerialMs_ = 0;
+    portMUX_TYPE healthMux_ = portMUX_INITIALIZER_UNLOCKED;
+    Health health_;
+    uint32_t healthReceivedMs_ = 0;
+    uint32_t lastHealthReqMs_ = 0;
+    volatile bool healthRequested_ = false;
     struct Sample {
         uint16_t value;
         uint32_t timestampUs;
@@ -223,7 +249,7 @@ private:
     volatile uint32_t c5Heard_ = 0, deafEvents_ = 0, echoLines_ = 0;
     uint32_t lastHeardStatusMs_ = 0;
     char state_[12] = "OFFLINE";
-    char line_[96] = {};
+    char line_[128] = {};
     uint8_t lineLen_ = 0;
 
     // Scan mode.

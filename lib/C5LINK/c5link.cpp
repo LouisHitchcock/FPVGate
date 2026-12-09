@@ -403,6 +403,13 @@ bool C5Link::poll(uint32_t nowMs) {
         lastSlotMs_ = nowMs;
         tuneNext();
     }
+    if (healthRequested_ && !updating()) {
+        healthRequested_ = false;
+        if (!lastHealthReqMs_ || (nowMs - lastHealthReqMs_) >= 500) {
+            lastHealthReqMs_ = nowMs ? nowMs : 1;
+            sendPayload("H");
+        }
+    }
     if ((nowMs - lastStatusMs_) >= 1000) {
         lastStatusMs_ = nowMs;
         sendPayload("Q");
@@ -412,7 +419,7 @@ bool C5Link::poll(uint32_t nowMs) {
 }
 
 bool C5Link::isOwnCommand(const char *line) {
-    if (!strcmp(line, "Q") || !strcmp(line, "I") || !strcmp(line, "E") || !strcmp(line, "A")) return true;
+    if (!strcmp(line, "Q") || !strcmp(line, "I") || !strcmp(line, "H") || !strcmp(line, "E") || !strcmp(line, "A")) return true;
     return (line[0] == 'F' || line[0] == 'G' || line[0] == 'P' || line[0] == 'U') && line[1] == ',';
 }
 
@@ -440,6 +447,19 @@ C5Link::Identity C5Link::identity(uint32_t nowMs) {
     if ((int32_t)(nowMs - identityStatusMs_) >= (int32_t)ONLINE_TIMEOUT_MS) result = {};
     if ((int32_t)(nowMs - identitySerialMs_) >= (int32_t)ONLINE_TIMEOUT_MS) result.serial[0] = 0;
     portEXIT_CRITICAL(&identityMux_);
+    return result;
+}
+
+C5Link::Health C5Link::health(uint32_t nowMs) {
+    portENTER_CRITICAL(&healthMux_);
+    Health result = health_;
+    const uint32_t age = nowMs - healthReceivedMs_;
+    if (!result.valid || (int32_t)age >= (int32_t)HEALTH_TIMEOUT_MS) {
+        result = {};
+    } else {
+        result.ageMs = age;
+    }
+    portEXIT_CRITICAL(&healthMux_);
     return result;
 }
 
@@ -471,6 +491,35 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
         memcpy(identity_.serial, serial, sizeof(identity_.serial));
         identitySerialMs_ = nowMs;
         portEXIT_CRITICAL(&identityMux_);
+        return;
+    }
+    if (line[0] == 'H' && line[1] == ',') {
+        unsigned long uptimeSec = 0, freeHeap = 0, minFreeHeap = 0, largestBlock = 0;
+        int tempC10 = -999;
+        unsigned resetReason = 0;
+        unsigned long cycles = 0, aborted = 0, rfTo = 0, rfInc = 0, badLines = 0, drvErr = 0;
+        if (sscanf(line + 2, "%lu,%lu,%lu,%lu,%d,%u,%lu,%lu,%lu,%lu,%lu,%lu",
+                   &uptimeSec, &freeHeap, &minFreeHeap, &largestBlock, &tempC10, &resetReason,
+                   &cycles, &aborted, &rfTo, &rfInc, &badLines, &drvErr) == 12) {
+            portENTER_CRITICAL(&healthMux_);
+            health_.valid = true;
+            health_.uptimeSec = (uint32_t)uptimeSec;
+            health_.freeHeap = (uint32_t)freeHeap;
+            health_.minFreeHeap = (uint32_t)minFreeHeap;
+            health_.largestBlock = (uint32_t)largestBlock;
+            health_.tempC10 = (int16_t)tempC10;
+            health_.resetReason = (uint8_t)resetReason;
+            health_.cycles = (uint32_t)cycles;
+            health_.abortedCycles = (uint32_t)aborted;
+            health_.radioTimeouts = (uint32_t)rfTo;
+            health_.radioIncomplete = (uint32_t)rfInc;
+            health_.uartBadLines = (uint32_t)badLines;
+            health_.uartDriverErrors = (uint32_t)drvErr;
+            healthReceivedMs_ = nowMs;
+            portEXIT_CRITICAL(&healthMux_);
+        }
+        lastLineMs_ = nowMs;
+        heardAny_ = true;
         return;
     }
     lastLineMs_ = nowMs;
