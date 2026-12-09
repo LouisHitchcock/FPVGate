@@ -541,6 +541,38 @@ bool C5MultiPilot::deleteLap(uint8_t pilot, uint8_t index, bool merge) {
     return ok;
 }
 
+bool C5MultiPilot::setPilotLaps(uint8_t pilot, const uint32_t* lapMs, uint8_t count) {
+    if (pilot >= C5Link::C5_MAX_PILOTS || !updateMutex_ || count > MAX_RACE_LAPS) return false;
+    if (count > 0 && !lapMs) return false;
+    xSemaphoreTake(updateMutex_, portMAX_DELAY);
+    bool ok = false;
+    if (running_ && ((racerMask_ >> pilot) & 1u)) {
+        portENTER_CRITICAL(&lapMux_);
+        uint32_t sumMs = 0, best1 = 0, best3 = 0;
+        for (uint8_t k = 0; k < count; ++k) {
+            laps_[pilot][k] = lapMs[k];
+            sumMs += lapMs[k];
+            if (k > 0 && (!best1 || lapMs[k] < best1)) best1 = lapMs[k];
+            if (k >= 3) {
+                const uint32_t s3 = lapMs[k - 2] + lapMs[k - 1] + lapMs[k];
+                if (!best3 || s3 < best3) best3 = s3;
+            }
+        }
+        for (uint8_t k = count; k < MAX_RACE_LAPS; ++k) laps_[pilot][k] = 0;
+        lapCount_[pilot] = count;
+        totalLaps_[pilot] = count;
+        bestLapMs_[pilot] = best1;
+        best3ConsecMs_[pilot] = best3;
+        lastCrossingUs_[pilot] = count > 0 ? (raceStartUs_ + (uint64_t)sumMs * 1000ULL) : 0;
+        if (maxLaps_ > 0 && count > maxLaps_) finishedMask_ |= (uint8_t)(1u << pilot);
+        else finishedMask_ &= (uint8_t)~(1u << pilot);
+        ok = true;
+        portEXIT_CRITICAL(&lapMux_);
+    }
+    xSemaphoreGive(updateMutex_);
+    return ok;
+}
+
 namespace {
 struct RecalcWorkspace {
     uint8_t enter[C5Link::C5_MAX_PILOTS];

@@ -1312,87 +1312,6 @@ function deleteC5LiveLap(slot, idx, button) {
     });
 }
 
-let raceLiveBarWired = false;
-function initRaceLiveBar() {
-  if (raceLiveBarWired) return;
-  const bar = document.getElementById("raceLiveBar");
-  if (!bar) return;
-  raceLiveBarWired = true;
-  const inp = document.getElementById("raceLiveMinLap");
-  const dec = document.getElementById("raceLiveMinLapDec");
-  const inc = document.getElementById("raceLiveMinLapInc");
-  const tune = document.getElementById("raceLiveTuneBtn");
-  const recalc = document.getElementById("raceRecalcBtn");
-  const st = document.getElementById("raceLiveStatus");
-  const applyMinLap = async (val) => {
-    const sec = Math.max(0.5, Math.min(60, Math.round((parseFloat(val) || 2) * 10) / 10));
-    if (inp) inp.value = sec.toFixed(1);
-    const mlapCfg = document.getElementById("minLap");
-    if (mlapCfg) mlapCfg.value = sec.toFixed(1);
-    const mlapCal = document.getElementById("c5pLiveMinLap");
-    if (mlapCal) mlapCal.value = sec.toFixed(1);
-    if (st) st.textContent = "Updating min lap…";
-    renderUnifiedRaceView();
-    try {
-      const r = await fetch("/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ minLap: Math.round(sec * 10) }),
-      });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      if (st) st.textContent = `Min lap set to ${sec.toFixed(1)}s`;
-    } catch (err) {
-      if (st) st.textContent = "Failed to update min lap";
-    }
-  };
-  if (inp) inp.addEventListener("change", (e) => applyMinLap(e.target.value));
-  const step = (d) => {
-    const cur = parseFloat(inp?.value) || parseFloat(document.getElementById("minLap")?.value) || 2;
-    applyMinLap(cur + d);
-  };
-  if (dec) dec.addEventListener("click", () => step(-0.5));
-  if (inc) inc.addEventListener("click", () => step(0.5));
-  if (tune) tune.addEventListener("click", () => {
-    const calibTab = document.getElementById("nav-link-calib");
-    if (calibTab) calibTab.click();
-  });
-  if (recalc) recalc.addEventListener("click", async () => {
-    recalc.disabled = true;
-    if (st) st.textContent = "Recalculating from live RSSI…";
-    try {
-      const r = await fetch("/api/c5/race/recalculate", { method: "POST" });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
-      if (st) st.textContent = "Laps recalculated ✓";
-      await c5RaceResync();
-    } catch (err) {
-      if (st) st.textContent = "Recalculate failed: " + (err.message || err);
-    } finally {
-      recalc.disabled = false;
-    }
-  });
-}
-
-function syncRaceLiveBar() {
-  initRaceLiveBar();
-  const bar = document.getElementById("raceLiveBar");
-  const hint = document.getElementById("raceLiveHint");
-  const show = !!(raceRunning && typeof c5ReceiverSelected === "function" && c5ReceiverSelected());
-  if (bar) {
-    bar.style.display = show ? "flex" : "none";
-    if (show) {
-      const inp = document.getElementById("raceLiveMinLap");
-      const cfg = document.getElementById("minLap");
-      if (inp && cfg && document.activeElement !== inp && cfg.value) {
-        inp.value = parseFloat(cfg.value).toFixed(1);
-      }
-    } else {
-      const st = document.getElementById("raceLiveStatus");
-      if (st) st.textContent = "";
-    }
-  }
-  if (hint) hint.style.display = show ? "" : "none";
-}
 
 function addC5ManualLap(slot, button) {
   if (button) button.disabled = true;
@@ -1464,7 +1383,6 @@ function announceC5RaceLap(racer, idx, seconds) {
 
 // Render the race view - switches between personal (single) and multi-pilot view
 function renderUnifiedRaceView() {
-  syncRaceLiveBar();
   const multi = c5MultiRaceView();
   document.getElementById("lapCounter").style.display = multi ? "none" : "";
   document.getElementById("addLapButton").style.display = c5ReceiverSelected() ? "none" : "";
@@ -1632,7 +1550,11 @@ function renderMultiPilotRaceView() {
         }
         const [status, statusClass] = (!inPracticeView && maxLaps > 0 && r.completedCount >= maxLaps) ? ["Finished", "finished"]
           : started ? (raceRunning ? [inPracticeView ? "Practicing" : "Racing", "racing"] : ["Stopped", ""]) : ["Awaiting Gate 1", ""];
-        return `<tr>
+        const rowSlot = r.pilot.id && r.pilot.id.startsWith("c5-") ? parseInt(r.pilot.id.slice(3), 10) : -1;
+        const rowDbl = (rowSlot >= 0 && raceRunning)
+          ? ` ondblclick="openLiveMarshalEditor(${rowSlot})" class="mps-row-marshal" title="Double-click to open live RSSI marshal editor"`
+          : "";
+        return `<tr${rowDbl}>
           <td class="mps-pos">${started ? i + 1 : "-"}</td>
           <td class="mps-pilot"><span class="mps-name"><span class="multi-pilot-dot" style="--pilot-color:${colorHex}"></span>${escapeHtml(r.pilot.name || `Pilot ${i + 1}`)}</span></td>
           <td>${r.completedCount}</td>
@@ -1666,7 +1588,11 @@ function renderMultiPilotRaceView() {
   for (const pilot of pilots) {
     const colorHex = '#' + (pilot.color).toString(16).padStart(6, '0');
     const localBadge = pilot.isLocal ? ' â˜…' : '';
-    headerHtml += `<th class="pilot-header" style="border-top: 4px solid ${colorHex};">${escapeHtml(pilot.name)}${localBadge}</th>`;
+    const hdrSlot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
+    const hdrDbl = (hdrSlot >= 0 && raceRunning)
+      ? ` ondblclick="openLiveMarshalEditor(${hdrSlot})" title="Double-click to open live RSSI marshal editor" style="border-top: 4px solid ${colorHex}; cursor: pointer;"`
+      : ` style="border-top: 4px solid ${colorHex};"`;
+    headerHtml += `<th class="pilot-header"${hdrDbl}>${escapeHtml(pilot.name)}${localBadge}</th>`;
   }
   headerHtml += '</tr>';
   thead.innerHTML = headerHtml;
@@ -1695,15 +1621,12 @@ function renderMultiPilotRaceView() {
         }
         
         const c5Slot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
-        const liveMinLapSec = parseFloat(document.getElementById("raceLiveMinLap")?.value) || parseFloat(document.getElementById("minLap")?.value) || 0;
-        const isShort = raceRunning && c5Slot >= 0 && lapIdx > 0 && liveMinLapSec > 0 && lapTime < liveMinLapSec;
-        const shortTag = isShort ? `<span class="live-short-tag" title="Shorter than Min Lap (${liveMinLapSec.toFixed(1)}s)">⚠ short</span>` : '';
-        const delBtn = (c5Slot >= 0 && raceRunning)
-          ? `<button type="button" class="live-lap-del" onclick="deleteC5LiveLap(${c5Slot}, ${lapIdx}, this)" title="Delete ${lapIdx === 0 ? "Gate 1" : "Lap " + lapIdx}" aria-label="Delete ${lapIdx === 0 ? "Gate 1" : "Lap " + lapIdx}">×</button>`
+        const cellDbl = (c5Slot >= 0 && raceRunning)
+          ? ` ondblclick="openLiveMarshalEditor(${c5Slot})" title="Double-click to open live RSSI marshal editor"`
           : '';
         bodyHtml += `
-          <td class="pilot-lap${isFastest ? ' fastest' : ''}${isShort ? ' live-lap-short' : ''}" style="border-left: 3px solid ${colorHex};">
-            <div class="lap-time live-lap-row"><span>${lapTime.toFixed(3)}s</span>${shortTag}${delBtn}</div>
+          <td class="pilot-lap${isFastest ? ' fastest' : ''}" style="border-left: 3px solid ${colorHex};"${cellDbl}>
+            <div class="lap-time">${lapTime.toFixed(3)}s</div>
             ${gapHtml}
           </td>
         `;
@@ -7834,7 +7757,16 @@ function openRaceEditor(index) {
     suppressClick: false,
   };
 
+  const titleTxt = document.getElementById("marshalTitleText");
+  if (titleTxt) titleTxt.textContent = i18n.t("history.edit_modal_title") || "Edit Race";
+  const liveBadge = document.getElementById("marshalLiveBadge");
+  if (liveBadge) liveBadge.style.display = "none";
+  const refreshBtn = document.getElementById("marshalRefreshLiveBtn");
+  if (refreshBtn) refreshBtn.style.display = "none";
+  const saveBtn = document.getElementById("marshalSaveBtn");
+  if (saveBtn) saveBtn.textContent = i18n.t("history.edit_save") || "Save Changes";
   const details = document.getElementById("marshalDetails");
+  details.style.display = "";
   details.open = false;
   details.oninput = updateMarshalDetailsSummary;
   document.getElementById("raceName").value = race.name || "";
@@ -7923,6 +7855,140 @@ function openRaceEditor(index) {
 function closeMarshalModal() {
   document.getElementById("marshalModal").style.display = "none";
   marshalState = null;
+}
+
+async function openLiveMarshalEditor(initialSlot) {
+  if (!raceRunning || !c5ReceiverSelected()) return;
+  let raceData = null;
+  try {
+    const r = await fetch("/api/c5/race", { cache: "no-store" });
+    if (r.ok) raceData = await r.json();
+  } catch (e) { console.warn("[Marshal] live race fetch failed:", e); }
+  const cfgSlots = (typeof C5UI !== "undefined" && typeof C5UI.getSlots === "function") ? C5UI.getSlots() : [];
+  const pilots = [];
+  if (raceData && raceData.racers && Array.isArray(raceData.pilots)) {
+    for (const p of raceData.pilots) {
+      if (!((raceData.racers >> p.slot) & 1)) continue;
+      const cfg = cfgSlots[p.slot] || {};
+      pilots.push({
+        slot: p.slot,
+        name: p.name || `Pilot ${p.slot + 1}`,
+        frequency: p.frequency || cfg.freq || 0,
+        color: p.color ?? c5ColorInt(cfg.color),
+        enter: Number.isFinite(cfg.enter) ? cfg.enter : 120,
+        exit: Number.isFinite(cfg.exit) ? cfg.exit : 100,
+        lapTimes: (p.laps || []).map(ms => Math.round(Number(ms) || 0)).filter(ms => ms > 0),
+      });
+    }
+  } else {
+    for (const r of c5RaceRacers()) {
+      const cfg = cfgSlots[r.slot] || {};
+      const lapsSec = (c5Race.laps && c5Race.laps[r.slot]) || [];
+      pilots.push({
+        slot: r.slot,
+        name: r.name || `Pilot ${r.slot + 1}`,
+        frequency: r.freq || cfg.freq || 0,
+        color: c5ColorInt(r.color || cfg.color),
+        enter: Number.isFinite(cfg.enter) ? cfg.enter : 120,
+        exit: Number.isFinite(cfg.exit) ? cfg.exit : 100,
+        lapTimes: lapsSec.map(s => Math.round(s * 1000)).filter(ms => ms > 0),
+      });
+    }
+  }
+  if (!pilots.length) return;
+  let startIdx = pilots.findIndex(p => p.slot === Number(initialSlot));
+  if (startIdx < 0) startIdx = 0;
+  const curMinLapSec = parseFloat(document.getElementById("minLap")?.value) || 2.0;
+  const curMinLapMs = Math.round(curMinLapSec * 1000);
+  marshalState = {
+    isLive: true,
+    index: -1,
+    race: { syncMode: 3, minLapMs: curMinLapMs, timestamp: raceData?.timestamp || 0 },
+    pilots,
+    pilotIndex: startIdx,
+    hasHistory: true,
+    editLaps: pilots[startIdx].lapTimes.slice(),
+    raceTimestamp: raceData?.timestamp || 0,
+    samples: [],
+    intervalMs: 20,
+    truncated: false,
+    absPasses: segmentsToAbsPasses(pilots[startIdx].lapTimes),
+    selected: [],
+    enter: pilots[startIdx].enter,
+    exit: pilots[startIdx].exit,
+    minLapMs: curMinLapMs,
+    viewStartMs: 0,
+    viewSpanMs: 1,
+    drag: null,
+    suppressClick: false,
+    hiddenSlots: new Set(),
+  };
+  const titleTxt = document.getElementById("marshalTitleText");
+  if (titleTxt) titleTxt.textContent = "Live Race Marshal";
+  const liveBadge = document.getElementById("marshalLiveBadge");
+  if (liveBadge) liveBadge.style.display = "inline-flex";
+  const refreshBtn = document.getElementById("marshalRefreshLiveBtn");
+  if (refreshBtn) refreshBtn.style.display = "";
+  const saveBtn = document.getElementById("marshalSaveBtn");
+  if (saveBtn) saveBtn.textContent = "Apply to Live Race";
+  const details = document.getElementById("marshalDetails");
+  if (details) { details.open = false; details.style.display = "none"; }
+  const pilotControls = document.getElementById("marshalPilotControls");
+  if (pilotControls) pilotControls.style.display = "flex";
+  const mlEl = document.getElementById("marshalMinLap");
+  const mlSpan = document.getElementById("marshalMinLapSpan");
+  if (mlEl) mlEl.value = curMinLapSec.toFixed(1);
+  if (mlSpan) mlSpan.textContent = curMinLapSec.toFixed(1) + "s";
+  document.getElementById("marshalTruncated").style.display = "none";
+  document.getElementById("marshalMeta").textContent = "Loading live RSSI trace…";
+  document.getElementById("marshalModal").style.display = "flex";
+  applyMarshalGuidePreference();
+  bindMarshalCanvasHandlers();
+  marshalSwitchPilot(startIdx, true);
+  renderMarshalPilotList();
+  refreshLiveMarshalTrace();
+}
+window.openLiveMarshalEditor = openLiveMarshalEditor;
+
+function refreshLiveMarshalTrace() {
+  if (!marshalState || !marshalState.isLive) return;
+  const loadingState = marshalState;
+  const btn = document.getElementById("marshalRefreshLiveBtn");
+  if (btn) btn.disabled = true;
+  fetch("/api/marshal/rssi?live=1", { cache: "no-store" })
+    .then((r) => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.arrayBuffer().then(decodeRaceTrace);
+    })
+    .then((data) => {
+      if (marshalState !== loadingState) return;
+      marshalState.channels = data.channels;
+      marshalState.times = data.times;
+      marshalState.legacySamples = null;
+      const curP = marshalState.pilots[marshalState.pilotIndex];
+      marshalState.samples = (curP && data.channels[curP.slot]) || data.channels[0] || [];
+      marshalState.hasHistory = marshalState.samples.length > 0;
+      marshalState.intervalMs = data.intervalMs || 20;
+      marshalState.truncated = !!data.truncated;
+      setMarshalGraphVisible(marshalState.hasHistory);
+      marshalState.viewStartMs = 0;
+      marshalState.viewSpanMs = marshalRaceDurationMs();
+      marshalClampView();
+      const dur = (marshalRaceDurationMs() / 1000).toFixed(1);
+      document.getElementById("marshalMeta").textContent = `Live trace · ${marshalState.samples.length} samples @ ${marshalState.intervalMs} ms (${dur} s)`;
+      document.getElementById("marshalTruncated").style.display = marshalState.truncated ? "inline" : "none";
+      renderMarshalPilotList();
+      renderMarshalLapsList();
+      drawMarshalChart();
+    })
+    .catch((err) => {
+      if (marshalState !== loadingState) return;
+      marshalState.hasHistory = false;
+      setMarshalGraphVisible(false);
+      renderLapEditList();
+      document.getElementById("marshalMeta").textContent = "Live RSSI trace not available yet (" + (err.message || err) + ") — you can still edit lap times below.";
+    })
+    .finally(() => { if (btn) btn.disabled = false; });
 }
 
 function closeMarshalModalOnBackdrop(event) {
@@ -8536,6 +8602,36 @@ function assertSaved(data, what) {
 function saveRaceChanges() {
   if (!marshalState) return;
   if (!marshalStorePilot()) return;
+  if (marshalState.isLive) {
+    const payload = {
+      minLapMs: Number(marshalState.minLapMs) || undefined,
+      pilots: marshalState.pilots.map(p => ({ slot: p.slot, lapTimes: (p.lapTimes || []).map(ms => Math.round(Number(ms) || 0)).filter(ms => ms > 0) })),
+    };
+    const btn = document.getElementById("marshalSaveBtn");
+    if (btn) btn.disabled = true;
+    return fetch("/api/c5/race/setLaps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+    })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+        if (payload.minLapMs) {
+          const secStr = (payload.minLapMs / 1000).toFixed(1);
+          const mlCfg = document.getElementById("minLap"); if (mlCfg) mlCfg.value = secStr;
+          const mlCal = document.getElementById("c5pLiveMinLap"); if (mlCal) mlCal.value = secStr;
+        }
+        closeMarshalModal();
+        return c5RaceResync();
+      })
+      .catch((err) => {
+        console.error("[Marshal] Live apply failed:", err);
+        const meta = document.getElementById("marshalMeta");
+        if (meta) meta.textContent = "Failed to apply live edits: " + (err.message || err);
+      })
+      .finally(() => { if (btn) btn.disabled = false; });
+  }
   const pilotEdits = marshalState.pilots.map(p => ({ lapTimes: p.lapTimes.slice() }));
   const ts = marshalState.raceTimestamp || marshalState.race.timestamp;
 

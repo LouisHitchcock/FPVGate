@@ -161,6 +161,7 @@ public:
     void setMinLapMs(uint32_t ms);
     void updateLiveRoster();
     bool deleteLap(uint8_t pilot, uint8_t index, bool merge = false);
+    bool setPilotLaps(uint8_t pilot, const uint32_t* lapMs, uint8_t count);
     // Stream RSSI frames (elapsedMs, 8x 0..255 samples) and recalculate laps
     // under the current enter/exit thresholds and minLapMs. Zero static RAM.
     bool applyRecalculatedFrames(bool (*streamFn)(bool (*onFrame)(uint32_t, const uint8_t[8], void*), void* ctx, void* user),

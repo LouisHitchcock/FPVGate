@@ -54,6 +54,7 @@ const C5UI = (() => {
   let calib = { phase: "idle", ambient: [], samples: [], results: [] };
   let lastCards = 0;
   let geom = null;           // chart geometry from the last draw
+  let overlayGeom = null;    // debug overlay chart geometry from the last draw
   const listeners = new Set();
   let lastRaceState = false;
   const emitChange = () => { listeners.forEach(fn => { try { fn(); } catch (_) {} }); };
@@ -428,6 +429,55 @@ const C5UI = (() => {
     };
     cv.addEventListener("pointerup", endDrag);
     cv.addEventListener("pointercancel", endDrag);
+    const handleChartDblClick = (e, g) => {
+      if (!live.race || typeof window.openLiveMarshalEditor !== "function") return;
+      const hit = hitTestChartPilot(e, g);
+      if (hit >= 0 && hit < 8) { focus = hit; refreshCardStates(); }
+      window.openLiveMarshalEditor(hit);
+    };
+    cv.addEventListener("dblclick", e => handleChartDblClick(e, geom));
+    const dbgCv = document.getElementById("debugC5Chart");
+    if (dbgCv && !dbgCv.dataset.marshalBound) {
+      dbgCv.dataset.marshalBound = "1";
+      dbgCv.addEventListener("dblclick", e => handleChartDblClick(e, overlayGeom));
+    }
+    cards.addEventListener("dblclick", e => {
+      if (!live.race || typeof window.openLiveMarshalEditor !== "function") return;
+      const row = e.target.closest(".c5p-row");
+      if (!row || e.target.matches("input")) return;
+      const slot = +row.dataset.i;
+      if (Number.isInteger(slot)) window.openLiveMarshalEditor(slot);
+    });
+  }
+
+  function hitTestChartPilot(e, g) {
+    let hit = focus;
+    if (!g || !g.box || !(g.span > 0)) return hit;
+    const x = e.offsetX, y = e.offsetY;
+    let bestDist = Infinity;
+    if (x > g.box.r && Array.isArray(g.labels) && g.labels.length) {
+      for (const l of g.labels) {
+        if (!pilots[l.i] || !pilots[l.i].freq || pilots[l.i].hidden || !pilots[l.i].race) continue;
+        const d = Math.abs((l.ly ?? l.y) - y);
+        if (d < bestDist) { bestDist = d; hit = l.i; }
+      }
+      if (bestDist < Infinity) return hit;
+    }
+    const tClick = g.t0 + clamp((x - g.box.l) / Math.max(1, g.box.r - g.box.l), 0, 1) * g.span;
+    for (let i = 0; i < 8; i++) {
+      if (!pilots[i].freq || pilots[i].hidden || !pilots[i].race) continue;
+      const h = hist[i];
+      if (!h || !h.t.length) continue;
+      let val = h.v[h.v.length - 1];
+      if (x <= g.box.r) {
+        const idx = lowerBound(h.t, tClick);
+        const k = idx >= h.t.length ? h.t.length - 1 : (idx > 0 && (tClick - h.t[idx - 1]) < (h.t[idx] - tClick) ? idx - 1 : idx);
+        val = h.v[k];
+      }
+      const d = Math.abs(g.Y(val) - y);
+      if (d < bestDist) { bestDist = d; hit = i; }
+    }
+    return hit;
   }
 
   function nearThreshold(y) {
@@ -565,7 +615,7 @@ const C5UI = (() => {
         finishCalibration("Calibration stopped because the race, receiver or channel setup changed. Start again when ready.");
       }
       $("#c5pFocusHint").textContent = live.race
-        ? "Live edit active (saves on stop) — drag Enter/Exit lines, adjust Min Lap, then click Recalculate Laps."
+        ? "Live race — double-click any pilot or trace on the graph to open the RSSI marshalling editor."
         : "Drag the selected pilot's Enter and Exit lines on the chart.";
     }
   }
@@ -793,7 +843,8 @@ const C5UI = (() => {
     const box = overlay ? { l: 24, r: W - 58, t: 6, b: H - 14 } : { l: 36, r: W - 92, t: 10, b: H - 22 };
     const X = t => box.l + (t - t0) / span * (box.r - box.l);
     const Y = v => box.b - (v - yLo) / (yHi - yLo) * (box.b - box.t);
-    if (!overlay) geom = { Y, invY: y => yLo + (box.b - y) / (box.b - box.t) * (yHi - yLo), box };
+    const curGeom = { X, Y, invY: y => yLo + (box.b - y) / (box.b - box.t) * (yHi - yLo), box, t0, span, labels: [] };
+    if (overlay) overlayGeom = curGeom; else geom = curGeom;
     const text = css("--text-color") || "#999", grid = css("--border-color") || "#444";
 
     ctx.font = overlay ? "9px system-ui, sans-serif" : "11px system-ui, sans-serif";
@@ -874,6 +925,7 @@ const C5UI = (() => {
     });
     ctx.restore();
     drawLabels(ctx, box, labels, overlay);
+    curGeom.labels = labels;
     if (!overlay) drawHover(ctx, box, t0, X);
   }
 

@@ -40,6 +40,7 @@
 #include <esp_wifi.h>
 #include <HTTPClient.h>
 #include <memory>
+#include <array>
 #include <vector>
 
 #include "debug.h"
@@ -1834,6 +1835,49 @@ EEPROM:\n";
         request->send(200, "application/json", "{\"status\":\"OK\"}");
     });
 
+    // Replace laps for one or more C5 slots during a running race (from mid-race Visual Marshal).
+    auto *setLiveLapsHandler = new AsyncCallbackJsonWebHandler("/api/c5/race/setLaps", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (!c5MultiPilot || !timer || !timer->isRaceRunning()) {
+            request->send(409, "application/json", "{\"error\":\"no race running\"}");
+            return;
+        }
+        JsonObject obj = json.as<JsonObject>();
+        if (obj["minLapMs"].is<uint32_t>()) {
+            uint32_t ml = obj["minLapMs"].as<uint32_t>();
+            if (ml >= 500 && ml <= 60000) {
+                conf->setRaceLimits(conf->getMaxLaps(), (uint16_t)(ml / 100u), conf->getMaxHeatTime30s());
+                c5MultiPilot->setMinLapMs(ml);
+            }
+        }
+        if (!obj["pilots"].is<JsonArray>()) {
+            request->send(400, "application/json", "{\"error\":\"pilots array required\"}");
+            return;
+        }
+        bool anyUpdated = false;
+        for (JsonObject p : obj["pilots"].as<JsonArray>()) {
+            if (!p["slot"].is<int>() || !p["lapTimes"].is<JsonArray>()) continue;
+            const int slot = p["slot"].as<int>();
+            if (slot < 0 || slot >= 8) continue;
+            JsonArray times = p["lapTimes"].as<JsonArray>();
+            uint32_t buf[C5MultiPilot::MAX_RACE_LAPS];
+            uint8_t n = 0;
+            for (JsonVariant v : times) {
+                if (n >= C5MultiPilot::MAX_RACE_LAPS) break;
+                uint32_t ms = v.as<uint32_t>();
+                if (ms > 0) buf[n++] = ms;
+            }
+            if (c5MultiPilot->setPilotLaps((uint8_t)slot, buf, n)) anyUpdated = true;
+        }
+        if (!anyUpdated) {
+            request->send(409, "application/json", "{\"error\":\"no active pilots updated\"}");
+            return;
+        }
+        if (c5RaceControl) c5RaceControl->requestSyncRoster();
+        broadcastC5RaceSync();
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+    server.addHandler(setLiveLapsHandler);
+
     // C5 firmware: an application image from FPVGateC5MK as the raw body.
     // It is checked as it arrives (c5ImageChunk) and kept in LittleFS until
     // POST /api/c5/update sends it to the C5 over the link.
@@ -2819,7 +2863,56 @@ EEPROM:\n";
             }));
         led->on(200);
     };
-    server.on("/api/marshal/rssi", HTTP_GET, [sendTrace](AsyncWebServerRequest* request) {
+    server.on("/api/marshal/rssi", HTTP_GET, [this, sendTrace](AsyncWebServerRequest* request) {
+        if (request->hasParam("live")) {
+            RaceRssiRecorder* rec = timer ? timer->getRssiRecorder() : nullptr;
+            if (!rec || !timer->isRaceRunning()) {
+                request->send(409, "application/json", "{\"error\":\"no live race recording\"}");
+                return;
+            }
+            rec->flushActive(pdMS_TO_TICKS(1500));
+            size_t fileBytes = 0;
+            if (!storage->fileSize(RACE_RSSI_ACTIVE_PATH, fileBytes) || fileBytes < RACE_RSSI_HEADER_SIZE) {
+                request->send(404, "application/json", "{\"error\":\"no live RSSI samples yet\"}");
+                return;
+            }
+            if (rec->getChannels() == 8) {
+                uint32_t frames = (uint32_t)((fileBytes - RACE_RSSI_HEADER_SIZE) / 12u);
+                if (frames > RACE_RSSI_MAX_SAMPLES) frames = RACE_RSSI_MAX_SAMPLES;
+                const size_t totalBytes = RACE_RSSI_HEADER_SIZE + (size_t)frames * 12u;
+                const uint16_t iv = rec->getIntervalMs() ? rec->getIntervalMs() : RACE_RSSI_INTERVAL_MS;
+                const uint8_t truncFlag = rec->pendingTruncated() ? 1 : 0;
+                std::shared_ptr<std::array<uint8_t, 12>> hdr(new std::array<uint8_t, 12>{
+                    'F', 'G', 'R', 'H', 2,
+                    (uint8_t)(iv & 0xFFu), (uint8_t)((iv >> 8) & 0xFFu),
+                    (uint8_t)(frames & 0xFFu), (uint8_t)((frames >> 8) & 0xFFu),
+                    (uint8_t)((frames >> 16) & 0xFFu), (uint8_t)((frames >> 24) & 0xFFu),
+                    truncFlag
+                });
+                request->send(request->beginResponse("application/octet-stream", totalBytes,
+                    [this, hdr, totalBytes](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                        if (index >= totalBytes) return 0;
+                        size_t avail = totalBytes - index;
+                        size_t want = maxLen < avail ? maxLen : avail;
+                        size_t written = 0;
+                        if (index < 12) {
+                            size_t hTake = 12 - index;
+                            if (hTake > want) hTake = want;
+                            memcpy(buffer, hdr->data() + index, hTake);
+                            written += hTake;
+                            index += hTake;
+                            want -= hTake;
+                        }
+                        if (want > 0) {
+                            written += storage->readBinaryRange(RACE_RSSI_ACTIVE_PATH, index, buffer + written, want);
+                        }
+                        return written;
+                    }));
+                return;
+            }
+            request->send(404, "application/json", "{\"error\":\"live trace requires multi-channel recording\"}");
+            return;
+        }
         if (!request->hasParam("timestamp")) {
             request->send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing timestamp\"}");
             return;

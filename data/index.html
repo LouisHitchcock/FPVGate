@@ -231,27 +231,6 @@
         <div id="raceCountdownOverlay" class="race-countdown-overlay" style="display: none;" aria-hidden="true">
           <span id="raceCountdownNumber">10</span>
         </div>
-        <!-- Live Race Edit Bar (shown during active C5 races) -->
-        <section class="c5p-livebar race-livebar" id="raceLiveBar" aria-label="Live race adjustments" style="display:none">
-          <div class="c5p-lv-ml">
-            <label for="raceLiveMinLap">Min lap</label>
-            <div class="c5p-lv-step">
-              <button type="button" class="c5p-lv-stepbtn" id="raceLiveMinLapDec" aria-label="Decrease min lap">−</button>
-              <input type="number" id="raceLiveMinLap" class="c5p-lv-inp" min="0.5" max="60" step="0.1" aria-label="Minimum lap time in seconds">
-              <span class="c5p-lv-unit">s</span>
-              <button type="button" class="c5p-lv-stepbtn" id="raceLiveMinLapInc" aria-label="Increase min lap">+</button>
-            </div>
-          </div>
-          <div class="c5p-lv-rules">
-            <span class="c5p-lv-rule"><i class="c5p-lv-dot g"></i>Applies to new passes now</span>
-            <span class="c5p-lv-rule"><i class="c5p-lv-dot f"></i>Saved to flash on Stop</span>
-          </div>
-          <div class="c5p-lv-acts">
-            <button type="button" class="c5p-lv-tune" id="raceLiveTuneBtn" title="Open Calibration to adjust pilot Enter/Exit thresholds live">⚙ Tune</button>
-            <button type="button" class="c5p-btn c5p-small c5p-lv-recalc" id="raceRecalcBtn" title="Re-run lap detection on the live race RSSI trace with current thresholds &amp; Min Lap">↻ Recalculate laps</button>
-            <span id="raceLiveStatus" class="c5p-lv-status" role="status" aria-live="polite"></span>
-          </div>
-        </section>
         <!-- Unified Multi-Pilot Race View -->
         <div id="unifiedRaceView">
           <table id="lapTable" class="unified-lap-table">
@@ -266,7 +245,6 @@
             </tbody>
           </table>
         </div>
-        <p id="raceLiveHint" class="race-live-hint" style="display:none">Delete a false lap with <strong>×</strong> (click once to arm, again to confirm) — a middle lap’s time merges into the next lap. Use <strong>↻ Recalculate laps</strong> to re-detect from the live RSSI trace.</p>
 
         <!-- Personal Mode: Lap Analysis -->
         <div id="lapAnalysis" class="lap-analysis">
@@ -568,7 +546,7 @@
       <div class="modal-content marshal-modal-content">
         <div class="marshal-header">
           <div>
-            <h3 id="marshalTitle" style="margin: 0" data-i18n="history.edit_modal_title">Edit Race</h3>
+            <h3 id="marshalTitle" style="margin: 0; display: inline-flex; align-items: center; gap: 8px;"><span id="marshalTitleText" data-i18n="history.edit_modal_title">Edit Race</span><span id="marshalLiveBadge" class="marshal-live-badge" style="display:none">LIVE</span></h3>
             <p id="marshalMeta" class="marshal-meta" aria-live="polite"></p>
           </div>
           <button type="button" onclick="closeMarshalModal()" class="marshal-btn marshal-btn-secondary" data-i18n="history.close">Close</button>
@@ -626,6 +604,7 @@
                 <button type="button" class="marshal-btn marshal-zoom-btn" onclick="marshalZoomIn()" title="Zoom in" aria-label="Zoom in" data-i18n-title="history.marshal_zoom_in" data-i18n-aria-label="history.marshal_zoom_in">+</button>
                 <button type="button" class="marshal-btn marshal-zoom-btn" onclick="marshalZoomOut()" title="Zoom out" aria-label="Zoom out" data-i18n-title="history.marshal_zoom_out" data-i18n-aria-label="history.marshal_zoom_out">−</button>
                 <button type="button" class="marshal-btn marshal-zoom-btn" onclick="marshalZoomReset()" data-i18n="history.marshal_zoom_reset">Reset</button>
+                <button type="button" id="marshalRefreshLiveBtn" class="marshal-btn marshal-zoom-btn" onclick="refreshLiveMarshalTrace()" style="display:none" title="Fetch latest RSSI samples from the running race">↻ Live</button>
               </div>
             </div>
 
@@ -675,7 +654,7 @@
               <button type="button" id="marshalRecalcBtn" onclick="marshalRecalculate()" class="marshal-btn" data-i18n="history.marshal_recalc">Recalculate Laps</button>
               <button type="button" id="marshalApplyThresholdsBtn" onclick="marshalApplyThresholds()" class="marshal-btn" hidden style="display:none">Apply to Current Pilot</button>
               <button type="button" id="marshalDeleteBtn" onclick="marshalDeleteSelected()" class="marshal-btn marshal-btn-danger" disabled data-i18n="history.marshal_delete_pass">Delete Selected Pass</button>
-              <button type="button" onclick="saveRaceChanges()" class="marshal-btn marshal-btn-primary" data-i18n="history.edit_save">Save Changes</button>
+              <button type="button" id="marshalSaveBtn" onclick="saveRaceChanges()" class="marshal-btn marshal-btn-primary" data-i18n="history.edit_save">Save Changes</button>
             </div>
             <p id="marshalThresholdStatus" role="status" hidden></p>
           </div>

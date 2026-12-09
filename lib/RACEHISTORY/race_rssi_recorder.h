@@ -102,6 +102,9 @@ class RaceRssiRecorder {
     uint32_t pendingSampleCount() const { return sampleCount; }
     uint16_t pendingIntervalMs() const { return intervalMs; }
     bool pendingTruncated() const { return truncated; }
+    bool isRecording() const { return recording; }
+    uint8_t getChannels() const { return channels; }
+    uint16_t getIntervalMs() const { return intervalMs; }
     // Rename pending capture to permanent sidecar for race timestamp; fills meta.
     bool attachToRace(uint32_t timestamp, RaceRssiMeta& outMeta);
     static String sidecarPathForTimestamp(uint32_t timestamp);
