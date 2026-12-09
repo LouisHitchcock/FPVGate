@@ -95,6 +95,10 @@ public:
     uint32_t commandWriteFailures() const { return commandWriteFailures_; }
     bool pauseForStorage(uint32_t timeoutMs = 1500);
     void resumeAfterStorage();
+    // Temporary 8-slot frequency override for idle spectrum scans (no EEPROM/config mutation).
+    void setSpectrumOverride(const uint16_t freqs[C5_MAX_PILOTS]);
+    void clearSpectrumOverride();
+    bool spectrumOverrideActive() const { return spectrumOverrideActive_; }
     uint32_t tuneToTuningUs() const { return tuneToTuningUs_; }
     uint32_t tuningToReadyUs() const { return tuningToReadyUs_; }
     uint32_t readyToFirstSampleUs() const { return readyToFirstSampleUs_; }
@@ -238,6 +242,9 @@ private:
     bool cycleSeqValid_ = false;
     uint32_t scanRecords_ = 0;
     uint32_t badRecords_ = 0;
+    mutable portMUX_TYPE spectrumMux_ = portMUX_INITIALIZER_UNLOCKED;
+    volatile bool spectrumOverrideActive_ = false;
+    uint16_t spectrumOverride_[C5_MAX_PILOTS] = {};
     uint32_t badLengths_ = 0, badCrcs_ = 0, badShapes_ = 0;
     // Arduino dispatches hardware errors from its UART event task.
     volatile uint32_t uartFifoOverflows_ = 0, uartBufferFull_ = 0;

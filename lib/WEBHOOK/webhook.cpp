@@ -2,6 +2,17 @@
 #include "debug.h"
 #include <HTTPClient.h>
 #include <WiFi.h>
+#ifdef FPVGATE_ETH_W5500
+#include "ethnet.h"
+#endif
+
+static bool webhookNetworkReady() {
+    bool ready = (WiFi.status() == WL_CONNECTED) || (WiFi.softAPgetStationNum() > 0);
+#ifdef FPVGATE_ETH_W5500
+    ready = ready || ethnet_has_ip();
+#endif
+    return ready;
+}
 
 WebhookManager::WebhookManager() : webhookCount(0), enabled(true), queueHead(0), queueTail(0), queueCount(0), lastWebhookMs(0) {
     memset(webhookIPs, 0, sizeof(webhookIPs));
@@ -117,8 +128,8 @@ void WebhookManager::triggerRaceColor(uint32_t colorHex) {
 }
 
 bool WebhookManager::sendDirectJSON(const char* ip, const char* json) {
-    if (WiFi.status() != WL_CONNECTED) {
-        DEBUG("Direct webhook skipped - WiFi not connected\n");
+    if (!webhookNetworkReady()) {
+        DEBUG("Direct webhook skipped - no active network\n");
         return false;
     }
     
@@ -147,9 +158,8 @@ bool WebhookManager::sendDirectJSON(const char* ip, const char* json) {
 }
 
 void WebhookManager::queueRequest(const char* endpoint) {
-    // Don't queue webhooks if WiFi isn't ready yet
-    if (WiFi.status() != WL_CONNECTED) {
-        DEBUG("Webhook skipped (WiFi not ready): %s\n", endpoint);
+    if (!webhookNetworkReady()) {
+        DEBUG("Webhook skipped (no active network): %s\n", endpoint);
         return;
     }
     
@@ -212,9 +222,8 @@ void WebhookManager::sendWebhook(const char* ip, const char* endpoint) {
     
     http.setTimeout(WEBHOOK_TIMEOUT_MS);
     
-    // Check WiFi is connected before attempting HTTP
-    if (WiFi.status() != WL_CONNECTED) {
-        DEBUG("Webhook skipped - WiFi not connected\n");
+    if (!webhookNetworkReady()) {
+        DEBUG("Webhook skipped - no active network\n");
         return;
     }
     

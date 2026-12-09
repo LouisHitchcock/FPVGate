@@ -215,19 +215,49 @@ void C5Link::sendTune(uint8_t pilot) {
     sampleSeqValid_ = false;
 }
 
+void C5Link::setSpectrumOverride(const uint16_t freqs[C5_MAX_PILOTS]) {
+    portENTER_CRITICAL(&spectrumMux_);
+    for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) spectrumOverride_[i] = freqs[i];
+    spectrumOverrideActive_ = true;
+    portEXIT_CRITICAL(&spectrumMux_);
+}
+
+void C5Link::clearSpectrumOverride() {
+    portENTER_CRITICAL(&spectrumMux_);
+    spectrumOverrideActive_ = false;
+    for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) spectrumOverride_[i] = 0;
+    portEXIT_CRITICAL(&spectrumMux_);
+}
+
 bool C5Link::slotsChanged() const {
+    if (spectrumOverrideActive_) {
+        bool changed = false;
+        portENTER_CRITICAL(&spectrumMux_);
+        for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i)
+            if (sentSlots_[i] != spectrumOverride_[i]) { changed = true; break; }
+        portEXIT_CRITICAL(&spectrumMux_);
+        return changed;
+    }
     for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i)
         if (sentSlots_[i] != config_->getC5Frequency(i)) return true;
     return false;
 }
 
 void C5Link::sendSlots(uint32_t nowMs) {
-    Config::TimingProfile profiles[8];
-    config_->readC5TimingProfiles(profiles);
+    uint16_t target[C5_MAX_PILOTS] = {};
+    if (spectrumOverrideActive_) {
+        portENTER_CRITICAL(&spectrumMux_);
+        for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) target[i] = spectrumOverride_[i];
+        portEXIT_CRITICAL(&spectrumMux_);
+    } else {
+        Config::TimingProfile profiles[8];
+        config_->readC5TimingProfiles(profiles);
+        for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) target[i] = profiles[i].frequency;
+    }
     char command[8 * 6 + 4] = "P";
     size_t n = 1;
     for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) {
-        sentSlots_[i] = profiles[i].frequency;
+        sentSlots_[i] = target[i];
         n += snprintf(command + n, sizeof(command) - n, ",%u", sentSlots_[i]);
     }
     sendPayload(command);
@@ -607,6 +637,7 @@ void C5Link::handleRecord(uint32_t nowMs) {
         const uint16_t value = raw & 0x3FFu;
         rssi_[i] = value;
         activePilot_ = i;
+        if (spectrumOverrideActive_) continue;
         const uint8_t next = (uint8_t)((sampleHead_[i] + 1u) % SAMPLE_QUEUE_DEPTH);
         if (next == sampleTail_[i]) {
             ++sampleQueueDrops_;

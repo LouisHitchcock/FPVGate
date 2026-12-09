@@ -1194,7 +1194,7 @@ void Webserver::startServices() {
     // This is critical for iOS Safari which requires CORS for EventSource/SSE
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
     DefaultHeaders::Instance().addHeader("Access-Control-Max-Age", "600");
-    DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "POST,GET,OPTIONS");
+    DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "*");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");
     DEBUG("CORS headers configured\n");
@@ -1234,7 +1234,7 @@ void Webserver::startServices() {
         // Not on event streams: their messages are small, and slowed down
         // they back up in AsyncEventSource's queue (up to 32 copies each),
         // which costs more heap than the cap saves.
-        const bool stream = request->url().endsWith("/events");
+        const bool stream = request->url().endsWith("/events") || request->url().endsWith("/ws");
         const String& url = request->url();
         const bool webAsset = request->method() == HTTP_GET && !url.startsWith("/api/") &&
             (url == "/" || url.lastIndexOf('.') > url.lastIndexOf('/'));

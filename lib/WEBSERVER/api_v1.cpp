@@ -11,6 +11,7 @@
 #include <ESPAsyncWebServer.h>
 #include <AsyncJson.h>
 #include <esp_timer.h>
+#include <esp_heap_caps.h>
 #include <atomic>
 #include <mutex>
 #include <map>
@@ -71,16 +72,69 @@ struct Record {
     uint32_t seq;
     uint8_t divisor;
 };
-Record ring[64];
-constexpr uint32_t SampleCapacity = 256;
+constexpr uint32_t RingCapacity = 64;
+constexpr uint32_t MaxWsClients = 4;
+constexpr size_t WsMinInternalHeap = 24576;
+constexpr uint16_t MaxSpectrumBins = 160;
+// Allocated in PSRAM when present (reclaiming ~10.5 KB internal SRAM on PSRAM boards).
+Record *ring = nullptr;
 struct SampleRow {
     int64_t us;
     uint16_t raw[8];
     uint8_t enabled;
 };
-SampleRow samples[SampleCapacity];
+SampleRow *samples = nullptr;
+uint32_t sampleCapacity = 256;
 uint32_t sampleSeq;
 int64_t nextSampleUs;
+
+struct SpectrumState {
+    bool active = false;
+    bool live = false;
+    uint32_t clientId = 0;
+    uint16_t startMhz = C5_MIN_MHZ;
+    uint16_t stopMhz = C5_MAX_MHZ;
+    uint16_t stepMhz = 5;
+    uint16_t binCount = 0;
+    uint16_t batchStart = 0;
+    uint8_t batchLen = 0;
+    uint32_t passStartMs = 0;
+    uint32_t batchSetMs = 0;
+    uint32_t batchBaseRecords = 0;
+    float lastSweepHz = 0.0f;
+    uint16_t *values = nullptr;
+};
+SpectrumState spectrum;
+
+bool wsTelemetryReady(uint32_t id) {
+    AsyncWebSocketClient *c = ws.client(id);
+    return c && c->canSend() && c->queueLen() < 2;
+}
+
+void programSpectrumBatch(uint32_t nowMs) {
+    uint16_t batch[MAX_PILOTS] = {};
+    uint8_t count = 0;
+    for (uint8_t i = 0; i < MAX_PILOTS && spectrum.batchStart + i < spectrum.binCount; ++i) {
+        const uint32_t mhz = uint32_t(spectrum.startMhz) + uint32_t(spectrum.batchStart + i) * spectrum.stepMhz;
+        batch[i] = uint16_t(mhz > spectrum.stopMhz ? spectrum.stopMhz : mhz);
+        ++count;
+    }
+    spectrum.batchLen = count;
+    spectrum.batchSetMs = nowMs;
+    spectrum.batchBaseRecords = receiverLink ? receiverLink->scanRecords() : 0;
+    if (receiverLink)
+        receiverLink->setSpectrumOverride(batch);
+}
+
+void stopSpectrumScan() {
+    if (!spectrum.active)
+        return;
+    spectrum.active = false;
+    spectrum.live = false;
+    spectrum.clientId = 0;
+    if (receiverLink)
+        receiverLink->clearSpectrumOverride();
+}
 std::atomic<uint8_t> rxValue{0};
 int slotUpdate(JsonVariant body, int single);
 
@@ -95,7 +149,10 @@ void health(JsonDocument &doc) {
     doc["c5Connected"] = online;
     doc["c5Version"] = receiverLink ? receiverLink->version() : "";
     doc["scanRateHz"] = scanRateHz;
-    doc["sweepHz"] = nullptr;
+    if (spectrum.active && spectrum.lastSweepHz > 0.0f)
+        doc["sweepHz"] = spectrum.lastSweepHz;
+    else
+        doc["sweepHz"] = nullptr;
     doc["wifiRssi"] = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
 #ifdef FPVGATE_ETH_W5500
     doc["ethLink"] = ethnet_link_up();
@@ -120,7 +177,7 @@ void clockFields(JsonDocument &doc) {
     doc["latestPassSeq"] = latest.load();
 }
 String hello() {
-    JsonDocument doc;
+    JsonDocument doc(&jsonAllocator);
     clockFields(doc);
     doc["type"] = "hello";
     doc["schemaVersion"] = 1;
@@ -131,6 +188,7 @@ String hello() {
     doc["capabilities"].add("set_nodes");
     doc["capabilities"].add("identify");
     doc["capabilities"].add("health");
+    doc["capabilities"].add("scan");
     doc["discoveryPort"] = 39491;
     doc["nodesMax"] = nodes();
     doc["rawMax"] = nodes() == 8 ? 1023 : 255;
@@ -169,7 +227,7 @@ void fields(JsonObject obj, const Record &record) {
         obj["floorRaw"] = nullptr;
 }
 void edge(const C5EdgeEvent &e) {
-    JsonDocument doc;
+    JsonDocument doc(&jsonAllocator);
     doc["bootId"] = boot;
     doc["us"] = expand(e.us, esp_timer_get_time());
     doc["slot"] = e.pilot;
@@ -249,7 +307,8 @@ bool truncated(uint32_t since) { return latest > 64 && since < latest - 64; }
 template <class F> void replay(uint32_t since, F emit) {
     uint32_t count = std::min(latest.load(), uint32_t(64));
     for (uint32_t i = 0; i < count; ++i) {
-        const Record &r = ring[(latest - count + i) % 64];
+        if (!ring) break;
+        const Record &r = ring[(latest - count + i) % RingCapacity];
         if (r.seq > since)
             emit(r);
     }
@@ -258,7 +317,9 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
                  size_t len) {
     auto id = client->id();
     if (type == WS_EVT_CONNECT) {
-        if (!connections || xQueueSend(connections, &id, 0) != pdTRUE) {
+        if (!connections || ws.count() > MaxWsClients ||
+            heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < WsMinInternalHeap ||
+            xQueueSend(connections, &id, 0) != pdTRUE) {
             client->close(1013);
             return;
         }
@@ -281,7 +342,7 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
         }
         if (!frame->final || frame->index + len != frame->len)
             return;
-        JsonDocument cmd, out;
+        JsonDocument cmd(&jsonAllocator), out(&jsonAllocator);
         auto error = deserializeJson(cmd, message);
         message = "";
         if (error) {
@@ -347,7 +408,7 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
             const bool accepted = effectHandler && effectHandler(op, cmd.as<JsonVariantConst>());
             out["ok"] = accepted;
             if (accepted) {
-                JsonDocument event;
+                JsonDocument event(&jsonAllocator);
                 event["command"] = op;
                 event["gateUs"] = esp_timer_get_time();
                 if (strcmp(op, "identify") == 0)
@@ -403,6 +464,59 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
                 return;
             }
             out["type"] = "error";
+        } else if (strcmp(op, "scan") == 0) {
+            const char *mode = cmd["mode"] | "once";
+            out["type"] = "scan";
+            if (strcmp(mode, "stop") == 0) {
+                stopSpectrumScan();
+                out["ok"] = true;
+                out["status"] = 200;
+                out["mode"] = "stop";
+            } else if (strcmp(mode, "once") == 0 || strcmp(mode, "live") == 0) {
+                const bool c5Ready = nodes() == 8 && receiverLink && receiverLink->online(millis()) && spectrum.values;
+                if (!c5Ready) {
+                    out["ok"] = false;
+                    out["status"] = 503;
+                } else if (timer && timer->isRaceRunning()) {
+                    out["ok"] = false;
+                    out["status"] = 409;
+                } else {
+                    int startMhz = cmd["startMhz"] | C5_MIN_MHZ;
+                    int stopMhz = cmd["stopMhz"] | C5_MAX_MHZ;
+                    int stepMhz = cmd["stepMhz"] | 5;
+                    if (startMhz < C5_MIN_MHZ) startMhz = C5_MIN_MHZ;
+                    if (stopMhz > C5_MAX_MHZ) stopMhz = C5_MAX_MHZ;
+                    if (stepMhz < 1) stepMhz = 1;
+                    if (stepMhz > 50) stepMhz = 50;
+                    uint16_t bins = stopMhz >= startMhz ? uint16_t((stopMhz - startMhz) / stepMhz + 1) : 0;
+                    if (!bins || bins > MaxSpectrumBins) {
+                        out["ok"] = false;
+                        out["status"] = 400;
+                    } else {
+                        const uint32_t nowMs = millis();
+                        spectrum.active = true;
+                        spectrum.live = (strcmp(mode, "live") == 0);
+                        spectrum.clientId = id;
+                        spectrum.startMhz = uint16_t(startMhz);
+                        spectrum.stopMhz = uint16_t(stopMhz);
+                        spectrum.stepMhz = uint16_t(stepMhz);
+                        spectrum.binCount = bins;
+                        spectrum.batchStart = 0;
+                        spectrum.passStartMs = nowMs;
+                        programSpectrumBatch(nowMs);
+                        out["ok"] = true;
+                        out["status"] = 200;
+                        out["mode"] = mode;
+                        out["startMhz"] = spectrum.startMhz;
+                        out["stopMhz"] = spectrum.stopMhz;
+                        out["stepMhz"] = spectrum.stepMhz;
+                        out["bins"] = spectrum.binCount;
+                    }
+                }
+            } else {
+                out["ok"] = false;
+                out["status"] = 400;
+            }
         } else
             out["type"] = "error";
         if (cmd["id"].is<JsonVariant>())
@@ -411,12 +525,12 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
     }
 }
 void collectSamples(int64_t now) {
-    if (now < nextSampleUs)
+    if (!samples || now < nextSampleUs)
         return;
     if (!nextSampleUs || now - nextSampleUs >= 10000)
         nextSampleUs = now;
     nextSampleUs += 10000;
-    auto &row = samples[sampleSeq++ % SampleCapacity];
+    auto &row = samples[sampleSeq++ % sampleCapacity];
     row.us = now;
     row.enabled = 0;
     for (int i = 0; i < nodes(); ++i) {
@@ -427,9 +541,9 @@ void collectSamples(int64_t now) {
     }
 }
 void sendSamples(uint32_t id, Subscription &sub) {
-    if (!sub.sampleHz || !ws.availableForWrite(id))
+    if (!samples || !sub.sampleHz || !wsTelemetryReady(id))
         return;
-    const uint32_t oldest = sampleSeq > SampleCapacity ? sampleSeq - SampleCapacity + 1 : 1;
+    const uint32_t oldest = sampleSeq > sampleCapacity ? sampleSeq - sampleCapacity + 1 : 1;
     const uint32_t end = sub.sampleReplay ? sub.replayUntil : sampleSeq;
     const uint32_t stride = sub.sampleHz == 100 ? 1 : 2;
     bool truncated = sub.nextSample < oldest;
@@ -444,7 +558,7 @@ void sendSamples(uint32_t id, Subscription &sub) {
     if (!sub.sampleReplay && count < sub.batchSize)
         return;
     if (!count) {
-        JsonDocument doc;
+        JsonDocument doc(&jsonAllocator);
         doc["type"] = "rssiReplayEnd";
         doc["latestSeq"] = end;
         doc["truncated"] = sub.sampleReplayLost;
@@ -455,8 +569,8 @@ void sendSamples(uint32_t id, Subscription &sub) {
         return;
     }
     count = std::min(count, uint32_t(sub.batchSize));
-    const auto &initial = samples[(first - 1) % SampleCapacity];
-    JsonDocument doc;
+    const auto &initial = samples[(first - 1) % sampleCapacity];
+    JsonDocument doc(&jsonAllocator);
     doc["type"] = "rssiBatch";
     doc["rawMax"] = nodes() == 8 ? 1023 : 255;
     doc["bootId"] = boot;
@@ -468,7 +582,7 @@ void sendSamples(uint32_t id, Subscription &sub) {
     doc["replay"] = sub.sampleReplay;
     auto rows = doc["samples"].to<JsonArray>();
     for (uint32_t offset = 0; offset < count * stride; offset += stride) {
-        const auto &row = samples[(first + offset - 1) % SampleCapacity];
+        const auto &row = samples[(first + offset - 1) % sampleCapacity];
         doc["offsetUs"].add(row.us - initial.us);
         doc["enabledMask"].add(row.enabled);
         auto values = rows.add<JsonArray>();
@@ -507,7 +621,7 @@ void discover(uint32_t now) {
     if (size != sizeof(query) - 1 || memcmp(message, query, sizeof(query) - 1) != 0 ||
         (discoveryAnswered && now - lastDiscoveryMs < 20))
         return;
-    JsonDocument doc;
+    JsonDocument doc(&jsonAllocator);
     identity(doc);
     doc["bootId"] = boot;
     doc["wsPath"] = "/api/v1/ws";
@@ -530,9 +644,9 @@ void stream(Subscription &sub, uint32_t id, const C5Peak peaks[], uint8_t inside
         else
             sub.peaks[i].merge(peaks[i]);
     }
-    if (now - sub.last < 1000000 / sub.hz || (id ? !ws.availableForWrite(id) : sse.avgPacketsWaiting() > 4))
+    if (now - sub.last < 1000000 / sub.hz || (id ? !wsTelemetryReady(id) : sse.avgPacketsWaiting() > 4))
         return;
-    JsonDocument doc;
+    JsonDocument doc(&jsonAllocator);
     doc["type"] = "rssi";
     doc["us"] = now;
     doc["inMask"] = inside;
@@ -550,7 +664,7 @@ void stream(Subscription &sub, uint32_t id, const C5Peak peaks[], uint8_t inside
     }
 }
 void sendReplay(uint32_t id, Subscription &sub) {
-    if (!sub.replaying)
+    if (!ring || !sub.replaying)
         return;
     while (sub.replayNext <= sub.replayLast && ws.availableForWrite(id)) {
         const Record &record = ring[(sub.replayNext - 1) % 64];
@@ -559,14 +673,14 @@ void sendReplay(uint32_t id, Subscription &sub) {
             ++sub.replayNext;
             continue;
         }
-        JsonDocument doc;
+        JsonDocument doc(&jsonAllocator);
         fields(doc.to<JsonObject>(), record);
         if (!ws.text(id, encode(doc)))
             return;
         ++sub.replayNext;
     }
     if (sub.replayNext > sub.replayLast && ws.availableForWrite(id)) {
-        JsonDocument doc;
+        JsonDocument doc(&jsonAllocator);
         doc["type"] = "replayEnd";
         doc["latestSeq"] = sub.replayLast;
         doc["truncated"] = sub.lost;
@@ -602,7 +716,7 @@ void slotFields(JsonObject obj, int i) {
 }
 void info(AsyncWebServerRequest *req) {
     Lock lock(mutex);
-    JsonDocument doc;
+    JsonDocument doc(&jsonAllocator);
     clockFields(doc);
     doc["schemaVersion"] = 1;
     identity(doc);
@@ -707,7 +821,7 @@ int slotUpdate(JsonVariant body, int single) {
     for (int i = 0; i < nodes(); ++i)
         if (gainChanged || (mask & (1 << i))) {
             observed[i] = conf->timingSlot(i);
-            JsonDocument event;
+            JsonDocument event(&jsonAllocator);
             slotFields(event.to<JsonObject>(), i);
             event["gain"] = conf->getC5Gain();
             event["persisted"] = saved;
@@ -721,8 +835,8 @@ bool linked() { return rhLinkCurrent(millis(), leaseMs.load(), 15000); }
 void pass(const C5Pass &p) {
     Lock lock(mutex);
     Record record{p, expand(p.crossingUs, esp_timer_get_time()), ++latest, uint8_t(nodes() == 8 ? 4 : 1)};
-    ring[(latest - 1) % 64] = record;
-    JsonDocument doc;
+    if (ring) ring[(latest - 1) % RingCapacity] = record;
+    JsonDocument doc(&jsonAllocator);
     fields(doc.to<JsonObject>(), record);
     publish(PASS, doc);
 }
@@ -737,7 +851,7 @@ void race(const char *state) {
     if (strcmp(next, raceState) == 0)
         return;
     raceState = next;
-    JsonDocument doc;
+    JsonDocument doc(&jsonAllocator);
     doc["state"] = raceState;
     doc["us"] = esp_timer_get_time();
     doc["elapsedMs"] = timer->getElapsedRaceTimeMs();
@@ -758,6 +872,44 @@ void update() {
     collectSamples(esp_timer_get_time());
     if (nowMs % 5 == 0)
         discover(nowMs);
+    if (spectrum.active) {
+        if (!receiverLink || !spectrum.values || (timer && timer->isRaceRunning()) || !ws.hasClient(spectrum.clientId)) {
+            stopSpectrumScan();
+        } else {
+            const uint32_t elapsedBatch = nowMs - spectrum.batchSetMs;
+            const uint32_t recDelta = receiverLink->scanRecords() - spectrum.batchBaseRecords;
+            if ((recDelta >= 3 && elapsedBatch >= 12) || elapsedBatch >= 120) {
+                for (uint8_t j = 0; j < spectrum.batchLen; ++j)
+                    spectrum.values[spectrum.batchStart + j] = receiverLink->rssi(j);
+                spectrum.batchStart += spectrum.batchLen;
+                if (spectrum.batchStart >= spectrum.binCount) {
+                    const uint32_t passMs = std::max<uint32_t>(1u, nowMs - spectrum.passStartMs);
+                    spectrum.lastSweepHz = 1000.0f / float(passMs);
+                    if (wsTelemetryReady(spectrum.clientId)) {
+                        JsonDocument sdoc(&jsonAllocator);
+                        sdoc["type"] = "scan";
+                        sdoc["startMhz"] = spectrum.startMhz;
+                        sdoc["stopMhz"] = spectrum.stopMhz;
+                        sdoc["stepMhz"] = spectrum.stepMhz;
+                        sdoc["passMs"] = passMs;
+                        auto vals = sdoc["values"].to<JsonArray>();
+                        for (uint16_t k = 0; k < spectrum.binCount; ++k)
+                            vals.add(spectrum.values[k]);
+                        ws.text(spectrum.clientId, encode(sdoc));
+                    }
+                    if (spectrum.live) {
+                        spectrum.batchStart = 0;
+                        spectrum.passStartMs = nowMs;
+                        programSpectrumBatch(nowMs);
+                    } else {
+                        stopSpectrumScan();
+                    }
+                } else {
+                    programSpectrumBatch(nowMs);
+                }
+            }
+        }
+    }
     if (receiverLink && nowMs - scanSampleMs >= 1000) {
         const uint32_t records = receiverLink->scanRecords();
         scanRateHz = uint64_t(records - scanSampleRecords) * 1000 / (nowMs - scanSampleMs);
@@ -795,7 +947,7 @@ void update() {
             const auto &old = observed[i];
             if (observedReady && (slot.frequency != old.frequency || slot.enter != old.enter ||
                                   slot.exit != old.exit || gain != observedGain)) {
-                JsonDocument doc;
+                JsonDocument doc(&jsonAllocator);
                 slotFields(doc.to<JsonObject>(), i);
                 doc["gain"] = gain;
                 doc["persisted"] = true;
@@ -853,6 +1005,22 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
     scanSampleMs = millis();
     scanSampleRecords = link ? link->scanRecords() : 0;
     raceState = timer->isRaceRunning() ? "running" : "idle";
+    if (!ring) {
+        ring = static_cast<Record *>(heap_caps_calloc(RingCapacity, sizeof(Record), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!ring) ring = static_cast<Record *>(calloc(RingCapacity, sizeof(Record)));
+    }
+    if (!samples) {
+        sampleCapacity = 256;
+        samples = static_cast<SampleRow *>(heap_caps_calloc(sampleCapacity, sizeof(SampleRow), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!samples) {
+            sampleCapacity = 64;
+            samples = static_cast<SampleRow *>(calloc(sampleCapacity, sizeof(SampleRow)));
+        }
+    }
+    if (!spectrum.values) {
+        spectrum.values = static_cast<uint16_t *>(heap_caps_calloc(MaxSpectrumBins, sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!spectrum.values) spectrum.values = static_cast<uint16_t *>(calloc(MaxSpectrumBins, sizeof(uint16_t)));
+    }
     connections = xQueueCreate(16, sizeof(uint32_t));
     director = events;
     rxQueue = xQueueCreate(32, sizeof(RxRecord));
@@ -904,7 +1072,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
     });
     server.on("/api/v1/diagnostics", HTTP_GET, [link, battery](AsyncWebServerRequest *request) {
         Lock lock(mutex);
-        JsonDocument doc;
+        JsonDocument doc(&jsonAllocator);
         health(doc);
         doc["scanRecords"] = link ? link->scanRecords() : 0;
         doc["scanRateHz"] = scanRateHz;
@@ -970,7 +1138,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
     server.on("/api/v1/clock", HTTP_GET, [](AsyncWebServerRequest *r) {
         Lock lock(mutex);
         refresh();
-        JsonDocument doc;
+        JsonDocument doc(&jsonAllocator);
         clockFields(doc);
         r->send(200, "application/json", encode(doc));
     });
