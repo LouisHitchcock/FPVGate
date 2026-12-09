@@ -27,7 +27,7 @@ bool Storage::lockSdGlobal(TickType_t timeout) {
 }
 
 void Storage::unlockSdGlobal() {
-    unlockSdGlobal();
+    spiMutexGive();
     if (g_sdMutex) xSemaphoreGiveRecursive(g_sdMutex);
 }
 
@@ -639,7 +639,7 @@ bool Storage::migrateSoundsToSD() {
     }
     
     // Check if sounds already exist on SD
-    spiMutexTake();
+    if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
     bool soundsExist = SD.exists("/sounds");
     unlockSdGlobal();
     
@@ -657,7 +657,7 @@ bool Storage::migrateSoundsToSD() {
     DEBUG("\n=== Migrating sounds to SD card ===\n");
     
     // Create sounds directory on SD
-    spiMutexTake();
+    if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
     bool mkdirOk = SD.mkdir("/sounds");
     unlockSdGlobal();
     
