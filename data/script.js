@@ -1272,20 +1272,126 @@ function handleC5RaceLap(d) {
 function deleteC5LiveLap(slot, idx, button) {
   if (!raceRunning) return;
   const laps = c5Race.laps[slot] || [];
-  const t = laps[idx];
   const label = idx === 0 ? "Gate 1" : `Lap ${idx}`;
   const isMiddle = idx > 0 && idx + 1 < laps.length;
-  const msg = isMiddle
-    ? `Delete ${label} (${Number(t).toFixed(2)}s) and merge its time into Lap ${idx + 1}?`
-    : `Delete ${label} (${Number(t).toFixed(2)}s)?`;
-  if (!confirm(msg)) return;
-  if (button) button.disabled = true;
+  const stEl = document.getElementById("raceLiveStatus");
+  if (button && button.dataset.armed !== "1") {
+    document.querySelectorAll(".live-lap-del.armed").forEach((b) => {
+      if (b !== button) { b.dataset.armed = "0"; b.classList.remove("armed"); b.textContent = "×"; }
+    });
+    button.dataset.armed = "1";
+    button.classList.add("armed");
+    button.textContent = isMiddle ? "Merge?" : "Delete?";
+    button.title = isMiddle
+      ? `Click again to delete ${label} and merge into Lap ${idx + 1}`
+      : `Click again to delete ${label}`;
+    if (button._armTimer) clearTimeout(button._armTimer);
+    button._armTimer = setTimeout(() => {
+      if (button.dataset.armed === "1") {
+        button.dataset.armed = "0";
+        button.classList.remove("armed");
+        button.textContent = "×";
+      }
+    }, 3500);
+    return;
+  }
+  if (button) {
+    if (button._armTimer) clearTimeout(button._armTimer);
+    button.disabled = true;
+    button.textContent = "…";
+  }
   fetch(`/api/c5/deleteLap?pilot=${encodeURIComponent(slot)}&index=${encodeURIComponent(idx)}&merge=${isMiddle ? 1 : 0}`, { method: "POST" })
     .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return c5RaceResync(); })
+    .then(() => {
+      if (stEl) stEl.textContent = isMiddle ? `Deleted ${label} (merged into Lap ${idx + 1})` : `Deleted ${label}`;
+    })
     .catch(err => {
       console.error("[C5] deleteLap failed:", err);
-      if (button) button.disabled = false;
+      if (stEl) stEl.textContent = "Delete failed";
+      if (button) { button.disabled = false; button.dataset.armed = "0"; button.classList.remove("armed"); button.textContent = "×"; }
     });
+}
+
+let raceLiveBarWired = false;
+function initRaceLiveBar() {
+  if (raceLiveBarWired) return;
+  const bar = document.getElementById("raceLiveBar");
+  if (!bar) return;
+  raceLiveBarWired = true;
+  const inp = document.getElementById("raceLiveMinLap");
+  const dec = document.getElementById("raceLiveMinLapDec");
+  const inc = document.getElementById("raceLiveMinLapInc");
+  const tune = document.getElementById("raceLiveTuneBtn");
+  const recalc = document.getElementById("raceRecalcBtn");
+  const st = document.getElementById("raceLiveStatus");
+  const applyMinLap = async (val) => {
+    const sec = Math.max(0.5, Math.min(60, Math.round((parseFloat(val) || 2) * 10) / 10));
+    if (inp) inp.value = sec.toFixed(1);
+    const mlapCfg = document.getElementById("minLap");
+    if (mlapCfg) mlapCfg.value = sec.toFixed(1);
+    const mlapCal = document.getElementById("c5pLiveMinLap");
+    if (mlapCal) mlapCal.value = sec.toFixed(1);
+    if (st) st.textContent = "Updating min lap…";
+    renderUnifiedRaceView();
+    try {
+      const r = await fetch("/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ minLap: Math.round(sec * 10) }),
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      if (st) st.textContent = `Min lap set to ${sec.toFixed(1)}s`;
+    } catch (err) {
+      if (st) st.textContent = "Failed to update min lap";
+    }
+  };
+  if (inp) inp.addEventListener("change", (e) => applyMinLap(e.target.value));
+  const step = (d) => {
+    const cur = parseFloat(inp?.value) || parseFloat(document.getElementById("minLap")?.value) || 2;
+    applyMinLap(cur + d);
+  };
+  if (dec) dec.addEventListener("click", () => step(-0.5));
+  if (inc) inc.addEventListener("click", () => step(0.5));
+  if (tune) tune.addEventListener("click", () => {
+    const calibTab = document.getElementById("nav-link-calib");
+    if (calibTab) calibTab.click();
+  });
+  if (recalc) recalc.addEventListener("click", async () => {
+    recalc.disabled = true;
+    if (st) st.textContent = "Recalculating from live RSSI…";
+    try {
+      const r = await fetch("/api/c5/race/recalculate", { method: "POST" });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+      if (st) st.textContent = "Laps recalculated ✓";
+      await c5RaceResync();
+    } catch (err) {
+      if (st) st.textContent = "Recalculate failed: " + (err.message || err);
+    } finally {
+      recalc.disabled = false;
+    }
+  });
+}
+
+function syncRaceLiveBar() {
+  initRaceLiveBar();
+  const bar = document.getElementById("raceLiveBar");
+  const hint = document.getElementById("raceLiveHint");
+  const show = !!(raceRunning && typeof c5ReceiverSelected === "function" && c5ReceiverSelected());
+  if (bar) {
+    bar.style.display = show ? "flex" : "none";
+    if (show) {
+      const inp = document.getElementById("raceLiveMinLap");
+      const cfg = document.getElementById("minLap");
+      if (inp && cfg && document.activeElement !== inp && cfg.value) {
+        inp.value = parseFloat(cfg.value).toFixed(1);
+      }
+    } else {
+      const st = document.getElementById("raceLiveStatus");
+      if (st) st.textContent = "";
+    }
+  }
+  if (hint) hint.style.display = show ? "" : "none";
 }
 
 function addC5ManualLap(slot, button) {
@@ -1358,6 +1464,7 @@ function announceC5RaceLap(racer, idx, seconds) {
 
 // Render the race view - switches between personal (single) and multi-pilot view
 function renderUnifiedRaceView() {
+  syncRaceLiveBar();
   const multi = c5MultiRaceView();
   document.getElementById("lapCounter").style.display = multi ? "none" : "";
   document.getElementById("addLapButton").style.display = c5ReceiverSelected() ? "none" : "";
@@ -1588,12 +1695,15 @@ function renderMultiPilotRaceView() {
         }
         
         const c5Slot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
+        const liveMinLapSec = parseFloat(document.getElementById("raceLiveMinLap")?.value) || parseFloat(document.getElementById("minLap")?.value) || 0;
+        const isShort = raceRunning && c5Slot >= 0 && lapIdx > 0 && liveMinLapSec > 0 && lapTime < liveMinLapSec;
+        const shortTag = isShort ? `<span class="live-short-tag" title="Shorter than Min Lap (${liveMinLapSec.toFixed(1)}s)">⚠ short</span>` : '';
         const delBtn = (c5Slot >= 0 && raceRunning)
-          ? `<button type="button" class="live-lap-del" onclick="deleteC5LiveLap(${c5Slot}, ${lapIdx}, this)" title="Delete ${lapIdx === 0 ? "Gate 1" : "Lap " + lapIdx}" style="margin-left:6px; padding:0 5px; font-size:11px; line-height:1.3; opacity:0.65; background:transparent; border:1px solid currentColor; border-radius:4px; cursor:pointer; color:inherit;">×</button>`
+          ? `<button type="button" class="live-lap-del" onclick="deleteC5LiveLap(${c5Slot}, ${lapIdx}, this)" title="Delete ${lapIdx === 0 ? "Gate 1" : "Lap " + lapIdx}" aria-label="Delete ${lapIdx === 0 ? "Gate 1" : "Lap " + lapIdx}">×</button>`
           : '';
         bodyHtml += `
-          <td class="pilot-lap${isFastest ? ' fastest' : ''}" style="border-left: 3px solid ${colorHex};">
-            <div class="lap-time" style="display:inline-flex; align-items:center;">${lapTime.toFixed(3)}s${delBtn}</div>
+          <td class="pilot-lap${isFastest ? ' fastest' : ''}${isShort ? ' live-lap-short' : ''}" style="border-left: 3px solid ${colorHex};">
+            <div class="lap-time live-lap-row"><span>${lapTime.toFixed(3)}s</span>${shortTag}${delBtn}</div>
             ${gapHtml}
           </td>
         `;
