@@ -638,7 +638,9 @@
         "fade": "Color Fade",
         "pulse": "Pulse",
         "sparkle": "Sparkle"
-      }
+      },
+      "count": "Number of LEDs:",
+      "count_tip": "Number of WS2812 LEDs connected to the LED pin (1–64)."
     },
     "elrs": {
       "title": "ELRS Backpack",

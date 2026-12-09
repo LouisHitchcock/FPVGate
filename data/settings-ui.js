@@ -442,6 +442,7 @@ const SettingsUI = (() => {
     const fadeInp = $('ledFadeColor');
     const strobeInp = $('ledStrobeColor');
     const manualInp = $('ledManualOverride');
+    const countInp = $('ledCount');
     if (!presetSel) return null;
 
     // Subtitle matching refined mockup
@@ -483,7 +484,7 @@ const SettingsUI = (() => {
       else gateOpts.prepend(sendRow);
     }
 
-    // Sticky live 24-LED preview bar matching m1b_refined_leds
+    // Live LED strip preview (scales up to 24 visible segments)
     const bar = element('div', 'led-preview-bar');
     const strip = element('div', 'led-strip');
     strip.setAttribute('aria-label', 'Live LED strip preview');
@@ -497,30 +498,7 @@ const SettingsUI = (() => {
     const summary = document.createElement('span');
     const boardNote = element('span', 'lx-boardnote');
     meta.append(summary, boardNote);
-
-    const evBar = element('div', 'lx-evbar');
-    const evLbl = document.createElement('span');
-    evLbl.textContent = 'Simulate race event';
-    evBar.append(evLbl);
-    let simEvent = null;
-    let simStart = 0;
-    [
-      ['start', '▶ Race start'],
-      ['lap', '⏱ Lap'],
-      ['stop', '■ Race stop']
-    ].forEach(([kind, label]) => {
-      const b = element('button', 'lx-evbtn');
-      b.type = 'button';
-      b.textContent = label;
-      b.addEventListener('click', () => {
-        simEvent = kind;
-        simStart = performance.now();
-        updateMeta();
-      });
-      evBar.append(b);
-    });
-
-    bar.append(strip, meta, evBar);
+    bar.append(strip, meta);
     const subNode = page.querySelector('.cfg-page-sub') || h2;
     if (subNode) subNode.after(bar);
     else page.prepend(bar);
@@ -575,18 +553,20 @@ const SettingsUI = (() => {
       return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
     };
 
+    const getLedCnt = () => Math.max(1, Math.min(64, parseInt(countInp?.value, 10) || 3));
     const updateMeta = () => {
       const opt = presetSel.options[presetSel.selectedIndex];
       const name = opt ? opt.textContent.trim() : 'LEDs';
       const br = Number(brightInp?.value ?? 80);
       const sp = Number(speedInp?.value ?? 5);
+      const cnt = getLedCnt();
+      const vis = Math.min(cnt, 24);
+      dots.forEach((d, idx) => { d.style.display = idx < vis ? '' : 'none'; });
       const manual = manualInp?.checked ? ' · manual lock' : '';
-      const simTag = simEvent ? (' · simulating ' + simEvent) : '';
-      summary.innerHTML = '<b>' + name + '</b> · ' + br + '/255 · speed ' + sp + manual + simTag;
-      const b = String(window.fpvgateBoard || '');
-      boardNote.textContent = b === 'FPVGateC5MKAIO'
-        ? 'C5MK AIO drives 3 × WS2812 on D7 · preview stretches the pattern'
-        : '24-segment live preview · scales to your LED count';
+      summary.innerHTML = '<b>' + name + '</b> · ' + br + '/255 · speed ' + sp + manual;
+      boardNote.textContent = cnt > 24
+        ? (cnt + ' × WS2812 · 24-segment preview')
+        : (cnt + ' × WS2812 · live preview');
     };
 
     let rafId = 0;
@@ -596,38 +576,18 @@ const SettingsUI = (() => {
       const p = Number(presetSel.value || 0);
       const rawBr = Math.max(0, Math.min(255, Number(brightInp?.value ?? 80))); const br = rawBr === 0 ? 0 : (0.28 + 0.72 * Math.pow(rawBr / 255, 0.6));
       const sp = Math.max(1, Number(speedInp?.value ?? 5));
+      const vis = Math.min(getLedCnt(), 24);
       const t = (ts / 1000) * (0.4 + sp * 0.22);
-
-      // Handle simulated race event overlay (1.5s)
-      let overrideRgb = null;
-      if (simEvent) {
-        const dt = (ts - simStart) / 1000;
-        if (dt > 1.45) {
-          simEvent = null;
-          updateMeta();
-        } else if (simEvent === 'start') {
-          const on = (dt < 0.26) || (dt > 0.42 && dt < 0.72);
-          overrideRgb = on ? [48, 224, 96] : [10, 14, 18];
-        } else if (simEvent === 'stop') {
-          const on = (dt < 0.26) || (dt > 0.42 && dt < 0.72);
-          overrideRgb = on ? [255, 64, 64] : [10, 14, 18];
-        } else if (simEvent === 'lap') {
-          const k = Math.max(0, 1 - dt / 0.55);
-          overrideRgb = [Math.round(255 * k), Math.round(255 * k), Math.round(255 * k)];
-        }
-      }
 
       const solidRgb = hexToRgb(solidInp?.value || '#c792ea');
       const fadeRgb = hexToRgb(fadeInp?.value || '#0080ff');
       const strobeRgb = hexToRgb(strobeInp?.value || '#ffffff');
       const pilotRgb = hexToRgb($('pilotColor')?.value || '#00d4ff');
 
-      for (let i = 0; i < 24; i++) {
+      for (let i = 0; i < vis; i++) {
         let rgb = [18, 22, 30];
-        if (overrideRgb) {
-          rgb = overrideRgb;
-        } else if (p === 1) { rgb = solidRgb; }
-        else if (p === 2) { rgb = hslToRgb((i * 15 + t * 120) % 360, 0.92, 0.52); }
+        if (p === 1) { rgb = solidRgb; }
+        else if (p === 2) { rgb = hslToRgb((i * (360 / Math.max(vis, 6)) + t * 120) % 360, 0.92, 0.52); }
         else if (p === 3) {
           const k = 0.22 + 0.78 * (0.5 + 0.5 * Math.sin(t * 2.4));
           rgb = fadeRgb.map(v => Math.round(v * k));
@@ -639,23 +599,23 @@ const SettingsUI = (() => {
           rgb = [Math.round(10 + 35 * f), Math.round(95 + 115 * f), Math.round(180 + 75 * f)];
         } else if (p === 6) {
           const phase = Math.floor(t * 4.5) % 2;
-          const half = i < 12;
+          const half = i < Math.ceil(vis / 2);
           rgb = (half === (phase === 0)) ? [255, 32, 32] : [24, 108, 255];
         } else if (p === 7) {
           rgb = (Math.floor(t * 7) % 2 === 0) ? strobeRgb : [16, 20, 26];
         } else if (p === 8) {
-          const head = (t * 14) % 24;
-          const dist = (head - i + 24) % 24;
-          const k = dist < 7 ? Math.pow(1 - dist / 7, 1.8) : 0;
+          const head = (t * 10) % vis;
+          const dist = (head - i + vis) % vis;
+          const tail = Math.max(2, Math.min(7, vis));
+          const k = dist < tail ? Math.pow(1 - dist / tail, 1.8) : 0;
           rgb = solidRgb.map(v => Math.round(v * k));
         } else if (p === 9) { rgb = pilotRgb; }
 
-        if (p === 0 && !overrideRgb) {
+        if (p === 0) {
           dots[i].style.background = '#141720';
           dots[i].style.boxShadow = 'inset 0 0 0 1px #ffffff12';
         } else {
-          const scale = overrideRgb ? 1 : br;
-          const r = Math.round(rgb[0] * scale), g = Math.round(rgb[1] * scale), b = Math.round(rgb[2] * scale);
+          const r = Math.round(rgb[0] * br), g = Math.round(rgb[1] * br), b = Math.round(rgb[2] * br);
           const col = 'rgb(' + r + ',' + g + ',' + b + ')';
           dots[i].style.background = col;
           dots[i].style.boxShadow = (r + g + b) > 36 ? ('0 0 8px rgba(' + r + ',' + g + ',' + b + ',0.6)') : 'inset 0 0 0 1px #ffffff12';
@@ -670,7 +630,7 @@ const SettingsUI = (() => {
       if (shouldRun && !rafId) rafId = requestAnimationFrame(renderFrame);
       else if (!shouldRun && rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     };
-    [presetSel, speedInp, brightInp, solidInp, fadeInp, strobeInp, manualInp].forEach(el => {
+    [presetSel, speedInp, brightInp, countInp, solidInp, fadeInp, strobeInp, manualInp].forEach(el => {
       if (!el) return;
       el.addEventListener('input', updateMeta);
       el.addEventListener('change', updateMeta);

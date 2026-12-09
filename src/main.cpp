@@ -514,6 +514,7 @@ void setup() {
     led.init(PIN_LED, false);
 #ifdef HAS_RGB_LED
     rgbLed.init();
+    rgbLed.setLedCount(config.getLedCount());
     // Apply saved LED configuration from config
     rgbLed.setBrightness(config.getLedBrightness());
     rgbLed.setEffectSpeed(config.getLedSpeed());

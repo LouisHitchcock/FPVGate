@@ -360,6 +360,9 @@
 #endif
 
 // Boards with RGB LED support (capability-based: boards with no physical NeoPixel use PIN_RGB_LED=-1 / NUM_LEDS=0)
+#ifndef MAX_RGB_LEDS
+#define MAX_RGB_LEDS 64
+#endif
 #if defined(PIN_RGB_LED) && defined(NUM_LEDS) && (PIN_RGB_LED >= 0) && (NUM_LEDS > 0)
     #define HAS_RGB_LED 1
 #endif
@@ -497,6 +500,7 @@ typedef struct {
     char gateName[24];             // Custom gate display name (empty = default)
     uint8_t lapPrefix;             // 0=none, 1=pilot, 2=channel, 3=number
     uint8_t practiceMode;          // 0=race, 1=practice (unlimited laps/time, no countdown)
+    uint8_t ledCount;              // Configurable WS2812 LED count (0 = board default NUM_LEDS, 1..MAX_RGB_LEDS)
 } laptimer_config_t;
 
 static_assert(sizeof(laptimer_config_t) <= EEPROM_RESERVED_SIZE, "laptimer_config_t exceeds EEPROM_RESERVED_SIZE");
@@ -540,6 +544,7 @@ class Config {
     uint32_t getLedFadeColor();
     uint32_t getLedStrobeColor();
     uint8_t getLedManualOverride();
+    uint8_t getLedCount();
     uint8_t getTracksEnabled();
     uint32_t getSelectedTrackId();
     uint8_t getWebhooksEnabled();
@@ -586,6 +591,7 @@ class Config {
     void setLedFadeColor(uint32_t color);
     void setLedStrobeColor(uint32_t color);
     void setLedManualOverride(uint8_t override);
+    void setLedCount(uint8_t count);
     void setTracksEnabled(uint8_t enabled);
     void setSelectedTrackId(uint32_t trackId);
     void setWebhooksEnabled(uint8_t enabled);

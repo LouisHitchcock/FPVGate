@@ -2015,6 +2015,12 @@ async function initializeApp(e) {
       updateLedBrightness(ledBrightnessInput, configData.ledBrightness);
     }
 
+    const ledCountInput = document.getElementById("ledCount");
+    if (configData.ledCount !== undefined && ledCountInput) {
+      ledCountInput.value = configData.ledCount;
+      ledCountInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
     if (configData.ledColor !== undefined && ledColorInput) {
       // Convert color integer to hex string
       const hexColor = "#" + ("000000" + configData.ledColor.toString(16)).slice(-6).toUpperCase();
@@ -3043,6 +3049,12 @@ async function saveConfig() {
     syncedTimers: syncedTimers,
     masterHostname: masterHostname,
     speakerEnabled: document.getElementById("speakerEnabled") ? (document.getElementById("speakerEnabled").checked ? 1 : 0) : 1,
+    ledCount: (function() {
+      var el = document.getElementById("ledCount");
+      if (!el) return undefined;
+      var v = parseInt(el.value, 10);
+      return Number.isFinite(v) && v >= 1 && v <= 64 ? v : undefined;
+    })(),
     raceCountdownMode: (function() {
       var el = document.getElementById("raceCountdownMode");
       if (!el) return raceCountdownMode;
@@ -4055,6 +4067,15 @@ function updateLedSpeed(obj, value) {
   sendLedCommand("speed", { speed })
     .then((data) => console.log("LED speed changed:", data))
     .catch((err) => console.error("Failed to change LED speed:", err));
+}
+
+function updateLedCount(value) {
+  const count = Math.max(1, Math.min(64, parseInt(value, 10) || 1));
+  const inp = document.getElementById("ledCount");
+  if (inp && String(inp.value) !== String(count)) inp.value = String(count);
+  sendLedCommand("count", { count })
+    .then((data) => console.log("LED count changed:", data))
+    .catch((err) => console.error("Failed to change LED count:", err));
 }
 
 function toggleLedManualOverride(enabled) {
@@ -9503,6 +9524,7 @@ function downloadConfig() {
         ledFadeColor: document.getElementById("ledFadeColor")?.value || "#0080FF",
         ledStrobeColor: document.getElementById("ledStrobeColor")?.value || "#FFFFFF",
         ledSpeed: parseInt(document.getElementById("ledSpeed")?.value || 5),
+        ledCount: parseInt(document.getElementById("ledCount")?.value || 3),
         ledManualOverride: document.getElementById("ledManualOverride")?.checked || false,
         // Battery monitoring
         batteryMonitoring: document.getElementById("batteryMonitorToggle")?.checked !== false,
@@ -9560,6 +9582,7 @@ function importConfig(input) {
           ledColor: config.ledColor,
           ledPreset: config.ledPreset,
           ledSpeed: config.ledSpeed,
+          ledCount: config.ledCount,
           ledFadeColor: config.ledFadeColor,
           ledStrobeColor: config.ledStrobeColor,
           ledManualOverride: config.ledManualOverride,
@@ -9630,6 +9653,10 @@ function importConfig(input) {
           if (config.ledSpeed !== undefined) {
             const ledSpeed = document.getElementById("ledSpeed");
             if (ledSpeed) ledSpeed.value = config.ledSpeed;
+          }
+          if (config.ledCount !== undefined) {
+            const ledCount = document.getElementById("ledCount");
+            if (ledCount) ledCount.value = config.ledCount;
           }
           if (config.ledManualOverride !== undefined) {
             const ledManualOverride = document.getElementById("ledManualOverride");
@@ -11821,6 +11848,11 @@ function openSettingsModal() {
         if (config.ledBrightness !== undefined && ledBrightnessInput) {
           ledBrightnessInput.value = config.ledBrightness;
           updateLedBrightness(ledBrightnessInput, config.ledBrightness);
+        }
+        const ledCountInput = document.getElementById("ledCount");
+        if (config.ledCount !== undefined && ledCountInput) {
+          ledCountInput.value = config.ledCount;
+          ledCountInput.dispatchEvent(new Event("input", { bubbles: true }));
         }
 
         // Pilot settings

@@ -371,6 +371,15 @@ void Config::load(void) {
         }
     }
 
+    // Sanity: ledCount was added at the end of the v25 struct without a
+    // version bump, so upgraded boards read erased EEPROM (0xFF) there.
+    // 0 means "board default NUM_LEDS".
+    if (conf.ledCount > MAX_RGB_LEDS) {
+        DEBUG("Invalid ledCount=%u; using board default\n", conf.ledCount);
+        conf.ledCount = 0;
+        modified = true;
+    }
+
     // Sanity: announcerRate stored as x10 (1–20). If invalid, reset to default (10).
     if (conf.announcerRate < 1 || conf.announcerRate > 20) {
         DEBUG("Invalid announcerRate=%u; resetting to default 10\n", conf.announcerRate);
@@ -528,6 +537,7 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
     config["ledColor"] = conf.ledColor;
     config["ledPreset"] = conf.ledPreset;
     config["ledSpeed"] = conf.ledSpeed;
+    config["ledCount"] = getLedCount();
     config["ledFadeColor"] = conf.ledFadeColor;
     config["ledStrobeColor"] = conf.ledStrobeColor;
     config["ledManualOverride"] = conf.ledManualOverride;
@@ -688,6 +698,7 @@ void Config::toJsonString(AsyncResponseStream& destination) {
     config["ledColor"] = conf.ledColor;
     config["ledPreset"] = conf.ledPreset;
     config["ledSpeed"] = conf.ledSpeed;
+    config["ledCount"] = getLedCount();
     config["ledFadeColor"] = conf.ledFadeColor;
     config["ledStrobeColor"] = conf.ledStrobeColor;
     config["ledManualOverride"] = conf.ledManualOverride;
@@ -798,6 +809,15 @@ void Config::fromJson(JsonObject source) {
     if (!source["ledSpeed"].isNull() && source["ledSpeed"] != conf.ledSpeed) {
         conf.ledSpeed = source["ledSpeed"];
         modified = true;
+    }
+    if (!source["ledCount"].isNull()) {
+        uint8_t cnt = source["ledCount"].as<uint8_t>();
+        if (cnt < 1) cnt = 1;
+        if (cnt > MAX_RGB_LEDS) cnt = MAX_RGB_LEDS;
+        if (conf.ledCount != cnt) {
+            conf.ledCount = cnt;
+            modified = true;
+        }
     }
     if (!source["ledFadeColor"].isNull() && source["ledFadeColor"] != conf.ledFadeColor) {
         conf.ledFadeColor = source["ledFadeColor"];
@@ -1266,6 +1286,16 @@ uint8_t Config::getLedSpeed() {
     return conf.ledSpeed;
 }
 
+uint8_t Config::getLedCount() {
+#if defined(NUM_LEDS) && (NUM_LEDS > 0)
+    const uint8_t def = (NUM_LEDS > MAX_RGB_LEDS) ? MAX_RGB_LEDS : NUM_LEDS;
+#else
+    const uint8_t def = 1;
+#endif
+    if (conf.ledCount == 0) return def;
+    return (conf.ledCount > MAX_RGB_LEDS) ? MAX_RGB_LEDS : conf.ledCount;
+}
+
 uint32_t Config::getLedFadeColor() {
     return conf.ledFadeColor;
 }
@@ -1430,6 +1460,15 @@ void Config::setLedBrightness(uint8_t brightness) {
 void Config::setLedSpeed(uint8_t speed) {
     if (conf.ledSpeed != speed) {
         conf.ledSpeed = speed;
+        modified = true;
+    }
+}
+
+void Config::setLedCount(uint8_t count) {
+    if (count < 1) count = 1;
+    if (count > MAX_RGB_LEDS) count = MAX_RGB_LEDS;
+    if (conf.ledCount != count) {
+        conf.ledCount = count;
         modified = true;
     }
 }
@@ -1898,6 +1937,11 @@ void Config::setDefaults(void) {
     conf.ledColor = 14492325;  // 0xDD00A5 (purple-pink)
     conf.ledPreset = 3;  // Color fade preset by default
     conf.ledSpeed = 5;  // Medium speed
+#if defined(NUM_LEDS) && (NUM_LEDS > 0)
+    conf.ledCount = (NUM_LEDS > MAX_RGB_LEDS) ? MAX_RGB_LEDS : NUM_LEDS;
+#else
+    conf.ledCount = 1;
+#endif
     conf.ledFadeColor = 0x0080FF;  // Blue for fade
     conf.ledStrobeColor = 0xFFFFFF;  // White for strobe
     conf.ledManualOverride = 0;  // Manual override off by default

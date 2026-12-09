@@ -26,14 +26,30 @@ void RgbLed::show() {
 void RgbLed::init() {
     showMutex = xSemaphoreCreateMutex();
     // Use PIN_RGB_LED from config - must be compile-time constant for FastLED template
-    FastLED.addLeds<WS2812, PIN_RGB_LED, GRB>(leds, NUM_LEDS);
+    FastLED.addLeds<WS2812, PIN_RGB_LED, GRB>(leds, MAX_RGB_LEDS);
     FastLED.setBrightness(80); // Medium-high brightness
     // Initialize all LEDs to off
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < MAX_RGB_LEDS; i++) {
         leds[i] = CRGB::Black;
     }
     show();
-    DEBUG("RGB LED initialized on GPIO%d with %d LEDs\n", PIN_RGB_LED, NUM_LEDS);
+    DEBUG("RGB LED initialized on GPIO%d with %d active LEDs (max %d)\n", PIN_RGB_LED, activeLedCount, MAX_RGB_LEDS);
+}
+
+void RgbLed::setLedCount(uint8_t count) {
+    if (count < 1) count = 1;
+    if (count > MAX_RGB_LEDS) count = MAX_RGB_LEDS;
+    activeLedCount = count;
+    for (int i = activeLedCount; i < MAX_RGB_LEDS; i++) {
+        leds[i] = CRGB::Black;
+    }
+    if (manualOverride) {
+        applyPreset(currentPreset);
+    } else {
+        applyStatus();
+    }
+    show();
+    DEBUG("RGB LED: Active LED count set to %d\n", activeLedCount);
 }
 
 void RgbLed::handleRgbLed(uint32_t currentTimeMs) {
@@ -69,7 +85,7 @@ void RgbLed::handleRgbLed(uint32_t currentTimeMs) {
             flashesRemaining--;
             flashStartMs = currentTimeMs;
             CRGB color = (flashesRemaining % 2 == 0) ? flashColor : CRGB::Black;
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = color;
             }
             show();
@@ -77,7 +93,7 @@ void RgbLed::handleRgbLed(uint32_t currentTimeMs) {
             isFlashing = false;
             // If we're entering a temporarily disabled period, turn LEDs off
             if (temporarilyDisabled) {
-                for (int i = 0; i < NUM_LEDS; i++) {
+                for (int i = 0; i < activeLedCount; i++) {
                     leds[i] = CRGB::Black;
                 }
                 show();
@@ -132,7 +148,7 @@ void RgbLed::flashGreen() {
     flashesRemaining = 0; // Single flash
     flashColor = CRGB::Green;
     currentMode = RGB_SOLID;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = flashColor;
     }
     show();
@@ -157,7 +173,7 @@ void RgbLed::flashLap() {
     flashesRemaining = 0; // Single flash
     flashColor = CRGB::White;
     currentMode = RGB_SOLID;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = flashColor;
     }
     show();
@@ -177,7 +193,7 @@ void RgbLed::flashReset() {
     flashesRemaining = 5; // 3 flashes = 6 phases (on-off-on-off-on-off)
     flashColor = CRGB::Red;
     currentMode = RGB_SOLID;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = flashColor;
     }
     show();
@@ -198,7 +214,7 @@ void RgbLed::off() {
     targetColor = CRGB::Black;
     isCountdown = false;
     isFlashing = false;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = CRGB::Black;
     }
     show();
@@ -208,7 +224,7 @@ void RgbLed::setColor(CRGB color, rgb_mode_e mode) {
     targetColor = color;
     currentMode = mode;
     if (mode == RGB_SOLID) {
-        for (int i = 0; i < NUM_LEDS; i++) {
+        for (int i = 0; i < activeLedCount; i++) {
             leds[i] = color;
         }
         show();
@@ -240,7 +256,7 @@ void RgbLed::updateCountdown(uint32_t currentTimeMs) {
                 color = CRGB::Green;
                 break;
         }
-        for (int i = 0; i < NUM_LEDS; i++) {
+        for (int i = 0; i < activeLedCount; i++) {
             leds[i] = color;
         }
         show();
@@ -263,7 +279,7 @@ void RgbLed::applyStatus() {
         case STATUS_USER_CONNECTED:
             targetColor = CRGB::Green;
             currentMode = RGB_SOLID;
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = targetColor;
             }
             show();
@@ -272,7 +288,7 @@ void RgbLed::applyStatus() {
         case STATUS_RACE_RUNNING:
             targetColor = CRGB::Cyan;
             currentMode = RGB_SOLID;
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = targetColor;
             }
             show();
@@ -281,7 +297,7 @@ void RgbLed::applyStatus() {
         case STATUS_RACE_END:
             targetColor = CRGB::Blue;
             currentMode = RGB_SOLID;
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = targetColor;
             }
             show();
@@ -303,7 +319,7 @@ void RgbLed::applyStatus() {
 void RgbLed::updateRainbowWave() {
     // Create rainbow wave effect - both LEDs same color
     CRGB color = CHSV(rainbowHue, 255, 255);
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     rainbowHue += rainbowSpeed;
@@ -379,7 +395,7 @@ void RgbLed::updateAnimation(uint32_t currentTimeMs) {
                     pulseValue -= pulseSpeed;
                 }
             }
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = targetColor;
                 leds[i].nscale8(pulseValue);
             }
@@ -392,7 +408,7 @@ void RgbLed::updateAnimation(uint32_t currentTimeMs) {
             static bool flashState = false;
             flashState = !flashState;
             CRGB color = flashState ? targetColor : CRGB::Black;
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = color;
             }
             show();
@@ -418,7 +434,7 @@ void RgbLed::setManualColor(uint32_t colorHex) {
     savedMode = RGB_SOLID;
     savedColor = targetColor;
     
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = targetColor;
     }
     show();
@@ -465,7 +481,7 @@ void RgbLed::setRaceColor(uint32_t colorHex) {
     savedMode = RGB_SOLID;
     savedColor = targetColor;
     
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = targetColor;
     }
     show();
@@ -489,7 +505,7 @@ void RgbLed::clearRaceColor() {
         currentMode = savedMode;
         targetColor = savedColor;
         if (currentMode == RGB_SOLID) {
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = targetColor;
             }
             show();
@@ -565,7 +581,7 @@ void RgbLed::restoreSavedState() {
     targetColor = savedColor;
     
     if (currentMode == RGB_SOLID) {
-        for (int i = 0; i < NUM_LEDS; i++) {
+        for (int i = 0; i < activeLedCount; i++) {
             leds[i] = targetColor;
         }
         show();
@@ -579,7 +595,7 @@ void RgbLed::celebrateLap(uint8_t lapNumber) {
     // Quick rainbow flash sequence
     CRGB colors[] = {CRGB::Red, CRGB::Orange, CRGB::Yellow, CRGB::Green, CRGB::Blue};
     for (int c = 0; c < 5; c++) {
-        for (int i = 0; i < NUM_LEDS; i++) {
+        for (int i = 0; i < activeLedCount; i++) {
             leds[i] = colors[c];
         }
         show();
@@ -593,7 +609,7 @@ void RgbLed::celebrateRaceEnd(bool newRecord) {
     if (newRecord) {
         // Gold sparkle effect for new record
         for (int loop = 0; loop < 20; loop++) {
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = (random(0, 3) == 0) ? CRGB(255, 215, 0) : CRGB::Black;
             }
             show();
@@ -602,7 +618,7 @@ void RgbLed::celebrateRaceEnd(bool newRecord) {
     } else {
         // Green pulse for race completion
         for (int brightness = 0; brightness < 255; brightness += 5) {
-            for (int i = 0; i < NUM_LEDS; i++) {
+            for (int i = 0; i < activeLedCount; i++) {
                 leds[i] = CRGB(0, brightness, 0);
             }
             show();
@@ -634,7 +650,7 @@ void RgbLed::updateErrorBlink(uint32_t currentTimeMs) {
     
     // Toggle red on/off
     CRGB color = (errorBlinksRemaining % 2 == 0) ? CRGB::Red : CRGB::Black;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -649,7 +665,7 @@ void RgbLed::updateSparkle() {
         color = leds[0];
         color.nscale8(200); // Fade
     }
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -667,7 +683,7 @@ void RgbLed::updateBreathing() {
         if (breath == 0) breathDir = true;
     }
     
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = targetColor;
         leds[i].nscale8(breath);
     }
@@ -679,7 +695,7 @@ void RgbLed::updateChase() {
     static bool chaseState = false;
     chaseState = !chaseState;
     CRGB color = chaseState ? targetColor : CRGB::Black;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -693,7 +709,7 @@ void RgbLed::updateFire() {
     uint8_t blue = 0;
     
     CRGB color = CRGB(red, green, blue);
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -705,7 +721,7 @@ void RgbLed::updateOcean() {
     uint8_t wave = sin8(oceanPhase);
     
     CRGB color = CHSV(160 + (wave / 8), 255, 200 + (wave / 4)); // Blue-cyan range
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -723,7 +739,7 @@ void RgbLed::updatePolice() {
     }
     
     CRGB color = policeState ? CRGB::Red : CRGB::Blue;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -742,7 +758,7 @@ void RgbLed::updateStrobe() {
     }
     
     CRGB color = strobeState ? strobeColor : CRGB::Black;
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -757,7 +773,7 @@ void RgbLed::updateComet() {
     uint8_t brightness = cometPos > 200 ? 255 - (cometPos - 200) * 4 : 255;
     CRGB color = CRGB(brightness, brightness, brightness);
     
-    for (int i = 0; i < NUM_LEDS; i++) {
+    for (int i = 0; i < activeLedCount; i++) {
         leds[i] = color;
     }
     show();
@@ -778,7 +794,7 @@ void RgbLed::applyPreset(led_preset_e preset) {
         case PRESET_SOLID_COLOUR:
             // Use currently set manual color (solid)
             currentMode = RGB_SOLID;
-            for (int i = 0; i < NUM_LEDS; i++) leds[i] = targetColor;
+            for (int i = 0; i < activeLedCount; i++) leds[i] = targetColor;
             show();
             break;
         case PRESET_RAINBOW:
@@ -812,7 +828,7 @@ void RgbLed::applyPreset(led_preset_e preset) {
         case PRESET_PILOT_COLOUR:
             // Use currently set manual color (pilot color) as solid
             currentMode = RGB_SOLID;
-            for (int i = 0; i < NUM_LEDS; i++) leds[i] = targetColor;
+            for (int i = 0; i < activeLedCount; i++) leds[i] = targetColor;
             show();
             break;
     }

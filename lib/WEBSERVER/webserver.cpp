@@ -2352,6 +2352,11 @@ EEPROM:\n";
         DEBUG("\n");
 #endif
         conf->fromJson(jsonObj);
+#ifdef HAS_RGB_LED
+        if (g_rgbLed && !jsonObj["ledCount"].isNull()) {
+            g_rgbLed->setLedCount(conf->getLedCount());
+        }
+#endif
         if (timer->isRaceRunning() && conf->getReceiverRadio() == 2 && c5MultiPilot) {
             c5MultiPilot->setMinLapMs(conf->getMinLapMs());
             c5MultiPilot->updateLiveRoster();
@@ -3773,6 +3778,21 @@ EEPROM:\n";
             request->send(200, "application/json", "{\"status\": \"OK\"}");
         } else {
             request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing speed\"}");
+        }
+        led->on(200);
+    });
+
+    server.on("/led/count", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (request->hasParam("count", true)) {
+            int raw = request->getParam("count", true)->value().toInt();
+            uint8_t count = (raw < 1) ? 1 : (raw > MAX_RGB_LEDS ? MAX_RGB_LEDS : (uint8_t)raw);
+            conf->setLedCount(count);
+            if (g_rgbLed) {
+                g_rgbLed->setLedCount(count);
+            }
+            request->send(200, "application/json", "{\"status\": \"OK\"}");
+        } else {
+            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing count\"}");
         }
         led->on(200);
     });
