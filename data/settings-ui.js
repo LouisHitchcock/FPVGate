@@ -1119,6 +1119,30 @@ const SettingsUI = (() => {
     c5Group=add(pages.maintenance,'C5 receiver firmware','c5Firmware',[c5]);
     add(pages.maintenance,'Configuration backup','backup',backup);
     diagMonitorApi = setupDiagnosticsBento(pages.diagnostics, source.diagnostics);
+    // Replace ugly native browser number spinners with sleek integrated - / + steppers
+    content.querySelectorAll('input[type="number"].cfg-number').forEach(inp => {
+      if (inp.hidden || inp.closest('.cfg-stepper') || inp.classList.contains('c5b-gain-val')) return;
+      const wrap = element('span', 'cfg-stepper');
+      const dec = element('button', 'cfg-step-btn');
+      dec.type = 'button'; dec.textContent = '−'; dec.setAttribute('aria-label', 'Decrease');
+      const inc = element('button', 'cfg-step-btn');
+      inc.type = 'button'; inc.textContent = '+'; inc.setAttribute('aria-label', 'Increase');
+      const nudge = (dir) => {
+        const step = parseFloat(inp.step) || 1;
+        const decimals = (String(inp.step || '').split('.')[1] || '').length;
+        const cur = parseFloat(inp.value);
+        let next = (Number.isFinite(cur) ? cur : (parseFloat(inp.min) || 0)) + dir * step;
+        if (inp.min !== '') next = Math.max(parseFloat(inp.min), next);
+        if (inp.max !== '') next = Math.min(parseFloat(inp.max), next);
+        inp.value = decimals > 0 ? next.toFixed(decimals) : String(Math.round(next));
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      dec.addEventListener('click', () => nudge(-1));
+      inc.addEventListener('click', () => nudge(1));
+      inp.before(wrap);
+      wrap.append(dec, inp, inc);
+    });
 
     const nav=element('nav','settings-nav');nav.setAttribute('aria-label',tr('categories','Configuration categories'));
     let last='';sections.forEach(([id,key,label,navGroup])=>{

@@ -555,3 +555,38 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .c5m-id dd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #settingsModal .dx-s3-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding:0 2px;font-size:11px;color:var(--cfg-muted);font-variant-numeric:tabular-nums}
 #settingsModal #diagC5MonBody{display:flex;flex-direction:column;gap:10px}
+
+
+/* Clean custom number steppers (replaces native browser spin arrows) */
+#settingsModal input[type=number]::-webkit-inner-spin-button,
+#settingsModal input[type=number]::-webkit-outer-spin-button{
+  -webkit-appearance:none;margin:0;
+}
+#settingsModal input[type=number]{
+  -moz-appearance:textfield;appearance:textfield;
+}
+#settingsModal .cfg-stepper{
+  display:inline-flex;align-items:center;
+  background:var(--cfg-field);border-radius:7px;overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--cfg-strong) 10%,transparent);
+}
+#settingsModal .cfg-stepper input.cfg-number{
+  width:66px!important;min-width:56px!important;max-width:78px!important;
+  text-align:center!important;border:0!important;border-radius:0!important;
+  background:transparent!important;padding:5px 4px!important;
+  font-variant-numeric:tabular-nums;
+}
+#settingsModal .cfg-step-btn{
+  width:30px!important;min-width:30px!important;height:32px!important;min-height:32px!important;
+  padding:0!important;margin:0!important;border-radius:0!important;
+  background:color-mix(in srgb,var(--cfg-strong) 5%,transparent)!important;
+  color:var(--cfg-muted)!important;font-size:15px!important;font-weight:600;line-height:1!important;
+  display:inline-flex!important;align-items:center;justify-content:center;
+}
+#settingsModal .cfg-step-btn:hover{
+  background:color-mix(in srgb,var(--cfg-strong) 11%,transparent)!important;
+  color:var(--cfg-strong)!important;
+}
+#settingsModal .cfg-row>.cfg-num,
+#settingsModal .cfg-row>.cfg-stepper{justify-self:end}
+
