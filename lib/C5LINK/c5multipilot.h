@@ -73,6 +73,8 @@ struct C5Peak {
     uint32_t levelMiddleUs() const { return levelFirstUs + (levelLastUs - levelFirstUs) / 2; }
 };
 
+class RaceRssiRecorder;
+
 class C5MultiPilot {
 public:
     static constexpr uint8_t MAX_RACE_LAPS = 64;
@@ -152,6 +154,16 @@ public:
     // exempt from the minimum lap. False if no race runs or the slot doesn't
     // race. Safe from another task.
     bool requestManualLap(uint8_t pilot);
+    void setMinLapMs(uint32_t ms);
+    void updateLiveRoster();
+    bool deleteLap(uint8_t pilot, uint8_t index, bool merge = false);
+    // Stream RSSI frames (elapsedMs, 8x 0..255 samples) and recalculate laps
+    // under the current enter/exit thresholds and minLapMs. Zero static RAM.
+    bool applyRecalculatedFrames(bool (*streamFn)(bool (*onFrame)(uint32_t, const uint8_t[8], void*), void* ctx, void* user),
+                                 void* user, int8_t pilotFilter = -1);
+#ifdef ARDUINO_ARCH_ESP32
+    bool recalculateFromRecorder(RaceRssiRecorder* recorder, int8_t pilotFilter = -1);
+#endif
 
 private:
 #if defined(C5_SHARED_MEDIAN_MS) && C5_SHARED_MEDIAN_MS > 0

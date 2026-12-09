@@ -144,6 +144,14 @@ const C5UI = (() => {
         </div>
         <div class="c5p-status" id="c5pStatus"><span class="c5p-dot"></span><span id="c5pStatusText">Waiting for data from FPVGate…</span><span class="c5p-save" id="c5pSave"></span></div>
         <div class="c5p-fillnote" id="c5pFillNote"></div>
+        <div class="c5p-livebar" id="c5pLiveBar" style="display:none; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; margin:6px 0; border-radius:6px; background:rgba(33,150,243,0.12); border:1px solid rgba(33,150,243,0.35); font-size:13px;">
+          <span style="font-weight:600;">Live Edit (saves on stop)</span>
+          <label style="display:inline-flex; align-items:center; gap:6px;">Min Lap (s):
+            <input type="number" id="c5pLiveMinLap" class="c5p-mini" min="0.5" max="60" step="0.1" style="width:68px;">
+          </label>
+          <button type="button" class="c5p-btn c5p-small" id="c5pRecalcBtn" title="Re-run lap detection on the live race RSSI trace with current thresholds &amp; Min Lap">Recalculate Laps</button>
+          <span id="c5pLiveStatus" style="font-size:12px; opacity:0.85;"></span>
+        </div>
         <div class="c5p-auto" id="c5pAuto">
           <span class="c5p-phase" id="c5pPhase"></span>
           <span class="c5p-count" id="c5pCalCount"></span>
@@ -267,6 +275,55 @@ const C5UI = (() => {
     $("#c5pCalStart").onclick = startCalibration;
     $("#c5pCalStop").onclick = stopCalibration;
     $("#c5pCalApply").onclick = applyCalibration;
+    const liveMinLapInp = $("#c5pLiveMinLap");
+    if (liveMinLapInp) {
+      const mlapEl = document.getElementById("mlap");
+      if (mlapEl && mlapEl.value) liveMinLapInp.value = mlapEl.value;
+      liveMinLapInp.onchange = async e => {
+        const sec = Math.max(0.5, Math.min(60, parseFloat(e.target.value) || 2));
+        e.target.value = sec.toFixed(1);
+        const mlap = document.getElementById("mlap");
+        if (mlap) mlap.value = sec.toFixed(1);
+        const st = $("#c5pLiveStatus");
+        if (st) st.textContent = "Updating min lap…";
+        try {
+          const r = await fetch("/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ minLap: Math.round(sec * 10) }),
+          });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          if (st) st.textContent = `Min lap set to ${sec.toFixed(1)}s`;
+        } catch (err) {
+          if (st) st.textContent = "Failed to update min lap";
+        }
+      };
+    }
+    const recalcBtn = $("#c5pRecalcBtn");
+    if (recalcBtn) {
+      recalcBtn.onclick = async () => {
+        const st = $("#c5pLiveStatus");
+        recalcBtn.disabled = true;
+        if (st) st.textContent = "Recalculating from live RSSI…";
+        try {
+          if (saveTimer) {
+            clearTimeout(saveTimer);
+            saveTimer = null;
+            await saveConfig();
+            setSaveState("saved");
+          }
+          const r = await fetch("/api/c5/race/recalculate", { method: "POST" });
+          const body = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
+          if (st) st.textContent = "Laps recalculated ✓";
+          if (typeof c5RaceResync === "function") c5RaceResync();
+        } catch (err) {
+          if (st) st.textContent = "Recalculate failed: " + (err.message || err);
+        } finally {
+          recalcBtn.disabled = false;
+        }
+      };
+    }
 
     // The pilot rows and the selected-pilot editor share these handlers;
     // every pilot control carries its slot in data-i.
@@ -360,7 +417,6 @@ const C5UI = (() => {
   }
 
   function setGain(v) {
-    if (live.race) return;
     v = clamp(Math.round(v) || 0, 0, 89);
     gain = v;
     const inp = $("#c5pGain");
@@ -370,7 +426,6 @@ const C5UI = (() => {
   }
 
   function setFreq(i, f, bandIndex) {
-    if (live.race) return;
     pilots[i].freq = f && inRange(f) ? f : 0;
     if (Number.isInteger(bandIndex)) pilots[i].bandIndex = bandIndex;
     hist[i].t.length = hist[i].v.length = 0;
@@ -383,7 +438,6 @@ const C5UI = (() => {
 
   // Keeps exit below enter: moving one past the other pushes it along.
   function setThreshold(i, which, v, dragging) {
-    if (live.race) return;
     if (!Number.isFinite(v)) return;
     const p = pilots[i];
     if (which === "enter") {
@@ -399,7 +453,6 @@ const C5UI = (() => {
   }
 
   function fillFromBand() {
-    if (live.race) return;
     const idx = +$("#c5pBand").value;
     const b = bandTables().find(x => x.index === idx);
     if (!b) return;
@@ -474,13 +527,24 @@ const C5UI = (() => {
     recordCalibrationSample(rssi, d);
     if (live.race !== lastRaceState) { lastRaceState = live.race; emitChange(); }
     if (built) {
-      document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pGain, [data-gain], #c5pFill, #c5pBand").forEach(el => { el.disabled = live.race; });
+      document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pGain, [data-gain], #c5pFill, #c5pBand").forEach(el => { el.disabled = false; });
       $("#c5pCalStart").disabled = live.race || calib.phase === "ambient" || calib.phase === "recording";
+      const liveBar = $("#c5pLiveBar");
+      if (liveBar) {
+        liveBar.style.display = live.race ? "flex" : "none";
+        const mlapLive = $("#c5pLiveMinLap");
+        const mlapCfg = document.getElementById("mlap");
+        if (live.race && mlapLive && mlapCfg && document.activeElement !== mlapLive && mlapCfg.value) {
+          mlapLive.value = mlapCfg.value;
+        }
+      }
       if (["ambient", "recording", "review"].includes(calib.phase) &&
           (live.race || !live.on || !live.hears || !calibrationSetupMatches())) {
         finishCalibration("Calibration stopped because the race, receiver or channel setup changed. Start again when ready.");
       }
-      $("#c5pFocusHint").textContent = live.race ? "Race running — stop the race to change calibration." : "Drag the selected pilot's Enter and Exit lines on the chart.";
+      $("#c5pFocusHint").textContent = live.race
+        ? "Live edit active (saves on stop) — drag Enter/Exit lines, adjust Min Lap, then click Recalculate Laps."
+        : "Drag the selected pilot's Enter and Exit lines on the chart.";
     }
   }
 
@@ -1147,7 +1211,7 @@ const C5UI = (() => {
     if (i < 0 || i >= SLOTS || !patch) return;
     const p = pilots[i];
     let changed = false;
-    if ("freq" in patch && !live.race) {
+    if ("freq" in patch) {
       const f = patch.freq && inRange(+patch.freq) ? +patch.freq : 0;
       if (f !== p.freq) {
         p.freq = f;
@@ -1161,7 +1225,7 @@ const C5UI = (() => {
     if ("name" in patch) { p.name = String(patch.name || "").trim().slice(0, 20); changed = true; }
     if ("phonetic" in patch) { p.phonetic = String(patch.phonetic || "").trim().slice(0, 20); changed = true; }
     if ("color" in patch && /^#[0-9a-fA-F]{6}$/.test(patch.color)) { p.color = patch.color; changed = true; }
-    if ("race" in patch && !live.race) { p.race = !!patch.race; changed = true; }
+    if ("race" in patch) { p.race = !!patch.race; changed = true; }
     if (!changed) return;
     if (built) {
       const sel = document.querySelector(`.c5p-freq[data-i="${i}"]`);
@@ -1173,7 +1237,6 @@ const C5UI = (() => {
   }
 
   function applyBand(idx) {
-    if (live.race) return null;
     const b = bandTables().find(x => x.index === +idx);
     if (!b) return null;
     const skipped = [];
@@ -1197,7 +1260,6 @@ const C5UI = (() => {
   }
 
   function applyPreset(id) {
-    if (live.race) return false;
     const freqs = PRESETS[id];
     if (!freqs) return false;
     for (let i = 0; i < SLOTS; i++) {

@@ -627,6 +627,14 @@
                 <input type="range" min="0" max="254" step="1" id="marshalExit" value="100" oninput="updateMarshalThresholds()" class="calib-slider exit-slider" aria-valuemin="0" aria-valuemax="254" />
                 <div class="calib-threshold-hint" data-i18n="history.marshal_exit_hint">Used only for Recalculate preview (does not change device config)</div>
               </div>
+              <div class="calib-threshold-item">
+                <div class="calib-threshold-header">
+                  <label for="marshalMinLap">Min Lap (s)</label>
+                  <span id="marshalMinLapSpan" class="calib-threshold-value">2.0s</span>
+                </div>
+                <input type="number" min="0.5" max="60" step="0.1" id="marshalMinLap" value="2.0" oninput="updateMarshalMinLap()" class="calib-select" style="width:100%;" />
+                <div class="calib-threshold-hint">Minimum lap time used by Recalculate preview</div>
+              </div>
             </div>
 
             <div class="marshal-actions">

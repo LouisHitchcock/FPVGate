@@ -108,6 +108,22 @@ bool C5RaceControl::requestDiscard() {
     return accepted;
 }
 
+bool C5RaceControl::requestSyncRoster() {
+    portENTER_CRITICAL(&mux_);
+    const bool accepted = status_.running;
+    if (accepted) syncRosterRequested_ = true;
+    portEXIT_CRITICAL(&mux_);
+    return accepted;
+}
+
+bool C5RaceControl::consumeSyncNotice() {
+    portENTER_CRITICAL(&mux_);
+    const bool pending = syncNoticePending_;
+    syncNoticePending_ = false;
+    portEXIT_CRITICAL(&mux_);
+    return pending;
+}
+
 void C5RaceControl::update() {
     if (countdownActive_) {
         if ((int32_t)(millis() - countdownUntilMs_) < 0) return;
@@ -143,7 +159,10 @@ void C5RaceControl::update() {
     portENTER_CRITICAL(&mux_);
     const bool stopAfterStart = stopAfterStart_;
     stopAfterStart_ = false;
+    const bool syncRoster = syncRosterRequested_;
+    syncRosterRequested_ = false;
     portEXIT_CRITICAL(&mux_);
+    if (syncRoster && status().running) syncLiveRoster();
     if (stopAfterStart && status().running) finish("manual");
     if (status().running) {
         if (detector_->allFinished()) finish("maxLaps");
@@ -231,6 +250,67 @@ void C5RaceControl::start(uint32_t timestamp) {
     status_ = started;
     portEXIT_CRITICAL(&mux_);
     event_ = "started";
+}
+
+void C5RaceControl::syncLiveRoster() {
+    if (!config_ || !detector_) return;
+    race_.minLapMs = config_->getMinLapMs();
+    uint32_t tmpLaps[C5MultiPilot::MAX_RACE_LAPS];
+    // Refresh existing pilots; drop unchecked ones only if they have 0 laps.
+    for (auto it = race_.pilots.begin(); it != race_.pilots.end(); ) {
+        const uint8_t s = it->slot;
+        const bool active = s < 8 && config_->getC5Frequency(s) && ((config_->getC5RaceMask() >> s) & 1);
+        const uint8_t n = s < 8 ? detector_->copyLaps(s, tmpLaps, C5MultiPilot::MAX_RACE_LAPS) : 0;
+        if (!active && n == 0) {
+            it = race_.pilots.erase(it);
+            continue;
+        }
+        if (s < 8) {
+            String nm = config_->getC5PilotName(s);
+            if (!nm.length()) nm = String("Pilot ") + String(s + 1);
+            it->name = nm;
+            it->callsign = config_->getC5PilotPhonetic(s);
+            it->color = config_->getC5PilotColor(s);
+            if (config_->getC5Frequency(s)) it->frequency = config_->getC5Frequency(s);
+            it->enter = config_->getC5EnterRssi(s);
+            it->exit = config_->getC5ExitRssi(s);
+        }
+        ++it;
+    }
+    // Append newly enabled racing slots.
+    for (uint8_t i = 0; i < 8; ++i) {
+        if (!config_->getC5Frequency(i) || !((config_->getC5RaceMask() >> i) & 1)) continue;
+        bool exists = false;
+        for (const auto& p : race_.pilots) {
+            if (p.slot == i) { exists = true; break; }
+        }
+        if (exists) continue;
+        PilotData pilot = {};
+        pilot.slot = i;
+        pilot.name = config_->getC5PilotName(i);
+        if (!pilot.name.length()) pilot.name = String("Pilot ") + String(i + 1);
+        pilot.callsign = config_->getC5PilotPhonetic(i);
+        pilot.color = config_->getC5PilotColor(i);
+        pilot.frequency = config_->getC5Frequency(i);
+        pilot.enter = config_->getC5EnterRssi(i);
+        pilot.exit = config_->getC5ExitRssi(i);
+        race_.pilots.push_back(pilot);
+    }
+    PilotIdentity freshRoster[8] = {};
+    for (const auto& pilot : race_.pilots) {
+        if (pilot.slot >= 8) continue;
+        auto& identity = freshRoster[pilot.slot];
+        std::snprintf(identity.name, sizeof(identity.name), "%s", pilot.name.c_str());
+        std::snprintf(identity.phonetic, sizeof(identity.phonetic), "%s", pilot.callsign.c_str());
+        identity.color = pilot.color;
+        identity.frequency = pilot.frequency;
+    }
+    portENTER_CRITICAL(&mux_);
+    if (status_.running) {
+        for (uint8_t i = 0; i < 8; ++i) status_.roster[i] = freshRoster[i];
+        syncNoticePending_ = true;
+    }
+    portEXIT_CRITICAL(&mux_);
 }
 
 void C5RaceControl::finish(const char* reason) {

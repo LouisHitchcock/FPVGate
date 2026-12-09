@@ -35,6 +35,8 @@ public:
     bool requestStop(); // also retries a failed save, without stopping twice
     bool requestClear();
     bool requestDiscard();
+    bool requestSyncRoster();
+    bool consumeSyncNotice();
     void update();
     Status status();
     const char* takeStateEvent();
@@ -50,6 +52,8 @@ private:
     Command command_ = Command::None;
     uint32_t requestedTimestamp_ = 0;
     bool stopAfterStart_ = false;
+    bool syncRosterRequested_ = false;
+    bool syncNoticePending_ = false;
     bool countdownRequested_ = false;
     bool countdownActive_ = false;
     uint32_t countdownUntilMs_ = 0;
@@ -61,6 +65,7 @@ private:
     const char* event_ = nullptr;
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
     void start(uint32_t timestamp);
+    void syncLiveRoster();
     void finish(const char* reason);
     void save();
 };

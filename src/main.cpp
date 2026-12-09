@@ -737,6 +737,7 @@ void loop() {
     if (sdInitAttempted) eventDirector.update();
     if (eventDirector.takeChanged()) ws.triggerConfigUpdated();
     if (const char* state = c5RaceControl.takeStateEvent()) ws.notifyGateRaceState(state);
+    if (c5RaceControl.consumeSyncNotice()) ws.broadcastC5RaceSync();
     elrsBackpack.service(currentTimeMs);
 
     // Debug: Periodic "alive" message every 5 seconds with detailed memory stats

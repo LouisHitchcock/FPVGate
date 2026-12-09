@@ -70,6 +70,7 @@ class Webserver : public TransportInterface {
     void triggerStop();
     void triggerClearLaps();
     void triggerConfigUpdated();  // Notify web clients that config changed from LCD
+    void broadcastC5RaceSync() { pendingC5RaceSync = true; }
     
     // Pending lap/clear for LCD display (poll from main loop)
     bool consumePendingLap(uint32_t& lapMs);
@@ -134,6 +135,7 @@ class Webserver : public TransportInterface {
     
     // Pending config update SSE notification (set on core 1, consumed on core 0)
     volatile bool pendingConfigUpdate = false;
+    volatile bool pendingC5RaceSync = false;
     
     // Pending lap/clear for LCD (set by HTTP handlers, consumed by main loop)
     volatile uint32_t _pendingLcdLap = 0;

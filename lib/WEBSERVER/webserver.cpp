@@ -841,6 +841,12 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             events.send("updated", "configUpdated");
         }
     }
+    if (pendingC5RaceSync) {
+        pendingC5RaceSync = false;
+        if (servicesStarted) {
+            events.send("sync", "c5RaceSync");
+        }
+    }
 
     if (sendRssi && conf->getReceiverRadio() == 2) {
         // RSSI debug popout on the C5: every slot's peak since the last frame
@@ -1768,6 +1774,51 @@ EEPROM:\n";
         request->send(200, "application/json", "{\"status\":\"OK\"}");
     });
 
+    // Delete a single lap for one C5 slot during a running race (?pilot=0..7&index=0..63&merge=0|1).
+    server.on("/api/c5/deleteLap", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!c5MultiPilot || !request->hasParam("pilot") || !request->hasParam("index")) {
+            request->send(400, "application/json", "{\"error\":\"pilot and index required\"}");
+            return;
+        }
+        const long pilot = request->getParam("pilot")->value().toInt();
+        const long index = request->getParam("index")->value().toInt();
+        const bool merge = request->hasParam("merge") && request->getParam("merge")->value().toInt() != 0;
+        if (pilot < 0 || pilot >= 8 || index < 0 || index >= C5MultiPilot::MAX_RACE_LAPS ||
+            !c5MultiPilot->deleteLap((uint8_t)pilot, (uint8_t)index, merge)) {
+            request->send(409, "application/json", "{\"error\":\"unable to delete lap\"}");
+            return;
+        }
+        broadcastC5RaceSync();
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+
+    // Recalculate active C5 race laps from the live SD RSSI sidecar using the
+    // current enter/exit thresholds and minLapMs (optional ?pilot=0..7).
+    server.on("/api/c5/race/recalculate", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!c5MultiPilot || !timer || !timer->isRaceRunning()) {
+            request->send(409, "application/json", "{\"error\":\"no race running\"}");
+            return;
+        }
+        int8_t pilotFilter = -1;
+        if (request->hasParam("pilot")) {
+            const long p = request->getParam("pilot")->value().toInt();
+            if (p < -1 || p >= 8) {
+                request->send(400, "application/json", "{\"error\":\"invalid pilot\"}");
+                return;
+            }
+            pilotFilter = (int8_t)p;
+        }
+        c5MultiPilot->setMinLapMs(conf->getMinLapMs());
+        RaceRssiRecorder* rec = timer->getRssiRecorder();
+        if (!rec || !c5MultiPilot->recalculateFromRecorder(rec, pilotFilter)) {
+            request->send(409, "application/json", "{\"error\":\"no live RSSI capture available to recalculate\"}");
+            return;
+        }
+        if (c5RaceControl) c5RaceControl->requestSyncRoster();
+        broadcastC5RaceSync();
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+
     // C5 firmware: an application image from FPVGateC5MK as the raw body.
     // It is checked as it arrives (c5ImageChunk) and kept in LittleFS until
     // POST /api/c5/update sends it to the C5 over the link.
@@ -2148,27 +2199,10 @@ EEPROM:\n";
     AsyncCallbackJsonWebHandler *configJsonHandler = new AsyncCallbackJsonWebHandler("/config", [this](AsyncWebServerRequest *request, JsonVariant &json) {
         JsonObject jsonObj = json.as<JsonObject>();
         if (timer->isRaceRunning() && conf->getReceiverRadio() == 2) {
-            // Full settings forms include these fields even for unrelated edits.
-            // Refuse receiver changes during a C5 race; never retune a live heat.
-            bool changed = (!jsonObj["receiverRadio"].isNull() && jsonObj["receiverRadio"].as<int>() != 2) ||
-                           (!jsonObj["c5Gain"].isNull() && jsonObj["c5Gain"].as<int>() != conf->getC5Gain());
-            uint8_t seen = 0;
-            if (jsonObj["c5Pilots"].is<JsonArray>()) {
-                uint8_t index = 0;
-                for (JsonObject p : jsonObj["c5Pilots"].as<JsonArray>()) {
-                    uint8_t slot = p["id"] | index++;
-                    if (slot >= 8) { changed = true; continue; }
-                    seen |= 1u << slot;
-                    changed |= (p["frequency"] | 0) != conf->getC5Frequency(slot) ||
-                        (p["enterRssi"] | 72) != conf->getC5EnterRssi(slot) ||
-                        (p["exitRssi"] | 68) != conf->getC5ExitRssi(slot) ||
-                        (!p["race"].isNull() && (p["race"].as<int>() != 0) != bool((conf->getC5RaceMask() >> slot) & 1));
-                }
-                for (uint8_t slot = 0; slot < 8; ++slot)
-                    if (!(seen & (1u << slot)) && conf->getC5Frequency(slot)) changed = true;
-            }
-            if (changed) {
-                request->send(409, "application/json", "{\"status\":\"ERROR\",\"message\":\"Stop the race before changing C5 channels or calibration\"}");
+            // Allow mid-race threshold, minLap, gain, channel, and pilot roster edits
+            // (flash persistence is deferred until Stop); only reject switching receiver hardware.
+            if (!jsonObj["receiverRadio"].isNull() && jsonObj["receiverRadio"].as<int>() != 2) {
+                request->send(409, "application/json", "{\"status\":\"ERROR\",\"message\":\"Stop the race before switching receiver type\"}");
                 return;
             }
         }
@@ -2177,6 +2211,12 @@ EEPROM:\n";
         DEBUG("\n");
 #endif
         conf->fromJson(jsonObj);
+        if (timer->isRaceRunning() && conf->getReceiverRadio() == 2 && c5MultiPilot) {
+            c5MultiPilot->setMinLapMs(conf->getMinLapMs());
+            c5MultiPilot->updateLiveRoster();
+            if (c5RaceControl) c5RaceControl->requestSyncRoster();
+            broadcastC5RaceSync();
+        }
 #ifdef FPVGATE_ETH_W5500
         if (!jsonObj["ethStaticEnabled"].isNull() || !jsonObj["ethIp"].isNull() ||
             !jsonObj["ethSubnet"].isNull() || !jsonObj["ethGateway"].isNull() ||

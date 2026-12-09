@@ -87,7 +87,7 @@ int main() {
         f.start();
         f.pass(0, 1000); // Gate 1
         f.pass(1, 1000);
-        assert(!f.detector.allFinished());
+        assert(f.detector.finishedMask() == 0);
         f.pass(0);
         f.pass(0);
         assert(f.control.status().running); // slower pilot still racing
@@ -278,6 +278,73 @@ int main() {
         f.control.update();
         assert(!f.control.status().saveFailed && !f.control.status().busy && f.control.status().timestamp == 0);
         assert(f.control.requestStart());
+    }
+    {
+        // Mid-race lap deletion (merge middle, trailing drop, Gate 1 drop) and un-finish.
+        Fixture f(2, 0, 3);
+        f.start();
+        f.pass(0, 1000);   // G1 = 1000
+        f.pass(0, 10000);  // L1 = 10000
+        f.pass(0, 12000);  // L2 = 12000 -> finished (2 laps)
+        uint32_t laps[64];
+        assert(f.detector.copyLaps(0, laps, 64) == 3);
+        assert(f.detector.finishedMask() == 1);
+        // Merge L1 into L2 -> G1=1000, L1=22000, pilot no longer finished!
+        assert(f.detector.deleteLap(0, 1, true));
+        assert(f.detector.copyLaps(0, laps, 64) == 2);
+        assert(laps[0] == 1000 && laps[1] == 22000);
+        assert(!f.detector.allFinished());
+        // Drop trailing lap
+        assert(f.detector.deleteLap(0, 1, false));
+        assert(f.detector.copyLaps(0, laps, 64) == 1 && laps[0] == 1000);
+        // Drop Gate 1
+        assert(f.detector.deleteLap(0, 0, false));
+        assert(f.detector.copyLaps(0, laps, 64) == 0);
+        assert(!f.detector.deleteLap(0, 0, false));
+    }
+    {
+        // Mid-race roster join + minLap change + streaming RSSI recalculation.
+        Fixture f(0, 0, 1);
+        f.config.minLap = 2000;
+        f.start();
+        // Enable pilot 1 mid-race
+        f.config.frequencies[1] = 5695;
+        f.config.raceMask = 3;
+        f.config.minLap = 5000;
+        f.detector.setMinLapMs(5000);
+        f.detector.updateLiveRoster();
+        assert(f.control.requestSyncRoster());
+        f.control.update();
+        assert(f.control.consumeSyncNotice());
+        assert(f.control.status().roster[1].frequency == 5695);
+
+        // Stream synthetic 20ms RSSI frames for slot 0:
+        // Pass 1 peak @ 1000ms, Pass 2 peak @ 4000ms (delta 3s < 5s minLap -> filtered!),
+        // Pass 3 peak @ 9000ms (delta 8s > 5s minLap -> kept!).
+        struct SyntheticStream {
+            static bool stream(bool (*onFrame)(uint32_t, const uint8_t[8], void*), void* ctx, void*) {
+                for (uint32_t ms = 20; ms <= 10000; ms += 20) {
+                    uint8_t vals[8] = {30, 30, 30, 30, 30, 30, 30, 30};
+                    if (ms >= 940 && ms <= 1060) vals[0] = (ms == 1000) ? 140 : 100;
+                    else if (ms >= 3940 && ms <= 4060) vals[0] = (ms == 4000) ? 140 : 100;
+                    else if (ms >= 8940 && ms <= 9060) vals[0] = (ms == 9000) ? 140 : 100;
+                    if (!onFrame(ms, vals, ctx)) return false;
+                }
+                return true;
+            }
+        };
+        assert(f.detector.applyRecalculatedFrames(SyntheticStream::stream, nullptr, 0));
+        uint32_t laps[64];
+        const uint8_t n = f.detector.copyLaps(0, laps, 64);
+        assert(n == 2);
+        assert(laps[0] == 1000);
+        assert(laps[1] == 8000);
+
+        // Lower minLap to 2000ms and recalculate again -> now all 3 passes count!
+        f.detector.setMinLapMs(2000);
+        assert(f.detector.applyRecalculatedFrames(SyntheticStream::stream, nullptr, 0));
+        assert(f.detector.copyLaps(0, laps, 64) == 3);
+        assert(laps[0] == 1000 && laps[1] == 3000 && laps[2] == 5000);
     }
     std::cout << "PASS: C5 gate completion, heat limits, history, retries, idempotency and continued RH passes\n";
 }

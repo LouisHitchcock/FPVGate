@@ -583,6 +583,10 @@ function setupWiFiEvents() {
       console.log(`[C5] Pilot ${Number(data.pilot) + 1} ${+data.lap === 0 ? "Gate 1" : "lap " + data.lap}: ${(data.lapTimeMs / 1000).toFixed(2)}s`);
     }, false);
 
+    eventSource.addEventListener("c5RaceSync", function () {
+      if (c5ReceiverSelected()) c5RaceResync();
+    }, false);
+
 
     eventSource.addEventListener(
       "lap",
@@ -1179,6 +1183,25 @@ function handleC5RaceLap(d) {
 
 // A missed pass, added by hand: the gate times it now and sends it back as
 // a normal "c5Lap" event, so the tables, callouts and saved race all see it.
+function deleteC5LiveLap(slot, idx, button) {
+  if (!raceRunning) return;
+  const laps = c5Race.laps[slot] || [];
+  const t = laps[idx];
+  const label = idx === 0 ? "Gate 1" : `Lap ${idx}`;
+  const isMiddle = idx > 0 && idx + 1 < laps.length;
+  const msg = isMiddle
+    ? `Delete ${label} (${Number(t).toFixed(2)}s) and merge its time into Lap ${idx + 1}?`
+    : `Delete ${label} (${Number(t).toFixed(2)}s)?`;
+  if (!confirm(msg)) return;
+  if (button) button.disabled = true;
+  fetch(`/api/c5/deleteLap?pilot=${encodeURIComponent(slot)}&index=${encodeURIComponent(idx)}&merge=${isMiddle ? 1 : 0}`, { method: "POST" })
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return c5RaceResync(); })
+    .catch(err => {
+      console.error("[C5] deleteLap failed:", err);
+      if (button) button.disabled = false;
+    });
+}
+
 function addC5ManualLap(slot, button) {
   if (button) button.disabled = true;
   fetch(`/api/c5/addLap?pilot=${slot}`, { method: "POST" })
@@ -1469,9 +1492,13 @@ function renderMultiPilotRaceView() {
           gapHtml = `<div class="lap-gap ${gapClass}">${diff > 0 ? '+' : ''}${diff}s</div>`;
         }
         
+        const c5Slot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
+        const delBtn = (c5Slot >= 0 && raceRunning)
+          ? `<button type="button" class="live-lap-del" onclick="deleteC5LiveLap(${c5Slot}, ${lapIdx}, this)" title="Delete ${lapIdx === 0 ? "Gate 1" : "Lap " + lapIdx}" style="margin-left:6px; padding:0 5px; font-size:11px; line-height:1.3; opacity:0.65; background:transparent; border:1px solid currentColor; border-radius:4px; cursor:pointer; color:inherit;">×</button>`
+          : '';
         bodyHtml += `
           <td class="pilot-lap${isFastest ? ' fastest' : ''}" style="border-left: 3px solid ${colorHex};">
-            <div class="lap-time">${lapTime.toFixed(3)}s</div>
+            <div class="lap-time" style="display:inline-flex; align-items:center;">${lapTime.toFixed(3)}s${delBtn}</div>
             ${gapHtml}
           </td>
         `;
@@ -7615,6 +7642,12 @@ function openRaceEditor(index) {
   document.getElementById("marshalExit").value = marshalState.exit;
   document.getElementById("marshalEnterSpan").textContent = marshalState.enter;
   document.getElementById("marshalExitSpan").textContent = marshalState.exit;
+  const minLapSec = ((Number(race.minLapMs) || 2000) / 1000).toFixed(1);
+  marshalState.minLapMs = Number(race.minLapMs) || 2000;
+  const marshalMinLapEl = document.getElementById("marshalMinLap");
+  const marshalMinLapSpan = document.getElementById("marshalMinLapSpan");
+  if (marshalMinLapEl) marshalMinLapEl.value = minLapSec;
+  if (marshalMinLapSpan) marshalMinLapSpan.textContent = minLapSec + "s";
   document.getElementById("marshalTruncated").style.display = "none";
   document.getElementById("marshalModal").style.display = "flex";
   applyMarshalGuidePreference();
@@ -7681,6 +7714,15 @@ function closeMarshalModal() {
 
 function closeMarshalModalOnBackdrop(event) {
   if (event.target.id === "marshalModal") closeMarshalModal();
+}
+
+function updateMarshalMinLap() {
+  if (!marshalState) return;
+  const el = document.getElementById("marshalMinLap");
+  const sec = Math.max(0.5, Math.min(60, parseFloat(el?.value) || 2));
+  marshalState.minLapMs = Math.round(sec * 1000);
+  const span = document.getElementById("marshalMinLapSpan");
+  if (span) span.textContent = sec.toFixed(1) + "s";
 }
 
 function updateMarshalThresholds() {
@@ -8221,7 +8263,7 @@ function marshalRecalculate() {
   const enter = marshalState.enter;
   const exit = marshalState.exit;
   const interval = marshalState.intervalMs;
-  const minLapMs = Number(marshalState.race.minLapMs) || 2000;
+  const minLapMs = Number(marshalState.minLapMs || marshalState.race.minLapMs) || 2000;
   const abs = [];
   let crossing = false;
   let peak = 0;
