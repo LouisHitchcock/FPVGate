@@ -166,11 +166,101 @@ const RaceEvent = (() => {
     saveTimer = setTimeout(() => flush().catch(() => {}), SAVE_DELAY_MS);
   }
 
+  // The gate writes no flash while a race runs (it would drop C5 samples),
+  // so edits made mid-race are held here and saved once the race stops.
+  // The gate may have recorded the heat meanwhile: rebase onto its copy.
+  const HELD_KEYS = ["pilots", "groups", "formats", "graphLayout", "graphFlow", "name", "groupSize", "band", "seed"];
+  let heldTimer = null, resuming = null;
+
+  function holdUntilStopped() {
+    setSaveState("held");
+    if (heldTimer) return;
+    heldTimer = setInterval(() => {
+      if (raceRunning) return;
+      clearInterval(heldTimer);
+      heldTimer = null;
+      resumeHeld();
+    }, 1000);
+  }
+
+  function rebaseHeld(gate, mine) {
+    const out = copyEvent(gate);
+    for (const key of HELD_KEYS) if (key in mine) out[key] = copyEvent(mine[key]);
+    out.schedule = {
+      ...gate.schedule, blocks: copyEvent(mine.schedule.blocks),
+      auto: mine.schedule.auto, requireReview: mine.schedule.requireReview, autoChannels: mine.schedule.autoChannels,
+    };
+    // Ids made here mid-race can collide with the result id the gate gave
+    // the heat it recorded meanwhile; renumber that result.
+    const used = new Set();
+    for (const list of [mine.pilots, mine.groups, mine.formats, mine.schedule.blocks, mine.races]) {
+      (list || []).forEach(x => { if (Number.isInteger(x?.id)) used.add(x.id); });
+    }
+    let next = Math.max(gate.nextId || 1, mine.nextId || 1, ...[...used].map(id => id + 1));
+    const known = new Set((mine.races || []).map(r => r.timestamp));
+    for (const race of out.races) {
+      if (known.has(race.timestamp) || !used.has(race.id)) continue;
+      const id = next++;
+      if (out.schedule.reviewRaceId === race.id) out.schedule.reviewRaceId = id;
+      race.id = id;
+    }
+    out.nextId = next;
+    return out;
+  }
+
+  async function resumeHeld() {
+    if (resuming) return resuming;
+    resuming = (async () => {
+      // Without gate management the browser records the heat into this
+      // document itself, so there is nothing to rebase onto.
+      if (typeof c5EventManaged === "undefined" || !c5EventManaged) {
+        await flush().catch(() => {});
+        return;
+      }
+      for (let attempt = 0; attempt < 10 && !raceRunning; ++attempt) {
+        if (attempt) await new Promise(resolve => setTimeout(resolve, 1500));
+        if (editVersion === savedVersion) return;
+        const mine = copyEvent(doc);
+        try {
+          const r = await fetch("/api/event", { cache: "no-store" });
+          if (!r.ok) continue;
+          const gate = migrate(await r.json());
+          doc = rebaseHeld(gate, mine);
+          revision = +gate.gateRevision || 0;
+          conflict = false;
+          ++editVersion;
+          await flush();
+          reseatNextHeat();
+          render();
+          return;
+        } catch (e) {
+          // The gate refuses the save until it has recorded the heat, and a
+          // record landing between read and write is a revision conflict.
+          conflict = false;
+        }
+      }
+      if (raceRunning) holdUntilStopped();
+      else setSaveState("error");
+    })().finally(() => { resuming = null; });
+    return resuming;
+  }
+
+  // The gate prepares the next heat from the groups it had; after a mid-race
+  // re-seed, prepare it again from the groups as they are now.
+  function reseatNextHeat() {
+    const live = doc.active;
+    if (!live || live.step == null || raceRunning || pendingReview()) return;
+    const group = byId(doc.groups, sequence()[live.step]);
+    const seats = group ? group.pilotIds.slice(0, SLOTS) : [];
+    if (!group || group.id !== live.groupId || seats.some((pid, i) => live.seats[i] !== pid)) loadStep(live.step, true);
+  }
+
   async function flush() {
     clearTimeout(saveTimer);
     if (!enabled) return;
     if (loading) await loading;
     if (!doc || loadError || conflict) throw new Error("Reload the Event from the gate before saving. Export unsaved edits first.");
+    if (raceRunning) { holdUntilStopped(); return; }
     if (saving) return saving;
     saving = (async () => {
       // Serialize writes from this tab; a second edit uses the acknowledged
@@ -212,7 +302,7 @@ const RaceEvent = (() => {
     saveState = s;
     const el = $("#evSave");
     if (el) {
-      el.textContent = { pending: "Unsaved changes…", saving: "Saving…", saved: "Saved ✓", error: conflict ? "Event changed: export edits or reload from gate" : "Save failed" }[s] || "";
+      el.textContent = { pending: "Unsaved changes…", held: "Saves when the race stops", saving: "Saving…", saved: "Saved ✓", error: conflict ? "Event changed: export edits or reload from gate" : "Save failed" }[s] || "";
       el.className = "c5p-save" + (s ? " c5p-save-" + s : "");
     }
   }
@@ -510,7 +600,8 @@ const RaceEvent = (() => {
       if (event.groups[i]) event.groups[i].pilotIds = pilotIds;
       else event.groups.push({ id: event.nextId++, name: groupName(i, event), formatId: event.formats[0].id, pilotIds, overrides: {} });
     }
-    event.groups = event.groups.filter((g, i) => i < count || racesOf(g).length);
+    // A group with results, or the heat on the track, stays (emptied).
+    event.groups = event.groups.filter((g, i) => i < count || racesOf(g).length || event.active?.groupId === g.id);
     event.groups.slice(count).forEach(g => { g.pilotIds = []; });
     const tooBig = event.schedule.autoChannels === false ? [] : assignChannels(event);
     if (seedBlocks && !event.schedule.blocks.length) {
@@ -755,7 +846,8 @@ const RaceEvent = (() => {
       // The gate already recorded the frozen heat and advanced its schedule.
       // Replaying this through browser recordRace would associate it with the
       // newly loaded heat or send an obsolete document over the gate's result.
-      return load();
+      // Edits held during the race are rebased onto the gate's copy instead.
+      return editVersion !== savedVersion ? resumeHeld() : load();
     }
     const group = enabled && activeGroup();
     if (doc && doc.races.some(r => r.timestamp === raceData.timestamp)) return;
@@ -1121,10 +1213,19 @@ const RaceEvent = (() => {
 
   function graphLock() {
     if (conflict) return "Reload the event from the gate before editing.";
-    if (raceRunning || doc.active || doc.schedule.pos > 0 || pendingReview() ||
-        doc.schedule.skipped?.length || doc.races.some(race => race.step != null)) {
-      return "The heat order is locked after a heat is prepared, skipped or raced.";
+    return "";
+  }
+
+  // Nodes and seeding can change at any time, but heats already raced,
+  // skipped or loaded must keep their group at the same place in the order.
+  function scheduleConflict(next) {
+    const oldSeq = sequence(doc.schedule.blocks, doc), newSeq = sequence(next.schedule.blocks, next);
+    const fixed = new Set([...doc.races.filter(r => r.step != null).map(r => r.step), ...(doc.schedule.skipped || [])]);
+    if (doc.active?.step != null) fixed.add(doc.active.step);
+    for (const step of fixed) {
+      if (step < oldSeq.length && oldSeq[step] !== newSeq[step]) return `Heat ${step + 1} is raced, skipped or loaded; keep its group in that place in the order.`;
     }
+    if (doc.active && !byId(next.groups, doc.active.groupId)) return "The loaded heat's group can't be removed while it is loaded.";
     return "";
   }
 
@@ -1138,7 +1239,7 @@ const RaceEvent = (() => {
 
   function graphApi() {
     return {
-      event: copyEvent(doc), version: graphVersion(), locked: graphLock(), running: raceRunning ? "Stop and save the race before editing the event." : "",
+      event: copyEvent(doc), version: graphVersion(), locked: graphLock(), running: raceRunning ? "Race running: changes apply to upcoming heats and save when it stops." : "",
       canProgress: !conflict && !raceRunning && !doc.active && !pendingReview(),
       kept: graphDraft, keep: value => { graphDraft = value; },
       channelOptions, sequence, importPilots, channelName: freq => freq ? chName(freq) : "",
@@ -1165,6 +1266,8 @@ const RaceEvent = (() => {
         for (const key of ["pilots", "groups", "formats", "nextId", "graphLayout", "graphFlow", "name", "groupSize", "band", "seed"]) {
           if (key in draft) updated[key] = draft[key];
         }
+        const shifted = scheduleConflict(updated);
+        if (shifted) return shifted;
         doc = copyEvent(updated);
         const applied = doc, originalVersion = editVersion;
         save();
@@ -1182,7 +1285,6 @@ const RaceEvent = (() => {
       },
       async saveLayout(layout, version) {
         if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate to review the latest layout.";
-        if (raceRunning) return "Stop and save the race before saving layout changes.";
         if (saving || loading) return "The event is syncing. Try again in a moment.";
         const original = doc;
         const updated = copyEvent(doc);
@@ -1778,7 +1880,6 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
     if (!doc || graphHost?.contains(e.target)) return;
     const t = e.target;
     if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.handleChange(t)) return;
-    if (raceRunning) { note = "Stop and save the race before editing the event."; render(); return; }
     const holder = t.closest("[data-coll]");
     if (!holder) {
       // Header and heat settings.
@@ -1820,6 +1921,19 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
     renderKeepingFocus();
   }
 
+  // Whole-event and result actions still wait for the stop, as does removing
+  // the group or a pilot of the heat that is on the track.
+  const MID_RACE_BLOCKED = ["new-event", "import-event", "reload-event", "restart", "del-race", "race-now"];
+  function midRaceBlock(act, coll, id, pid) {
+    if (MID_RACE_BLOCKED.includes(act)) return "Stop and save the race first.";
+    const live = doc.active;
+    if (act === "del" && coll === "groups" && (racesOf(byId(doc.groups, id) || {}).length || live?.groupId === id))
+      return "Remove this group after the race; it has results or is on the track.";
+    if (act === "del" && coll === "pilots" && live?.seats.includes(id))
+      return "This pilot is racing now. Remove them after the race.";
+    return "";
+  }
+
   function onClick(e) {
     if (!doc || graphHost?.contains(e.target)) return;
     const uiButton = e.target.closest("[data-ui-act]");
@@ -1834,8 +1948,11 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
     }
     const holder = e.target.closest("[data-coll]");
     const coll = holder && holder.dataset.coll, id = holder && +holder.dataset.id;
-    if (raceRunning && !["export-pilots", "export-event", "export-results-csv", "export-results-report", "sort", "elo-info"].includes(btn.dataset.act)) {
-      note = "Stop and save the race before editing the event."; render(); return;
+    // Pilots, groups, formats and seeding can change mid-race; the running
+    // heat keeps the seats it started with and the save waits for the stop.
+    if (raceRunning) {
+      const why = midRaceBlock(btn.dataset.act, coll, id, +btn.dataset.pid);
+      if (why) { note = why; render(); return; }
     }
     if (pendingReview() && ["new-event", "import-event", "restart", "del-race", "del", "build", "race-now"].includes(btn.dataset.act)) {
       note = "Confirm the saved results before changing the event or schedule."; render(); return;

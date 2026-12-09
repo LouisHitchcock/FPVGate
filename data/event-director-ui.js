@@ -291,7 +291,7 @@ const EventDirectorUI = (() => {
     else if (action === "calibration") { document.getElementById("nav-link-calib")?.click(); return true; }
     else if (action === "history") { document.getElementById("nav-link-history")?.click(); return true; }
     else if (action === "bulk-pilots") {
-      if (c.running || c.doc.schedule.reviewRaceId) return true;
+      if (c.doc.schedule.reviewRaceId) return true;
       const input = document.getElementById("evBulkPilots");
       const names = (input?.value || "").split(/\r?\n/).map(n => n.trim().slice(0, 20)).filter(Boolean);
       if (!names.length) return true;

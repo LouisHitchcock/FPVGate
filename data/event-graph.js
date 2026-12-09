@@ -294,8 +294,8 @@ export function mountEventGraph(root, api) {
   const dirty = () => !same(draft, baseline);
   const structuralDirty = () => !same(stripLayout(draft), stripLayout(baseline));
   const stale = () => !layoutSaving && api.version !== version;
-  const canEdit = () => !pending && !layoutSaving && !stale() && !api.locked && !api.running;
-  const canArrange = () => !pending && !stale() && !api.running;
+  const canEdit = () => !pending && !layoutSaving && !stale() && !api.locked;
+  const canArrange = () => !pending && !stale();
   const canProgress = () => !pending && !layoutSaving && !stale() && !dirty() && !!api.canProgress;
   const narrow = () => root.clientWidth <= NARROW;
   const heats = () => api.sequence(draft.schedule.blocks, draft);
@@ -1246,10 +1246,10 @@ export function mountEventGraph(root, api) {
     }
     const badge = find(".ng-badge");
     badge.textContent = stale() ? "Out of date" : api.running ? "Race running" : api.locked ? "Read only" : layoutSaving ? "Saving…" : dirty() ? "Draft" : "Saved";
-    badge.className = "ng-badge ng-" + (stale() ? "stale" : api.running || api.locked ? "locked" : layoutSaving ? "saved" : dirty() ? "draft" : "saved");
+    badge.className = "ng-badge ng-" + (stale() ? "stale" : api.locked ? "locked" : api.running ? "draft" : layoutSaving ? "saved" : dirty() ? "draft" : "saved");
     find(".ng-status").textContent = stale()
       ? `The event on the gate changed${dirty() ? " while you had a draft" : ""}. Reload to discard this draft and see the current plan.`
-      : message || api.running || api.locked || (check.errors.length ? "Fix before Apply: " + check.errors[0] : check.warnings[0] ? "Note: " + check.warnings[0] : dirty() ? "Draft changes. Apply to save them to the gate." : "Saved on the gate.");
+      : message || api.locked || (check.errors.length ? "Fix before Apply: " + check.errors[0] : api.running ? api.running : check.warnings[0] ? "Note: " + check.warnings[0] : dirty() ? "Draft changes. Apply to save them to the gate." : "Saved on the gate.");
     find(".ng-status").classList.toggle("ng-error", !stale() && !message && check.errors.length > 0);
     find('[data-ng-act="apply"]').disabled = !canEdit() || !dirty() || check.errors.length > 0;
     find('[data-ng-act="reload"]').disabled = pending || layoutSaving;
