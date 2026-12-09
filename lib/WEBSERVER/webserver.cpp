@@ -2171,6 +2171,7 @@ EEPROM:\n";
             lowHeap = LowHeapSnapshot();
         }
 #ifdef FPVGATE_ETH_W5500
+        doc["ethSupported"] = true;
         JsonObject ethernet = doc["ethernet"].to<JsonObject>();
         char ethIp[16];
         ethnet_ip_string(ethIp, sizeof(ethIp));
@@ -2194,6 +2195,8 @@ EEPROM:\n";
         counters["txErrors"] = w5500.tx_errors;
         counters["phycfgrBoot"] = ethnet_boot_phycfgr();
         counters["phycfgr"] = ethnet_w5500_phycfgr();
+#else
+        doc["ethSupported"] = false;
 #endif
 
         // Which application slot is running, and how much room the other one

@@ -926,8 +926,23 @@ function updateEthernetFieldVisibility() {
   if (staticBox && timeoutEl) timeoutEl.disabled = !!staticBox.checked;
 }
 
+function applyEthernetSectionVisibility(supported) {
+  if (typeof window !== "undefined" && supported !== undefined) {
+    window.fpvgateHasEthernet = !!supported;
+  }
+  if (typeof document === "undefined" || supported === undefined) return;
+  const grp = document.querySelector('[data-cfg-group="ethernet"]');
+  if (grp) grp.hidden = !supported;
+}
+
 function loadNetworkV25Fields(configData) {
   if (!configData || typeof document === "undefined") return;
+  if (typeof window !== "undefined" && configData.board) {
+    window.fpvgateBoard = String(configData.board);
+  }
+  if (configData.hasEthernet !== undefined) {
+    applyEthernetSectionVisibility(!!+configData.hasEthernet);
+  }
   const setVal = (id, val) => {
     const el = document.getElementById(id);
     if (el && val !== undefined && document.activeElement !== el) el.value = String(val);
@@ -951,7 +966,12 @@ function refreshEthernetLiveStatus() {
     .then((r) => (r.ok ? r.json() : null))
     .then((info) => {
       if (!info) return;
+      if (typeof window !== "undefined" && info.board) {
+        window.fpvgateBoard = String(info.board);
+      }
       const eth = info.ethernet;
+      const supported = info.ethSupported !== undefined ? !!info.ethSupported : !!eth;
+      applyEthernetSectionVisibility(supported);
       if (!eth) {
         el.textContent = "Wired Ethernet hardware not detected on this board (settings still saved for backups).";
         return;

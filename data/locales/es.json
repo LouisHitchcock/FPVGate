@@ -286,7 +286,9 @@
       "saving": "Guardando configuración…",
       "saved": "Configuración guardada",
       "invalid": "Revise los ajustes indicados.",
-      "tuning": "Sintonización del receptor"
+      "tuning": "Sintonización del receptor",
+      "gateIdentity": "Identidad de la puerta",
+      "ethernet": "Ethernet (LAN cableada)"
     },
     "title": "Configuración",
     "tabs": {
@@ -665,6 +667,21 @@
       "spi_pass": "Mod SPI Verificado",
       "spi_fail": "Mod SPI No Detectado",
       "spi_run_again": "Repetir Prueba SPI"
+    },
+    "eth": {
+      "identity_title": "Identidad de la puerta",
+      "title": "Ethernet (LAN cableada)",
+      "gate_name": "Nombre de la puerta:",
+      "gate_name_placeholder": "p. ej. Puerta de salida o Puerta 1",
+      "gate_name_tip": "Se muestra en el descubrimiento multipuerta y apps de cronometraje (SlapRF, RotorHazard). Déjalo vacío para el valor predeterminado.",
+      "static_ip": "Usar IP estática:",
+      "static_ip_tip": "Omite DHCP y asigna la IP de abajo al conectar el cable. Ideal para campo sin router.",
+      "ip": "IP estática / de respaldo:",
+      "subnet": "Máscara de subred:",
+      "gateway": "Puerta de enlace (opcional):",
+      "dns": "DNS (opcional):",
+      "dhcp_timeout": "Espera de respaldo DHCP (s):",
+      "dhcp_timeout_tip": "Segundos de espera por un servidor DHCP antes de usar la IP de respaldo (cuando IP estática está desactivada)."
     }
   },
   "modals": {

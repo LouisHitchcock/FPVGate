@@ -286,7 +286,9 @@
       "saving": "Enregistrement…",
       "saved": "Configuration enregistrée",
       "invalid": "Vérifiez les paramètres indiqués.",
-      "tuning": "Réglage du récepteur"
+      "tuning": "Réglage du récepteur",
+      "gateIdentity": "Identité du portique",
+      "ethernet": "Ethernet (LAN filaire)"
     },
     "title": "Paramètres",
     "tabs": {
@@ -665,6 +667,21 @@
       "spi_pass": "Mod SPI Verifie",
       "spi_fail": "Mod SPI Non Detecte",
       "spi_run_again": "Relancer Test SPI"
+    },
+    "eth": {
+      "identity_title": "Identité du portique",
+      "title": "Ethernet (LAN filaire)",
+      "gate_name": "Nom du portique :",
+      "gate_name_placeholder": "ex. Portique départ ou Portique 1",
+      "gate_name_tip": "Affiché dans la découverte multi-portiques et les apps tierces (SlapRF, RotorHazard). Laisser vide par défaut.",
+      "static_ip": "Utiliser une IP statique :",
+      "static_ip_tip": "Ignore le DHCP et attribue l’IP ci-dessous dès la connexion du câble. Idéal sur le terrain sans routeur.",
+      "ip": "IP statique / de secours :",
+      "subnet": "Masque de sous-réseau :",
+      "gateway": "Passerelle (optionnel) :",
+      "dns": "DNS (optionnel) :",
+      "dhcp_timeout": "Délai de secours DHCP (s) :",
+      "dhcp_timeout_tip": "Secondes d’attente d’un serveur DHCP avant de basculer sur l’IP ci-dessus (lorsque l’IP statique est désactivée)."
     }
   },
   "modals": {

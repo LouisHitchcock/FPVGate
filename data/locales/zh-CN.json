@@ -359,7 +359,9 @@
       "saving": "正在保存配置…",
       "saved": "配置已保存",
       "invalid": "请检查标出的设置。",
-      "tuning": "接收机调谐"
+      "tuning": "接收机调谐",
+      "gateIdentity": "计时门标识",
+      "ethernet": "以太网（有线 LAN）"
     },
     "title": "设置",
     "tabs": {
@@ -872,6 +874,21 @@
       "history_title": "比赛历史",
       "history_advanced_filters": "高级筛选：",
       "history_advanced_filters_tip": "在比赛历史页显示完整的筛选面板：飞手、文字、日期和圈数筛选。关闭时只显示排序下拉框。仅保存在此设备上。"
+    },
+    "eth": {
+      "identity_title": "计时门标识",
+      "title": "以太网（有线 LAN）",
+      "gate_name": "计时门名称：",
+      "gate_name_placeholder": "例如 起点门 或 1号门",
+      "gate_name_tip": "用于多门发现和第三方计时软件（SlapRF、RotorHazard）。留空使用默认名称。",
+      "static_ip": "使用静态 IP：",
+      "static_ip_tip": "跳过 DHCP，网线连接后立即使用下方 IP。适合无路由器的外场使用。",
+      "ip": "静态 / 回退 IP：",
+      "subnet": "子网掩码：",
+      "gateway": "网关（可选）：",
+      "dns": "DNS（可选）：",
+      "dhcp_timeout": "DHCP 回退超时（秒）：",
+      "dhcp_timeout_tip": "关闭静态 IP 时，等待 DHCP 服务器响应的秒数，超时后回退到上方 IP。"
     }
   },
   "modals": {

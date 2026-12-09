@@ -153,8 +153,8 @@
 #define PIN_RX5808_CLOCK 4     // D3 (C5 link, unused for the RX5808)
 #define PIN_BUZZER 43          // D6
 #define BUZZER_INVERTED false
-#define C5_UART_TX_PIN 4       // D3: S3 TX -> C5 D4 (GPIO23, RX)
-#define C5_UART_RX_PIN 5       // D4: S3 RX <- C5 D5 (GPIO24, TX)
+#define C5_UART_TX_PIN 4       // D3: S3 TX -> C5 D6 (GPIO11, RX)
+#define C5_UART_RX_PIN 5       // D4: S3 RX <- C5 D7 (GPIO12, TX)
 #define FIXED_RECEIVER_RADIO 2 // ESP32-C5 only
 // SD Card SPI pins
 #define PIN_SD_CS 2            // D1

@@ -285,7 +285,9 @@
       "saving": "Konfiguration wird gespeichert…",
       "saved": "Konfiguration gespeichert",
       "invalid": "Prüfen Sie die markierten Einstellungen.",
-      "tuning": "Empfänger-Tuning"
+      "tuning": "Empfänger-Tuning",
+      "gateIdentity": "Tor-Identität",
+      "ethernet": "Ethernet (Kabel-LAN)"
     },
     "title": "Einstellungen",
     "tabs": {
@@ -664,6 +666,21 @@
       "spi_pass": "SPI-Mod Bestätigt",
       "spi_fail": "SPI-Mod Nicht Erkannt",
       "spi_run_again": "SPI-Test Wiederholen"
+    },
+    "eth": {
+      "identity_title": "Tor-Identität",
+      "title": "Ethernet (Kabel-LAN)",
+      "gate_name": "Torname:",
+      "gate_name_placeholder": "z. B. Starttor oder Tor 1",
+      "gate_name_tip": "Wird bei Multi-Gate-Erkennung und externen Timing-Apps (SlapRF, RotorHazard) angezeigt. Leer lassen für Standard.",
+      "static_ip": "Statische IP verwenden:",
+      "static_ip_tip": "DHCP überspringen und die folgende IP sofort bei Kabelverbindung zuweisen. Ideal für den Feldeinsatz ohne Router.",
+      "ip": "Statische / Fallback-IP:",
+      "subnet": "Subnetzmaske:",
+      "gateway": "Gateway (optional):",
+      "dns": "DNS (optional):",
+      "dhcp_timeout": "DHCP-Fallback-Timeout (s):",
+      "dhcp_timeout_tip": "Wartezeit in Sekunden auf einen DHCP-Server vor dem Fallback auf die obige IP (wenn Statische IP aus ist)."
     }
   },
   "modals": {

@@ -431,7 +431,6 @@ const SettingsUI = (() => {
     const wifiNote=wifiActions?.nextElementSibling;
     if(wifiActions)wifiActions.remove();if(wifiNote)wifiNote.remove();
 
-    add(pages.general,'Race workflow','workflow',[eventMode, practiceModeRow].filter(Boolean));
     add(pages.general,'Race limits','limits',block(source.general,'settings.race_setup.title'));
     add(pages.general,'Race start','start',[countdown]);
     singlePilotGroup=add(pages.pilot,'Pilot & channel','pilot',contents(source.pilot));
@@ -455,7 +454,7 @@ const SettingsUI = (() => {
     add(pages.system,'Battery monitoring','battery',block(source.system,'settings.system.battery'));
     add(pages.wifi,'Wi-Fi network','wifi',block(source.wifi,'settings.wifi.title')).append(...[wifiActions,wifiNote].filter(Boolean));
     add(pages.wifi,'Gate identity','gateIdentity',block(source.wifi,'settings.eth.identity_title'));
-    add(pages.wifi,'Ethernet (Wired LAN)','ethernet',block(source.wifi,'settings.eth.title'));
+    const ethGroup=add(pages.wifi,'Ethernet (Wired LAN)','ethernet',block(source.wifi,'settings.eth.title'));ethGroup.dataset.cfgGroup='ethernet';if(window.fpvgateHasEthernet===false)ethGroup.hidden=true;
     add(pages.wifi,'Linked timers','sync',block(source.wifi,'settings.sync.title'));
     add(pages.elrs,'Radio control (ELRS)','elrs',contents(source.elrs));
     const ledNodes=[...source.led.children];const externalHeading=ledNodes.find(n=>n.tagName==='H3');
@@ -464,6 +463,7 @@ const SettingsUI = (() => {
     const endpoints=source.webhooks;endpoints.className='cfg-endpoints';add(pages.led,'External controller endpoints','endpoints',contents(endpoints));
     if(externalHeading)externalHeading.remove();add(pages.led,'Race-event lighting & manual control','externalLeds',contents(source.led));
     add(pages.ui,'Appearance & language','appearance',appearance);
+    add(pages.ui,'Race workflow','workflow',[eventMode, practiceModeRow].filter(Boolean));
     add(pages.ui,'Race Notes','notes',[row('showRaceNotesButton'),row('openRaceNotesOnRaceEnd')]);
     // Present on boards that include the opt-in History filter switch.
     if($('historyAdvancedFilters'))add(pages.ui,'Race History','history',[row('historyAdvancedFilters')]);

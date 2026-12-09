@@ -402,7 +402,9 @@
       "saving": "Saving configuration…",
       "saved": "Configuration saved",
       "invalid": "Check the highlighted settings.",
-      "tuning": "Receiver Tuning"
+      "tuning": "Receiver Tuning",
+      "gateIdentity": "Gate identity",
+      "ethernet": "Ethernet (Wired LAN)"
     },
     "title": "Settings",
     "tabs": {
@@ -974,7 +976,7 @@
       "run_all": "Run All Tests",
       "run_again": "Run All Tests Again",
       "sd_retry": "Retry SD mount",
-      "sd_retry_pending": "Checking the SD card?",
+      "sd_retry_pending": "Checking the SD card…",
       "sd_retry_mounted": "SD card mounted.",
       "sd_retry_failed": "SD card could not be mounted. The gate is using LittleFS.",
       "sd_retry_busy": "Stop the race or wait for the receiver update before retrying.",
@@ -1022,6 +1024,21 @@
       "history_title": "Race History",
       "history_advanced_filters": "Advanced Filters:",
       "history_advanced_filters_tip": "Show the full filter panel on the Race History tab: pilot, text, date and lap filters. Off shows just the sort dropdown. Remembered on this device."
+    },
+    "eth": {
+      "identity_title": "Gate Identity",
+      "title": "Ethernet (Wired LAN)",
+      "gate_name": "Gate Name:",
+      "gate_name_placeholder": "e.g. Start Gate or Gate 1",
+      "gate_name_tip": "Shown in multi-gate discovery and third-party timing apps (SlapRF, RotorHazard). Leave blank for default.",
+      "static_ip": "Use Static IP:",
+      "static_ip_tip": "Skip DHCP and assign the IP below immediately on cable link-up. Ideal for field use without a router.",
+      "ip": "Static / Fallback IP:",
+      "subnet": "Subnet Mask:",
+      "gateway": "Gateway (optional):",
+      "dns": "DNS (optional):",
+      "dhcp_timeout": "DHCP Fallback Timeout (s):",
+      "dhcp_timeout_tip": "Seconds to wait for a DHCP server before falling back to the IP above (used when Static IP is off)."
     }
   },
   "modals": {

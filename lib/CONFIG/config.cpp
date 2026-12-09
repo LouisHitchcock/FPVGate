@@ -626,6 +626,12 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
 #else
     config["hasI2SAudio"] = 0;
 #endif
+#ifdef FPVGATE_ETH_W5500
+    config["hasEthernet"] = 1;  // Tell WebUI this build has wired Ethernet hardware
+#else
+    config["hasEthernet"] = 0;
+#endif
+    config["board"] = FPVGATE_BOARD_ID;
 
     // Pre-race countdown mode (0=Less than 5, 1=10 Second Countdown)
     config["raceCountdownMode"] = conf.raceCountdownMode;

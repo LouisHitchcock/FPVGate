@@ -277,12 +277,12 @@ const C5UI = (() => {
     $("#c5pCalApply").onclick = applyCalibration;
     const liveMinLapInp = $("#c5pLiveMinLap");
     if (liveMinLapInp) {
-      const mlapEl = document.getElementById("mlap");
+      const mlapEl = document.getElementById("minLap");
       if (mlapEl && mlapEl.value) liveMinLapInp.value = mlapEl.value;
       liveMinLapInp.onchange = async e => {
         const sec = Math.max(0.5, Math.min(60, parseFloat(e.target.value) || 2));
         e.target.value = sec.toFixed(1);
-        const mlap = document.getElementById("mlap");
+        const mlap = document.getElementById("minLap");
         if (mlap) mlap.value = sec.toFixed(1);
         const st = $("#c5pLiveStatus");
         if (st) st.textContent = "Updating min lap…";
@@ -533,7 +533,7 @@ const C5UI = (() => {
       if (liveBar) {
         liveBar.style.display = live.race ? "flex" : "none";
         const mlapLive = $("#c5pLiveMinLap");
-        const mlapCfg = document.getElementById("mlap");
+        const mlapCfg = document.getElementById("minLap");
         if (live.race && mlapLive && mlapCfg && document.activeElement !== mlapLive && mlapCfg.value) {
           mlapLive.value = mlapCfg.value;
         }
@@ -617,7 +617,14 @@ const C5UI = (() => {
       msg = "The C5 link isn't running. Save the configuration with the ESP32-C5 receiver selected.";
       cls = "c5p-bad";
     } else if (!live.on) {
-      msg = "No reply from the C5. Check the wiring (S3 D3 → C5 GPIO4, S3 D4 ← C5 GPIO5, GND) and that the C5 is powered.";
+      const board = (typeof window !== "undefined" && window.fpvgateBoard) || "";
+      if (board === "FPVGateC5MKAIO") {
+        msg = "No reply from the C5. Check that the AIO C5 firmware (c5mkaio, internal C5 D6/D7 UART) is flashed and the C5 is powered.";
+      } else if (board === "WaveshareS3ETH") {
+        msg = "No reply from the C5. Check the wiring (S3 GPIO43/44 header pins 21/22 → C5 UART, GND) and that the C5 is powered.";
+      } else {
+        msg = "No reply from the C5. Check the wiring (S3 D3 → C5 GPIO4, S3 D4 ← C5 GPIO5, GND) and that the C5 is powered.";
+      }
       cls = "c5p-bad";
     } else if (!live.hears) {
       // Its status arrives, but it isn't receiving the gate's commands.

@@ -1364,42 +1364,42 @@
 
               <h3 data-i18n="settings.eth.identity_title">Gate Identity</h3>
               <div class="config-item">
-                <label for="gateName">Gate Name:</label>
-                <input type="text" id="gateName" maxlength="23" placeholder="e.g. Start Gate or Gate 1" />
+                <label for="gateName" data-i18n="settings.eth.gate_name">Gate Name:</label>
+                <input type="text" id="gateName" maxlength="23" placeholder="e.g. Start Gate or Gate 1" data-i18n-placeholder="settings.eth.gate_name_placeholder" />
               </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Shown in multi-gate discovery and third-party timing apps (SlapRF, RotorHazard). Leave blank for default.</div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.gate_name_tip">Shown in multi-gate discovery and third-party timing apps (SlapRF, RotorHazard). Leave blank for default.</span></div>
 
               <h3 data-i18n="settings.eth.title">Ethernet (Wired LAN)</h3>
               <div id="ethLiveStatus" style="margin-bottom: 12px; padding: 10px 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color);">Ethernet status: checking...</div>
               <div class="config-item">
-                <label for="ethStaticEnabled">Use Static IP:</label>
+                <label for="ethStaticEnabled" data-i18n="settings.eth.static_ip">Use Static IP:</label>
                 <label class="switch">
                   <input type="checkbox" id="ethStaticEnabled" onchange="updateEthernetFieldVisibility()" />
                   <span class="slider round"></span>
                 </label>
               </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Skip DHCP and assign the IP below immediately on cable link-up. Ideal for field use without a router.</div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.static_ip_tip">Skip DHCP and assign the IP below immediately on cable link-up. Ideal for field use without a router.</span></div>
               <div class="config-item">
-                <label for="ethIp">Static / Fallback IP:</label>
+                <label for="ethIp" data-i18n="settings.eth.ip">Static / Fallback IP:</label>
                 <input type="text" id="ethIp" maxlength="15" placeholder="192.168.8.1" value="192.168.8.1" />
               </div>
               <div class="config-item">
-                <label for="ethSubnet">Subnet Mask:</label>
+                <label for="ethSubnet" data-i18n="settings.eth.subnet">Subnet Mask:</label>
                 <input type="text" id="ethSubnet" maxlength="15" placeholder="255.255.255.0" value="255.255.255.0" />
               </div>
               <div class="config-item">
-                <label for="ethGateway">Gateway (optional):</label>
+                <label for="ethGateway" data-i18n="settings.eth.gateway">Gateway (optional):</label>
                 <input type="text" id="ethGateway" maxlength="15" placeholder="0.0.0.0" value="0.0.0.0" />
               </div>
               <div class="config-item">
-                <label for="ethDns">DNS (optional):</label>
+                <label for="ethDns" data-i18n="settings.eth.dns">DNS (optional):</label>
                 <input type="text" id="ethDns" maxlength="15" placeholder="0.0.0.0" value="0.0.0.0" />
               </div>
               <div class="config-item">
-                <label for="ethDhcpTimeoutSec">DHCP Fallback Timeout (s):</label>
+                <label for="ethDhcpTimeoutSec" data-i18n="settings.eth.dhcp_timeout">DHCP Fallback Timeout (s):</label>
                 <input type="number" id="ethDhcpTimeoutSec" min="5" max="120" step="1" value="45" />
               </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Seconds to wait for a DHCP server before falling back to the IP above (used when Static IP is off).</div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.dhcp_timeout_tip">Seconds to wait for a DHCP server before falling back to the IP above (used when Static IP is off).</span></div>
               <div style="margin-top: 12px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 13px; line-height: 1.45;">
                 <strong>Direct Ethernet cable (no DHCP router):</strong> When Static IP is off, FPVGate waits for DHCP (default 45 s) and then automatically falls back to <code>192.168.8.1</code> (or your configured IP above). Set your laptop's Ethernet adapter to static IP <code>192.168.8.2</code>, subnet <code>255.255.255.0</code>, and open <code>http://192.168.8.1/</code>. Enable <strong>Use Static IP</strong> above to skip the DHCP wait entirely.
               </div>
