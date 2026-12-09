@@ -3361,7 +3361,7 @@ if (announcerSelect) {
 const browserBeepStyleSelect = document.getElementById("browserBeepStyle");
 if (browserBeepStyleSelect) {
   const saved = localStorage.getItem("browserBeepStyle") || "classic";
-  browserBeepStyleSelect.value = ["classic", "soft", "high", "low", "double"].includes(saved) ? saved : "classic";
+  browserBeepStyleSelect.value = ["classic", "soft", "high", "low", "double", "muted"].includes(saved) ? saved : "classic";
   browserBeepStyleSelect.addEventListener("change", () => {
     localStorage.setItem("browserBeepStyle", browserBeepStyleSelect.value);
   });
@@ -3499,6 +3499,7 @@ function setBeepVolume(volume) {
 }
 
 function beep(duration, frequency, type) {
+  if (typeof localStorage !== "undefined" && localStorage.getItem("browserBeepStyle") === "muted") return;
   if (typeof navigator !== "undefined" && navigator.userActivation && !navigator.userActivation.isActive && !browserAudioUnlocked) return;
   // Create or reuse AudioContext
   if (!beepAudioContext) {
@@ -3527,6 +3528,7 @@ function beep(duration, frequency, type) {
 // Only crossing beeps use this browser preference; start and warning tones keep
 // their existing sound. Schedule double tones on the audio clock, not timers.
 function browserBeepPattern(duration, frequency, type) {
+  if (typeof localStorage !== "undefined" && localStorage.getItem("browserBeepStyle") === "muted") return [];
   const original = [[duration, frequency, type, 0]];
   if (duration !== 100 || frequency !== 330 || type !== "square") return original;
   switch (localStorage.getItem("browserBeepStyle")) {

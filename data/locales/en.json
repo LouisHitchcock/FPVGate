@@ -476,7 +476,7 @@
       "beep_low": "Low",
       "beep_double": "Double",
       "beep_preview": "Preview",
-      "beep_style_tip": "Choose the crossing sound played by this phone or computer. Preview lets you hear the selected beep. Saved in this browser.",
+      "beep_style_tip": "Choose the crossing sound played by this phone or computer. Muted silences all browser beeps, including the starting tone. Saved in this browser.",
       "gate1_beep": "Beep for Gate 1:",
       "beep_every_lap": "Beep Every Lap:",
       "with_lap_time": "Say Lap Time Too:",
@@ -528,7 +528,8 @@
       "examples": "Examples: \"Louis Lap 5, 12.34\" / \"Lap 5, 12.34\" / \"12.34\"",
       "speaker_output": "Speaker Output (I2S):",
       "speaker_note": "Plays announcements through the attached MAX98357A speaker",
-      "testing_sound": "Testing sound for pilot {name}"
+      "testing_sound": "Testing sound for pilot {name}",
+      "beep_muted": "Muted (no beeps)"
     },
     "pilot": {
       "title": "Pilot Info",
