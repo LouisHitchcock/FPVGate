@@ -590,6 +590,69 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .cfg-row>.cfg-num,
 #settingsModal .cfg-row>.cfg-stepper{justify-self:end}
 
+/* Subtle section lead copy (matches inspector style, no chunky box) */
+#settingsModal .cfg-section-lead{
+  margin:0 0 10px;font-size:12.5px;line-height:1.5;color:var(--cfg-muted);
+}
+
+/* Visual Event Director Experience Mode Picker */
+#settingsModal .ev-pref-sr{
+  position:absolute!important;width:1px!important;height:1px!important;
+  padding:0!important;margin:-1px!important;overflow:hidden!important;
+  clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important;
+}
+#settingsModal .ev-mode-cards{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0 12px;
+}
+@media(max-width:680px){#settingsModal .ev-mode-cards{grid-template-columns:1fr}}
+#settingsModal .ev-mode-card{
+  display:flex!important;flex-direction:column;align-items:stretch;gap:6px;text-align:left;
+  padding:10px 11px!important;margin:0!important;border-radius:9px!important;
+  background:color-mix(in srgb,var(--cfg-side) 65%,transparent)!important;
+  border:1px solid transparent!important;color:var(--cfg-strong)!important;
+  transition:background .14s ease,border-color .14s ease;
+}
+#settingsModal .ev-mode-card:hover{
+  background:color-mix(in srgb,var(--cfg-strong) 7%,var(--cfg-side))!important;
+}
+#settingsModal .ev-mode-card.is-active{
+  background:color-mix(in srgb,var(--cfg-accent) 13%,var(--cfg-side))!important;
+  border-color:color-mix(in srgb,var(--cfg-accent) 55%,transparent)!important;
+}
+#settingsModal .ev-mode-preview{
+  border-radius:6px;background:var(--rf-well);padding:4px;overflow:hidden;
+}
+#settingsModal .ev-mode-svg{display:block;width:100%;height:auto;color:var(--cfg-strong)}
+#settingsModal .ev-mode-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#settingsModal .ev-mode-head strong{font-size:13px;font-weight:600;color:var(--cfg-strong)}
+#settingsModal .ev-mode-pill{
+  display:inline-flex;align-items:center;padding:2px 7px;border-radius:99px;
+  font-size:10.5px;font-weight:600;letter-spacing:.02em;
+  background:color-mix(in srgb,var(--cfg-accent) 20%,transparent);color:var(--cfg-accent);
+}
+#settingsModal .ev-mode-card small{
+  font-size:11.5px;line-height:1.4;color:var(--cfg-muted);font-weight:400;
+}
+#settingsModal .ev-pref-sub{
+  margin-top:8px;padding-top:10px;border-top:1px solid var(--cfg-divider);
+  display:flex;flex-direction:column;gap:10px;
+}
+#settingsModal .ev-pref-row{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,260px);gap:14px;align-items:center;
+}
+@media(max-width:640px){#settingsModal .ev-pref-row{grid-template-columns:1fr}}
+#settingsModal .ev-pref-copy label{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:500;color:var(--cfg-strong)}
+#settingsModal .ev-pref-copy small{display:block;margin-top:2px;font-size:12px;color:var(--cfg-muted);line-height:1.4}
+#settingsModal .ev-pref-checks{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;
+  padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--cfg-side) 45%,transparent);
+}
+@media(max-width:600px){#settingsModal .ev-pref-checks{grid-template-columns:1fr}}
+#settingsModal .ev-pref-chk{
+  display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--cfg-strong);cursor:pointer;
+}
+#settingsModal .ev-pref-foot{display:flex;justify-content:flex-end}
+
 /* Compact Full-Width Self-Test Results Bento Card */
 #settingsModal .diag-st-results[hidden]{display:none!important}
 #settingsModal .dx-st-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

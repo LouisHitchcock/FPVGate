@@ -30,17 +30,87 @@ const EventDirectorUI = (() => {
     if (typeof RaceEvent !== "undefined") RaceEvent.show();
   }
 
+  const MODE_CARDS = [
+    {
+      id: "guided",
+      title: "Guided",
+      desc: "Step-by-step setup wizard, pre-race checklist and helpful next-step prompts.",
+      svg: `<svg class="ev-mode-svg" viewBox="0 0 120 56" aria-hidden="true">
+        <rect x="8" y="8" width="104" height="11" rx="3" fill="currentColor" opacity="0.14"/>
+        <circle cx="16" cy="13.5" r="3" fill="var(--cfg-accent)"/>
+        <rect x="24" y="11.5" width="46" height="4" rx="2" fill="currentColor" opacity="0.55"/>
+        <rect x="8" y="23" width="104" height="11" rx="3" fill="currentColor" opacity="0.14"/>
+        <circle cx="16" cy="28.5" r="3" fill="var(--cfg-accent)"/>
+        <rect x="24" y="26.5" width="60" height="4" rx="2" fill="currentColor" opacity="0.45"/>
+        <rect x="8" y="38" width="104" height="11" rx="3" fill="currentColor" opacity="0.09"/>
+        <circle cx="16" cy="43.5" r="3" fill="currentColor" opacity="0.3"/>
+        <rect x="24" y="41.5" width="38" height="4" rx="2" fill="currentColor" opacity="0.3"/>
+      </svg>`,
+    },
+    {
+      id: "club",
+      title: "Club",
+      desc: "Compact schedule dashboard and live standings with prompts tucked away.",
+      svg: `<svg class="ev-mode-svg" viewBox="0 0 120 56" aria-hidden="true">
+        <rect x="8" y="8" width="54" height="40" rx="4" fill="currentColor" opacity="0.12"/>
+        <rect x="13" y="14" width="44" height="6" rx="2" fill="var(--cfg-accent)" opacity="0.75"/>
+        <rect x="13" y="24" width="38" height="5" rx="2" fill="currentColor" opacity="0.32"/>
+        <rect x="13" y="32" width="42" height="5" rx="2" fill="currentColor" opacity="0.22"/>
+        <rect x="13" y="40" width="30" height="4" rx="2" fill="currentColor" opacity="0.18"/>
+        <rect x="68" y="8" width="44" height="40" rx="4" fill="currentColor" opacity="0.12"/>
+        <rect x="74" y="14" width="22" height="4" rx="2" fill="currentColor" opacity="0.45"/>
+        <rect x="74" y="23" width="32" height="5" rx="2" fill="currentColor" opacity="0.28"/>
+        <rect x="74" y="31" width="26" height="5" rx="2" fill="currentColor" opacity="0.24"/>
+        <rect x="74" y="39" width="20" height="4" rx="2" fill="currentColor" opacity="0.18"/>
+      </svg>`,
+    },
+    {
+      id: "node",
+      title: "Node Editor",
+      desc: "Visual flow workspace — wire pilot groups into rounds and brackets.",
+      svg: `<svg class="ev-mode-svg" viewBox="0 0 120 56" aria-hidden="true">
+        <path d="M36 17 C50 17, 50 28, 62 28 M36 39 C50 39, 50 28, 62 28 M84 28 L94 28" fill="none" stroke="var(--cfg-accent)" stroke-width="1.8" opacity="0.85"/>
+        <rect x="8" y="10" width="28" height="14" rx="3" fill="currentColor" opacity="0.18"/>
+        <rect x="13" y="15" width="18" height="4" rx="2" fill="currentColor" opacity="0.5"/>
+        <rect x="8" y="32" width="28" height="14" rx="3" fill="currentColor" opacity="0.18"/>
+        <rect x="13" y="37" width="18" height="4" rx="2" fill="currentColor" opacity="0.5"/>
+        <rect x="62" y="21" width="22" height="14" rx="3" fill="var(--cfg-accent)" opacity="0.32"/>
+        <rect x="66" y="26" width="14" height="4" rx="2" fill="var(--cfg-accent)"/>
+        <rect x="94" y="21" width="18" height="14" rx="3" fill="currentColor" opacity="0.22"/>
+        <rect x="98" y="26" width="10" height="4" rx="2" fill="currentColor" opacity="0.55"/>
+      </svg>`,
+    },
+  ];
+
   function syncSettings() {
     const host = document.getElementById("eventDirectorPreferences");
     if (!host) return;
-    host.innerHTML = `<h3>Event Director</h3><p class="c5p-hint">Display preferences apply to this browser. Race workflow is shared under Event → Pilots &amp; setup.</p>
-      <div class="ev-preference-grid"><label>Experience<select data-ev-pref="preset" aria-label="Event director experience">
-      ${["guided", "club", "node", "custom"].map(p => `<option value="${p}"${prefs.preset === p ? " selected" : ""}>${p === "node" ? "Node Editor" : p[0].toUpperCase() + p.slice(1)}</option>`).join("")}</select></label>
-      ${prefs.preset === "node" ? '</div><p class="c5p-hint">Node Editor turns the Event tab into a node workspace: wire groups into rounds and watch the heat order change. It edits the same event as Guided and Club, so you can switch back at any time.</p>' : `<label>Layout<select data-ev-pref="layout" aria-label="Event director layout">${Object.entries({ auto: "Auto: dashboard on desktop, focused on mobile", dashboard: "Schedule dashboard", focused: "One race at a time", "full-page": "Full page (original layout)" }).map(([k, v]) => `<option value="${k}"${prefs.layout === k ? " selected" : ""}>${v}</option>`).join("")}</select></label></div>
-      ${prefs.layout === "full-page" ? '<p class="c5p-hint">Full page shows pilots, groups, heats and race rules together. Switch layouts to return to guided setup or the race dashboard.</p>' : ""}
-      <div class="ev-preference-grid">${Object.entries(LABELS).map(([key, label]) => `<label class="c5p-check"><input type="checkbox" data-ev-pref="${key}"${prefs[key] ? " checked" : ""}> ${label}</label>`).join("")}
+    const isCustom = prefs.preset === "custom";
+    host.innerHTML = `<p class="cfg-section-lead">Display preferences apply to this browser. Race workflow is shared under Event → Pilots &amp; setup. All modes edit the same event, so you can switch at any time.</p>
+      <select class="ev-pref-sr" data-ev-pref="preset" aria-label="Event director experience">
+        ${["guided", "club", "node", "custom"].map(p => `<option value="${p}"${prefs.preset === p ? " selected" : ""}>${p === "node" ? "Node Editor" : p[0].toUpperCase() + p.slice(1)}</option>`).join("")}
+      </select>
+      <div class="ev-mode-cards" role="radiogroup" aria-label="Event director experience">
+        ${MODE_CARDS.map(m => {
+          const active = prefs.preset === m.id;
+          return `<button type="button" class="ev-mode-card${active ? " is-active" : ""}" data-ui-act="set-preset" data-preset="${m.id}" role="radio" aria-checked="${active ? "true" : "false"}">
+            <div class="ev-mode-preview">${m.svg}</div>
+            <div class="ev-mode-head"><strong>${m.title}</strong>${active ? '<span class="ev-mode-pill">Active</span>' : ""}</div>
+            <small>${m.desc}</small>
+          </button>`;
+        }).join("")}
       </div>
-      ${button("reset-preferences", "Reset to preset")}`}<p class="c5p-hint" role="status" id="eventPreferenceStatus"></p>`;
+      ${prefs.preset === "node" ? "" : `<div class="ev-pref-sub">
+        <div class="ev-pref-row">
+          <div class="ev-pref-copy">
+            <label for="evLayoutSelect">Layout${isCustom ? ' <span class="ev-mode-pill">Custom</span>' : ""}</label>
+            <small>${prefs.layout === "full-page" ? "Full page shows pilots, groups, heats and race rules together." : "Choose how heats, pilots and standings are arranged on screen."}</small>
+          </div>
+          <select id="evLayoutSelect" data-ev-pref="layout" aria-label="Event director layout">${Object.entries({ auto: "Auto (dashboard / focused)", dashboard: "Schedule dashboard", focused: "One race at a time", "full-page": "Full page (classic)" }).map(([k, v]) => `<option value="${k}"${prefs.layout === k ? " selected" : ""}>${v}</option>`).join("")}</select>
+        </div>
+        <div class="ev-pref-checks">${Object.entries(LABELS).map(([key, label]) => `<label class="ev-pref-chk"><input type="checkbox" class="cfg-checkbox" data-ev-pref="${key}"${prefs[key] ? " checked" : ""}><span>${label}</span></label>`).join("")}</div>
+        <div class="ev-pref-foot">${button("reset-preferences", "Reset to preset")}</div>
+      </div>`}<p class="c5p-hint" role="status" id="eventPreferenceStatus"></p>`;
   }
 
   function changePreference(t) {
@@ -235,6 +305,14 @@ const EventDirectorUI = (() => {
   if (settings) {
     settings.addEventListener("change", e => changePreference(e.target));
     settings.addEventListener("click", e => {
+      const card = e.target.closest('[data-ui-act="set-preset"]');
+      if (card) {
+        const val = card.dataset.preset;
+        if (PRESETS[val]) prefs = { preset: val, ...PRESETS[val] };
+        else if (val === "node") prefs.preset = "node";
+        persist();
+        return;
+      }
       if (e.target.closest('[data-ui-act="reset-preferences"]')) {
         const preset = PRESETS[prefs.preset] ? prefs.preset : "guided";
         prefs = { preset, ...PRESETS[preset] }; persist();
