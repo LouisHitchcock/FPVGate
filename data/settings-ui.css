@@ -622,3 +622,10 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
   font-size:11px;line-height:1.3;color:var(--cfg-muted);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
+/* C5 check details (slot lists, link counters) are longer: let them wrap */
+#settingsModal .dx-st-grid-wrap .dx-st-cell-sub{white-space:normal;overflow:visible}
+#settingsModal .dx-st-cell.st-warn{
+  border-left-color:var(--rf-warn);
+  background:color-mix(in srgb,var(--rf-warn) 10%,var(--rf-well));
+}
+#settingsModal .dx-st-cell.st-warn .dx-ic{color:var(--rf-warn);font-style:normal}

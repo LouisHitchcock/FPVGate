@@ -824,7 +824,20 @@ const SettingsUI = (() => {
     if (testBuzzerBtn) c5Btns.append(testBuzzerBtn);
     c5Card.append(c5Kv, c5Btns);
     if (testBuzzerStatus) c5Card.append(testBuzzerStatus);
-    if (c5CheckResults) { c5CheckResults.removeAttribute('style'); c5CheckResults.style.display = 'none'; c5Card.append(c5CheckResults); }
+
+    // Full-width C5 check results card, laid out like the self-test results
+    const c5ResCard = makeCard('C5 receiver check results', 'diag-card-wide diag-st-results');
+    c5ResCard.id = 'diagC5ResultsCard';
+    c5ResCard.hidden = true;
+    const c5ResActions = element('div', 'dx-st-head-actions');
+    c5ResActions.innerHTML = '<span class="rf-pill" id="diagC5ResPill"></span>';
+    const c5ResCopyBtn = element('button', 'c5m-copy');
+    c5ResCopyBtn.type = 'button';
+    c5ResCopyBtn.id = 'diagC5ResCopyBtn';
+    c5ResCopyBtn.textContent = 'Copy results';
+    c5ResActions.append(c5ResCopyBtn);
+    c5ResCard.querySelector('header').append(c5ResActions);
+    if (c5CheckResults) { c5CheckResults.removeAttribute('style'); c5CheckResults.style.display = 'none'; c5ResCard.append(c5CheckResults); }
 
     // Card 6: Debug (matches m1c_refined_diag)
     const dbgCard = makeCard('Debug', 'diag-dbg');
@@ -873,7 +886,7 @@ const SettingsUI = (() => {
       bento.append(extraCard);
     }
 
-    bento.append(sdCard, stCard, c5Card, spiCard, s3Card, c5MonCard, dbgCard, monCard);
+    bento.append(sdCard, stCard, c5Card, spiCard, stResCard, c5ResCard, s3Card, c5MonCard, dbgCard, monCard);
     page.append(bento);
 
     // Sparkline rolling buffers
@@ -920,6 +933,7 @@ const SettingsUI = (() => {
       if (!d || d.enabled === false) {
         c5MonCard.hidden = true;
         c5Card.hidden = true;
+        c5ResCard.hidden = true;
         spiCard.hidden = false;
         s3Card.classList.add('diag-s3-solo');
         return;

@@ -12059,23 +12059,51 @@ function evaluateC5Checks(frames, update, pilots, seconds) {
 function renderCheckResults(list, results, labelOf) {
   const icons = { pass: "\u2713", warn: "!", fail: "\u2717", skip: "\u2013" };
   let fails = 0, warns = 0;
-  list.innerHTML = results.map((r) => {
+  const reportLines = [];
+  const cells = results.map((r) => {
     const st = icons[r.status] ? r.status : "skip";
     if (st === "fail") fails++;
     else if (st === "warn") warns++;
-    const div = document.createElement("div");
-    div.textContent = r.detail;
-    return `<div class="dx-check-row st-${st}">
-      <div class="dx-check-head"><span><i class="dx-ic">${icons[st]}</i>${labelOf(r.key)}</span></div>
-      <div class="dx-check-detail">${div.innerHTML}</div></div>`;
+    const label = labelOf(r.key);
+    const detail = r.detail || "";
+    reportLines.push(`[${st.toUpperCase().padEnd(4)}] ${label}${detail ? " \u2014 " + detail : ""}`);
+    return `<div class="dx-st-cell st-${st}" title="${escapeHtml(detail)}">
+      <div class="dx-st-cell-top"><span class="dx-st-name"><i class="dx-ic">${icons[st]}</i>${escapeHtml(label)}</span></div>
+      ${detail ? `<div class="dx-st-cell-sub">${escapeHtml(detail)}</div>` : ""}</div>`;
   }).join("");
+  list.innerHTML = `<div class="dx-st-grid dx-st-grid-wrap">${cells}</div>`;
+
+  const tone = fails ? "bad" : warns ? "warn" : "ok";
+  const lbl = fails ? `${fails} failed` : warns ? `${warns} warning` : `${results.length}/${results.length} passed`;
   const pill = document.getElementById("diagC5CheckPill");
   if (pill) {
-    const tone = fails ? "bad" : warns ? "warn" : "ok";
-    const lbl = fails ? `${fails} failed` : warns ? `${warns} warning` : `${results.length}/${results.length} passed`;
     pill.dataset.checked = "1";
     pill.innerHTML = `<i class="rf-dot ${tone}"></i>${lbl}`;
   }
+  const resPill = document.getElementById("diagC5ResPill");
+  if (resPill) resPill.innerHTML = `<i class="rf-dot ${tone}"></i>${escapeHtml(lbl)}`;
+
+  const copyBtn = document.getElementById("diagC5ResCopyBtn");
+  if (copyBtn) {
+    const fw = document.getElementById("dC5Fw")?.textContent || "";
+    const serial = document.getElementById("dC5Serial")?.textContent || "";
+    const report = [
+      `FPVGate C5 Receiver Check (${new Date().toISOString()})`,
+      fw && fw !== "\u2014" ? `C5 firmware: ${fw}` : null,
+      /^C5MK-[0-9A-F]{12}$/.test(serial) ? `C5 Serial: ${serial}` : null,
+      `Summary: ${lbl}`,
+      "",
+      ...reportLines,
+    ].filter((x) => x !== null).join("\n");
+    copyBtn.textContent = "Copy results";
+    copyBtn.onclick = async () => {
+      const ok = await copyC5Serial(report);
+      copyBtn.textContent = ok ? "Copied \u2713" : "Copy failed";
+      setTimeout(() => { copyBtn.textContent = "Copy results"; }, 1800);
+    };
+  }
+  const card = document.getElementById("diagC5ResultsCard");
+  if (card) card.hidden = false;
 }
 
 function runC5Checks() {
@@ -12099,6 +12127,8 @@ function runC5Checks() {
   button.disabled = true;
   button.textContent = i18n.t("settings.diagnostics.c5_running");
   box.style.display = "none";
+  const resCard = document.getElementById("diagC5ResultsCard");
+  if (resCard) resCard.hidden = true;
   const started = Date.now();
   eventSource.addEventListener("c5Rssi", onFrame);
   const getJson = (path) => fetch(path).then((r) => (r.ok ? r.json() : null)).catch(() => null);
