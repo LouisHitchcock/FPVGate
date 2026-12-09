@@ -441,7 +441,7 @@ const SettingsUI = (() => {
     // Move the original nodes, preserving handlers, values and download status.
     const audioSource = element('div'); audioSource.append(...audioNodes); source.general.append(audioSource);
     add(pages.audio,'Announcements','announcements',[
-      row('announcerSelect'), row('lapFormatSelect')]);
+      row('announcerSelect'), row('lapPrefixSelect'), row('lapFormatSelect'), $('lapAnnouncementPreviewRow')].filter(Boolean));
     add(pages.audio,'Beeps','beeps',[
       row('browserBeepStyle'), row('announcerBeepEveryLap'),
       row('announcerGate1Beep'), row('announcerWithLapTime')]);

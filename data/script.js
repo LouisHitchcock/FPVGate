@@ -427,7 +427,8 @@ window.addEventListener("pagehide", _releaseWifiResourcesOnUnload);
 
 var audioEnabled = false;
 var speakObjsQueue = [];
-var lapFormat = "full"; // 'full', 'laptime', 'timeonly'
+var lapFormat = "laptime"; // 'laptime', 'timeonly' (legacy 'full' maps to lapPrefix=1 + laptime)
+var lapPrefix = 1; // 0=none, 1=pilot, 2=channel ("R1"), 3=number ("Pilot 1")
 var selectedVoice = "default";
 const legacyVoiceAliases = {
   piper: "default",
@@ -1186,7 +1187,16 @@ function addC5ManualLap(slot, button) {
     .finally(() => { if (button) setTimeout(() => { button.disabled = !raceRunning; }, 400); });
 }
 
-// C5 heat announcements honor the selected lap format.
+// Resolve the spoken prefix (0=none, 1=pilot, 2=channel "R1", 3=number "Pilot 1").
+function resolveSpokenPrefix(prefixMode, racer) {
+  const m = Number(prefixMode);
+  if (m === 0) return "";
+  if (m === 2) return (racer && racer.channel) || (racer && racer.spoken) || "";
+  if (m === 3) return racer && typeof racer.slot === "number" ? `Pilot ${racer.slot + 1}` : ((racer && racer.spoken) || "");
+  return (racer && racer.spoken) || "";
+}
+
+// C5 heat announcements honor both prefix (None / Pilot / Channel / Number) and time detail.
 function announceC5RaceLap(racer, idx, seconds) {
   const mode = announcerSelect.options[announcerSelect.selectedIndex].value;
   const extras = announcerExtras();
@@ -1196,13 +1206,24 @@ function announceC5RaceLap(racer, idx, seconds) {
     return;
   }
   if (mode === "none" || mode === "") return;
+  const hasPrefixSetting = typeof lapPrefix !== "undefined" && lapPrefix !== null;
+  const prefixMode = hasPrefixSetting ? Number(lapPrefix) : (lapFormat === "full" ? 1 : 0);
+  const pickPrefix = (m) => {
+    if (m === 0) return "";
+    if (m === 2) return racer.channel || racer.spoken || "";
+    if (m === 3) return typeof racer.slot === "number" ? `Pilot ${racer.slot + 1}` : (racer.spoken || "");
+    return racer.spoken || "";
+  };
+  const prefix = pickPrefix(prefixMode);
+  const identity = prefix || (hasPrefixSetting ? "" : racer.spoken);
   const t = seconds.toFixed(2);
   if (idx === 0) {
     if (extras.gate1Beep) {
       if (!extras.beepEveryLap) beep(100, 330, "square");
       return;
     }
-    queueSpeak(`<p>${racer.spoken} ${i18n.t("settings.tts.gate1", { n: t })}</p>`);
+    const g1 = i18n.t("settings.tts.gate1", { n: t });
+    queueSpeak(`<p>${identity ? `${identity} ${g1}` : g1}</p>`);
     return;
   }
   // 2- and 3-lap modes: this pilot's last 2 or 3 laps, once they have that many.
@@ -1211,13 +1232,18 @@ function announceC5RaceLap(racer, idx, seconds) {
     const total = lastLapsTotal((c5Race.laps[racer.slot] || []).slice(0, idx + 1), count);
     const parts = extras.withLapTime ? [t] : [];
     if (total) parts.push(`${count} laps ${total}`);
-    if (parts.length) queueSpeak(`<p>${racer.spoken} ${parts.join(", ")}</p>`);
+    if (parts.length) {
+      const body = parts.join(", ");
+      const who = hasPrefixSetting ? prefix : racer.spoken;
+      queueSpeak(`<p>${who ? `${who} ${body}` : body}</p>`);
+    }
     return;
   }
   const lap = i18n.t("race.lap_counter", { n: idx });
-  const text = lapFormat === "timeonly" ? t
-    : lapFormat === "laptime" ? `${lap}, ${t}`
-    : `${racer.spoken} ${lap}, ${t}`;
+  const isTimeOnly = lapFormat === "timeonly";
+  const text = isTimeOnly
+    ? (prefix ? `${prefix}, ${t}` : t)
+    : (prefix ? `${prefix} ${lap}, ${t}` : `${lap}, ${t}`);
   queueSpeak(`<p>${text}</p>`);
 }
 
@@ -1747,12 +1773,10 @@ async function initializeApp(e) {
       updateColorPreview();
     }
 
-    // Load lap format and voice selection from device config
-    lapFormat = configData.lapFormat || "full";
+    // Load lap prefix, time detail, and voice selection from device config
+    applyAnnouncementConfig(configData);
     selectedVoice = normalizeVoiceSelectionValue(configData.selectedVoice || "default");
-    const lapFormatSelect = document.getElementById("lapFormatSelect");
     const voiceSelect = document.getElementById("voiceSelect");
-    if (lapFormatSelect) lapFormatSelect.value = lapFormat;
     if (voiceSelect) voiceSelect.value = selectedVoice;
     if (audioAnnouncer) audioAnnouncer.setVoice(selectedVoice);
 
@@ -2844,7 +2868,12 @@ async function saveConfig() {
     customMenuColor: customMenuColor ? customMenuColor.value : "#37474F",
     customSecondaryColor: customSecondaryColor ? customSecondaryColor.value : "#607D8B",
     selectedVoice: normalizedSelectedVoice,
-    lapFormat: lapFormatSelect ? lapFormatSelect.value : "full",
+    lapFormat: lapFormatSelect ? lapFormatSelect.value : (lapFormat === "timeonly" ? "timeonly" : "laptime"),
+    lapPrefix: (function() {
+      const el = document.getElementById("lapPrefixSelect");
+      const v = el ? parseInt(el.value, 10) : Number(lapPrefix);
+      return Number.isFinite(v) && v >= 0 && v <= 3 ? v : 1;
+    })(),
     ssid: ssidInput.value,
     pwd: pwdInput.value,
     batteryType: batteryTypeSelect ? parseInt(batteryTypeSelect.value) : 0,
@@ -3399,9 +3428,24 @@ function addLap(lapStr) {
   // Render unified multi-pilot view
   renderUnifiedRaceView();
 
-  // Respect the selected lap format in synchronized races too.
+  // Respect both lapPrefix (None / Pilot / Channel / Number) and lapFormat (laptime / timeonly).
   const effectiveLapFormat = lapFormat;
-  
+  const hasPrefixSetting = typeof lapPrefix !== "undefined" && lapPrefix !== null;
+  const prefixMode = hasPrefixSetting ? Number(lapPrefix) : (effectiveLapFormat === "full" ? 1 : 0);
+  let soloChannel = "";
+  if (typeof bandSelect !== "undefined" && bandSelect && typeof channelSelect !== "undefined" && channelSelect) {
+    const b = bandSelect.value || "";
+    const ch = channelSelect.value || "";
+    if (b && ch) soloChannel = b + ch;
+  }
+  const soloPrefix = prefixMode === 0 ? ""
+    : prefixMode === 2 ? (soloChannel || pilotName)
+    : prefixMode === 3 ? ("Pilot " + (typeof timerNumber === "number" && timerNumber > 0 ? timerNumber : 1))
+    : pilotName;
+  const gate1Prefix = hasPrefixSetting
+    ? ((raceSyncMode === 1 || raceSyncMode === 2) ? (soloPrefix || pilotName) : soloPrefix)
+    : ((raceSyncMode === 1 || raceSyncMode === 2) ? pilotName : "");
+
   const announceMode = announcerSelect.options[announcerSelect.selectedIndex].value;
   const extras = announcerExtras();
   if (extras.beepEveryLap && announceMode !== "beep") beep(100, 330, "square");
@@ -3413,54 +3457,37 @@ function addLap(lapStr) {
       break;
     case "1lap":
       if (lapNo == 0) {
-        // Gate 1 - always include pilot name in sync mode
-        if (raceSyncMode === 1 || raceSyncMode === 2) {
-          queueSpeak(`<p>${pilotName} ${i18n.t("settings.tts.gate1", { n: lapStr })}</p>`);
-        } else {
-          queueSpeak(`<p>${i18n.t("settings.tts.gate1", { n: lapStr })}</p>`);
-        }
+        const g1 = i18n.t("settings.tts.gate1", { n: lapStr });
+        queueSpeak(`<p>${gate1Prefix ? `${gate1Prefix} ${g1}` : g1}</p>`);
       } else {
-        let text;
-        switch (effectiveLapFormat) {
-          case "full":
-            text = `<p>${pilotName} ${i18n.t("race.lap_counter", { n: lapNo })}, ${lapStr}</p>`;
-            break;
-          case "laptime":
-            text = `<p>${i18n.t("race.lap_counter", { n: lapNo })}, ${lapStr}</p>`;
-            break;
-          case "timeonly":
-            text = `<p>${lapStr}</p>`;
-            break;
-          default:
-            text = `<p>${pilotName} ${i18n.t("race.lap_counter", { n: lapNo })}, ${lapStr}</p>`;
-        }
-        queueSpeak(text);
+        const isTimeOnly = effectiveLapFormat === "timeonly";
+        const lapLabel = i18n.t("race.lap_counter", { n: lapNo });
+        const text = isTimeOnly
+          ? (soloPrefix ? `${soloPrefix}, ${lapStr}` : lapStr)
+          : (soloPrefix ? `${soloPrefix} ${lapLabel}, ${lapStr}` : `${lapLabel}, ${lapStr}`);
+        queueSpeak(`<p>${text}</p>`);
       }
       break;
     case "2lap":
       if (lapNo == 0) {
-        if (raceSyncMode === 1 || raceSyncMode === 2) {
-          queueSpeak(`<p>${pilotName} ${i18n.t("settings.tts.gate1", { n: lapStr })}</p>`);
-        } else {
-          queueSpeak(`<p>${i18n.t("settings.tts.gate1", { n: lapStr })}</p>`);
-        }
+        const g1 = i18n.t("settings.tts.gate1", { n: lapStr });
+        queueSpeak(`<p>${gate1Prefix ? `${gate1Prefix} ${g1}` : g1}</p>`);
       } else if (last2lapStr != "" || extras.withLapTime) {
         const parts = extras.withLapTime ? [lapStr] : [];
         if (last2lapStr != "") parts.push(i18n.t("settings.tts.laps_2", { n: "", time: last2lapStr }).trim());
-        queueSpeak("<p>" + pilotName + " " + parts.join(", ") + "</p>");
+        const who = hasPrefixSetting ? soloPrefix : pilotName;
+        queueSpeak(`<p>${who ? `${who} ${parts.join(", ")}` : parts.join(", ")}</p>`);
       }
       break;
     case "3lap":
       if (lapNo == 0) {
-        if (raceSyncMode === 1 || raceSyncMode === 2) {
-          queueSpeak(`<p>${pilotName} ${i18n.t("settings.tts.gate1", { n: lapStr })}</p>`);
-        } else {
-          queueSpeak(`<p>${i18n.t("settings.tts.gate1", { n: lapStr })}</p>`);
-        }
+        const g1 = i18n.t("settings.tts.gate1", { n: lapStr });
+        queueSpeak(`<p>${gate1Prefix ? `${gate1Prefix} ${g1}` : g1}</p>`);
       } else if (last3lapStr != "" || extras.withLapTime) {
         const parts = extras.withLapTime ? [lapStr] : [];
         if (last3lapStr != "") parts.push(i18n.t("settings.tts.laps_3", { n: "", time: last3lapStr }).trim());
-        queueSpeak("<p>" + pilotName + " " + parts.join(", ") + "</p>");
+        const who = hasPrefixSetting ? soloPrefix : pilotName;
+        queueSpeak(`<p>${who ? `${who} ${parts.join(", ")}` : parts.join(", ")}</p>`);
       }
       break;
     default:
@@ -3566,10 +3593,68 @@ function toggleSpeaker(enabled) {
   autoSaveConfig();
 }
 
+function applyAnnouncementConfig(cfg) {
+  const rawFormat = (cfg && cfg.lapFormat) || "laptime";
+  if (cfg && cfg.lapPrefix !== undefined && cfg.lapPrefix !== null) {
+    const p = parseInt(cfg.lapPrefix, 10);
+    lapPrefix = Number.isFinite(p) && p >= 0 && p <= 3 ? p : 1;
+  } else if (rawFormat === "full") {
+    lapPrefix = 1;
+  } else if (rawFormat === "laptime" || rawFormat === "timeonly") {
+    lapPrefix = 0;
+  } else {
+    lapPrefix = 1;
+  }
+  lapFormat = rawFormat === "timeonly" ? "timeonly" : "laptime";
+  const lapPrefixSelect = document.getElementById("lapPrefixSelect");
+  const lapFormatSelect = document.getElementById("lapFormatSelect");
+  if (lapPrefixSelect) lapPrefixSelect.value = String(lapPrefix);
+  if (lapFormatSelect) lapFormatSelect.value = lapFormat;
+  updateLapAnnouncementPreview();
+}
+
+function buildSampleAnnouncementText() {
+  const pname = (document.getElementById("pphonetic")?.value || document.getElementById("pname")?.value || "Louis").trim() || "Louis";
+  const b = document.getElementById("bandSelect")?.value || "R";
+  const ch = document.getElementById("channelSelect")?.value || "1";
+  const sampleRacer = { slot: 0, spoken: pname, channel: `${b}${ch}` };
+  const prefix = resolveSpokenPrefix(lapPrefix, sampleRacer);
+  const lapLabel = typeof i18n !== "undefined" ? i18n.t("race.lap_counter", { n: 5 }) : "Lap 5";
+  if (lapFormat === "timeonly") {
+    return prefix ? `${prefix}, 12.34` : "12.34";
+  }
+  return prefix ? `${prefix} ${lapLabel}, 12.34` : `${lapLabel}, 12.34`;
+}
+
+function updateLapAnnouncementPreview() {
+  const el = document.getElementById("lapAnnouncementPreview");
+  if (!el) return;
+  el.textContent = `"${buildSampleAnnouncementText()}"`;
+}
+
+function previewLapAnnouncement() {
+  const text = buildSampleAnnouncementText();
+  if (audioAnnouncer) {
+    audioAnnouncer.queueSpeak(`<p>${text}</p>`);
+  }
+}
+
+function saveLapPrefix() {
+  const lapPrefixSelect = document.getElementById("lapPrefixSelect");
+  if (lapPrefixSelect) {
+    const v = parseInt(lapPrefixSelect.value, 10);
+    lapPrefix = Number.isFinite(v) && v >= 0 && v <= 3 ? v : 1;
+    updateLapAnnouncementPreview();
+    console.log("Lap prefix saved:", lapPrefix);
+    autoSaveConfig(); // Save to device
+  }
+}
+
 function saveLapFormat() {
   const lapFormatSelect = document.getElementById("lapFormatSelect");
   if (lapFormatSelect) {
-    lapFormat = lapFormatSelect.value;
+    lapFormat = lapFormatSelect.value === "timeonly" ? "timeonly" : "laptime";
+    updateLapAnnouncementPreview();
     console.log("Lap format saved:", lapFormat);
     autoSaveConfig(); // Save to device
   }
@@ -9052,7 +9137,8 @@ function downloadConfig() {
         theme: localStorage.getItem("theme") || "oceanic",
         // Audio settings
         audioEnabled: audioEnabled,
-        lapFormat: document.getElementById("lapFormatSelect")?.value || lapFormat || "full",
+        lapFormat: document.getElementById("lapFormatSelect")?.value || lapFormat || "laptime",
+        lapPrefix: parseInt(document.getElementById("lapPrefixSelect")?.value ?? lapPrefix ?? 1, 10),
         selectedVoice: normalizeVoiceSelectionValue(document.getElementById("voiceSelect")?.value || selectedVoice || "default"),
         ttsEngine: localStorage.getItem("ttsEngine") || "webspeech",
         // Pilot frontend settings
@@ -9152,6 +9238,9 @@ function importConfig(input) {
           // Audio settings
           if (config.lapFormat) {
             localStorage.setItem("lapFormat", config.lapFormat);
+          }
+          if (config.lapPrefix !== undefined) {
+            localStorage.setItem("lapPrefix", String(config.lapPrefix));
           }
           if (config.selectedVoice) {
             localStorage.setItem("selectedVoice", normalizeVoiceSelectionValue(config.selectedVoice));
@@ -11422,9 +11511,8 @@ function openSettingsModal() {
           voiceSelect.value = selectedVoice;
           if (audioAnnouncer) audioAnnouncer.setVoice(selectedVoice);
         }
-        if (lapFormatSelect && config.lapFormat) {
-          lapFormatSelect.value = config.lapFormat;
-          lapFormat = config.lapFormat;
+        if (config.lapFormat !== undefined || config.lapPrefix !== undefined) {
+          applyAnnouncementConfig(config);
         }
 
         // Theme setting

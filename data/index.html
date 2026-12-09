@@ -938,14 +938,30 @@
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.tts.race_countdown_tip">Less than 5: classic TTS cue with a random start within ~5 seconds. 10 Second Countdown: visible 10..1..GO overlay.</div>
 
               <div class="config-item">
-                <label for="lapFormatSelect" data-i18n="settings.tts.format">Lap Announcement Format:</label>
-                <select id="lapFormatSelect" onchange="saveLapFormat()">
-                  <option value="full" selected data-i18n="settings.tts.format_options.full">Pilot + Lap + Time</option>
-                  <option value="laptime" data-i18n="settings.tts.format_options.laptime">Lap + Time</option>
-                  <option value="timeonly" data-i18n="settings.tts.format_options.timeonly">Time Only</option>
+                <label for="lapPrefixSelect">Prefix Before Time:</label>
+                <select id="lapPrefixSelect" onchange="saveLapPrefix()">
+                  <option value="0">None (no prefix)</option>
+                  <option value="1" selected>Pilot Name (e.g. "Louis")</option>
+                  <option value="2">Channel (e.g. "R1")</option>
+                  <option value="3">Pilot Number (e.g. "Pilot 1")</option>
                 </select>
               </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.tts.examples">Examples: "Louis Lap 5, 12.34" / "Lap 5, 12.34" / "12.34"</div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Spoken before each lap callout so pilots know whose time it is. Channel ("R1") works great for practice and multi-pilot heats.</div>
+
+              <div class="config-item">
+                <label for="lapFormatSelect" data-i18n="settings.tts.format">Time Detail:</label>
+                <select id="lapFormatSelect" onchange="saveLapFormat()">
+                  <option value="laptime" selected data-i18n="settings.tts.format_options.laptime">Lap # + Time (e.g. "Lap 5, 12.34")</option>
+                  <option value="timeonly" data-i18n="settings.tts.format_options.timeonly">Time Only (e.g. "12.34")</option>
+                </select>
+              </div>
+              <div id="lapAnnouncementPreviewRow" class="config-item" style="align-items: center;">
+                <label>Sample Callout:</label>
+                <div style="display: flex; gap: 8px; flex: 1; align-items: center; flex-wrap: wrap;">
+                  <code id="lapAnnouncementPreview" style="padding: 6px 10px; border-radius: 6px; background: var(--bg-secondary); font-size: 13px;">"Louis Lap 5, 12.34"</code>
+                  <button type="button" id="previewLapCalloutBtn" onclick="previewLapAnnouncement()">Test Callout</button>
+                </div>
+              </div>
 
               <div class="config-item">
                 <label for="voiceSelect" data-i18n="settings.tts.voice">Voice:</label>
