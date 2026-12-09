@@ -605,7 +605,13 @@ void setup() {
     DEBUG("USB networking: %s (http://192.168.7.1/)\n", esp_err_to_name(usbNetResult));
 #endif
 #ifdef FPVGATE_ETH_W5500
-    DEBUG("Ethernet: %s (DHCP, else http://192.168.8.1/)\n", esp_err_to_name(ethnet_begin()));
+    {
+        uint8_t eIp[4], eSub[4], eGw[4], eDns[4];
+        config.getEthIp(eIp); config.getEthSubnet(eSub); config.getEthGateway(eGw); config.getEthDns(eDns);
+        ethnet_configure(config.getEthStaticEnabled() != 0, eIp, eSub, eGw, eDns, config.getEthDhcpTimeoutSec());
+    }
+    DEBUG("Ethernet: %s (%s)\n", esp_err_to_name(ethnet_begin()),
+          config.getEthStaticEnabled() ? "Static IP" : "DHCP with fallback");
 #ifdef FPVGATE_USB_NET
     // Held off until loop() knows whether Ethernet is connected, so the host
     // doesn't take a USB address it is about to lose.

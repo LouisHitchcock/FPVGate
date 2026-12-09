@@ -16,8 +16,12 @@ public:
     uint16_t frequencies[8] = {5658, 5695};
     const char* names[8] = {"Ann", "Bea", "Cal", "Dee", "Eli", "Flo", "Gus", "Hal"};
     std::string assignedNames[8];
-    uint8_t eventMode = 0, countdown = 1, pilotCount = 2;
+    uint8_t eventMode = 0, countdown = 1, pilotCount = 2, practiceMode = 0, lapPrefix = 1;
     uint8_t getEventMode() { return eventMode; }
+    uint8_t getPracticeMode() { return practiceMode; }
+    void setPracticeMode(uint8_t on) { practiceMode = on ? 1 : 0; }
+    uint8_t getLapPrefix() { return lapPrefix; }
+    const char* getGateName() { return ""; }
     bool setRaceLimits(uint8_t laps, uint16_t tenths, uint8_t blocks) {
         if (laps > 63 || tenths < 1 || tenths > 200 || blocks > 60) return false;
         maxLaps = laps; minLap = tenths * 100; heat = blocks; return true;

@@ -125,6 +125,7 @@ void Config::load(void) {
         // The v24 fields sit in bytes the old 832-byte EEPROM didn't have
         // (they read back as 0xFF), so every migration path fills them.
         if (version >= 10 && version < 24) initC5PilotIdentity();
+        if (version >= 10 && version < 25) initV25Fields();
 
         // Migration from version 21 to 22: reinterpret maxHeatTime field from
         // minutes to 30-second blocks. Storage layout unchanged (both uint8_t
@@ -151,8 +152,14 @@ void Config::load(void) {
             write();
             DEBUG("Migration complete, config preserved\n");
         }
+        else if (version == 24) {
+            DEBUG("Migrating config from v24 to v25 (Ethernet static IP, gateName, lapPrefix, practiceMode)\n");
+            conf.version = CONFIG_VERSION | CONFIG_MAGIC;
+            modified = true;
+            write();
+        }
         else if (version == 23) {
-            DEBUG("Migrating config from v23 to v24 (C5 pilot names, colours, race slots)\n");
+            DEBUG("Migrating config from v23 to v25 (C5 pilot names + v25 fields)\n");
             conf.version = CONFIG_VERSION | CONFIG_MAGIC;
             modified = true;
             write();
@@ -587,6 +594,20 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
     }
     config["c5Gain"] = conf.c5Gain;
     config["eventMode"] = getEventMode();
+    config["ethStaticEnabled"] = conf.ethStaticEnabled ? 1 : 0;
+    char ipBuf[16];
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethIp[0], conf.ethIp[1], conf.ethIp[2], conf.ethIp[3]);
+    config["ethIp"] = ipBuf;
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethSubnet[0], conf.ethSubnet[1], conf.ethSubnet[2], conf.ethSubnet[3]);
+    config["ethSubnet"] = ipBuf;
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethGateway[0], conf.ethGateway[1], conf.ethGateway[2], conf.ethGateway[3]);
+    config["ethGateway"] = ipBuf;
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethDns[0], conf.ethDns[1], conf.ethDns[2], conf.ethDns[3]);
+    config["ethDns"] = ipBuf;
+    config["ethDhcpTimeoutSec"] = getEthDhcpTimeoutSec();
+    config["gateName"] = conf.gateName;
+    config["lapPrefix"] = getLapPrefix();
+    config["practiceMode"] = getPracticeMode();
 
     // Novacore filter config
     config["novaFilterKalman"] = conf.novaFilterKalman;
@@ -1018,6 +1039,64 @@ void Config::fromJson(JsonObject source) {
     if (!source["eventMode"].isNull()) {
         const uint8_t on = source["eventMode"].as<uint8_t>() ? 1 : 0;
         if (conf.eventMode != on) { conf.eventMode = on; modified = true; }
+    }
+    auto parseIpv4 = [](const char* text, uint8_t out[4]) -> bool {
+        if (!text || !text[0]) return false;
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        char trail = 0;
+        if (sscanf(text, "%u.%u.%u.%u%c", &a, &b, &c, &d, &trail) != 4) return false;
+        if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+        out[0] = (uint8_t)a; out[1] = (uint8_t)b; out[2] = (uint8_t)c; out[3] = (uint8_t)d;
+        return true;
+    };
+    if (!source["ethStaticEnabled"].isNull()) {
+        const uint8_t on = source["ethStaticEnabled"].as<uint8_t>() ? 1 : 0;
+        if (conf.ethStaticEnabled != on) { conf.ethStaticEnabled = on; modified = true; }
+    }
+    if (!source["ethIp"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethIp"].as<const char*>(), parsed) && memcmp(conf.ethIp, parsed, 4) != 0) {
+            memcpy(conf.ethIp, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethSubnet"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethSubnet"].as<const char*>(), parsed) && memcmp(conf.ethSubnet, parsed, 4) != 0) {
+            memcpy(conf.ethSubnet, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethGateway"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethGateway"].as<const char*>(), parsed) && memcmp(conf.ethGateway, parsed, 4) != 0) {
+            memcpy(conf.ethGateway, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethDns"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethDns"].as<const char*>(), parsed) && memcmp(conf.ethDns, parsed, 4) != 0) {
+            memcpy(conf.ethDns, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethDhcpTimeoutSec"].isNull()) {
+        int secs = source["ethDhcpTimeoutSec"].as<int>();
+        if (secs < 5) secs = 5;
+        if (secs > 120) secs = 120;
+        if (conf.ethDhcpTimeoutSec != (uint8_t)secs) { conf.ethDhcpTimeoutSec = (uint8_t)secs; modified = true; }
+    }
+    if (!source["gateName"].isNull()) {
+        const char* gn = source["gateName"] | "";
+        char clean[sizeof(conf.gateName)];
+        strlcpy(clean, gn, sizeof(clean));
+        if (strcmp(conf.gateName, clean) != 0) { strlcpy(conf.gateName, clean, sizeof(conf.gateName)); modified = true; }
+    }
+    if (!source["lapPrefix"].isNull()) {
+        uint8_t pfx = source["lapPrefix"].as<uint8_t>();
+        if (pfx > 3) pfx = 0;
+        if (conf.lapPrefix != pfx) { conf.lapPrefix = pfx; modified = true; }
+    }
+    if (!source["practiceMode"].isNull()) {
+        const uint8_t on = source["practiceMode"].as<uint8_t>() ? 1 : 0;
+        if (conf.practiceMode != on) { conf.practiceMode = on; modified = true; }
     }
     if (!source["c5Pilots"].isNull()) {
         // The list is the complete set of 8 slots: a slot that isn't in it
@@ -1690,6 +1769,31 @@ uint8_t Config::getC5RaceMask() { uint8_t mask = conf.c5RaceMask;
     }
     return mask; }
 uint8_t Config::getEventMode() { return conf.eventMode ? 1 : 0; }
+uint8_t Config::getEthStaticEnabled() { return conf.ethStaticEnabled ? 1 : 0; }
+void Config::getEthIp(uint8_t out[4]) { memcpy(out, conf.ethIp, 4); }
+void Config::getEthSubnet(uint8_t out[4]) { memcpy(out, conf.ethSubnet, 4); }
+void Config::getEthGateway(uint8_t out[4]) { memcpy(out, conf.ethGateway, 4); }
+void Config::getEthDns(uint8_t out[4]) { memcpy(out, conf.ethDns, 4); }
+uint8_t Config::getEthDhcpTimeoutSec() { return (conf.ethDhcpTimeoutSec >= 5 && conf.ethDhcpTimeoutSec <= 120) ? conf.ethDhcpTimeoutSec : 45; }
+const char* Config::getGateName() { return conf.gateName; }
+uint8_t Config::getLapPrefix() { return conf.lapPrefix <= 3 ? conf.lapPrefix : 0; }
+uint8_t Config::getPracticeMode() { return conf.practiceMode ? 1 : 0; }
+void Config::setPracticeMode(uint8_t enabled) {
+    const uint8_t on = enabled ? 1 : 0;
+    if (conf.practiceMode != on) { conf.practiceMode = on; modified = true; }
+}
+
+void Config::initV25Fields() {
+    conf.ethStaticEnabled = 0;
+    conf.ethIp[0] = 192; conf.ethIp[1] = 168; conf.ethIp[2] = 8; conf.ethIp[3] = 1;
+    conf.ethSubnet[0] = 255; conf.ethSubnet[1] = 255; conf.ethSubnet[2] = 255; conf.ethSubnet[3] = 0;
+    memset(conf.ethGateway, 0, 4);
+    memset(conf.ethDns, 0, 4);
+    conf.ethDhcpTimeoutSec = 45;
+    memset(conf.gateName, 0, sizeof(conf.gateName));
+    conf.lapPrefix = (strcmp(conf.lapFormat, "full") == 0) ? 1 : 0;
+    conf.practiceMode = 0;
+}
 
 void Config::setC5PilotIdentity(uint8_t pilot, const char* name, const char* phonetic, uint32_t color, bool races) {
     if (pilot >= 8) return;
@@ -1834,6 +1938,7 @@ void Config::setDefaults(void) {
     conf.c5ExitRssi[0] = conf.exitRssi;
     conf.c5Gain = 30;  // the C5's bench-tested gain; a close quad clips above it
     initC5PilotIdentity();
+    initV25Fields();
     // Novacore filter defaults
     conf.novaFilterKalman = 1;       // Kalman on
     conf.novaFilterMedian = 0;       // Median off

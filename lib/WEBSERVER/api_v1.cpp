@@ -141,7 +141,8 @@ int slotUpdate(JsonVariant body, int single);
 void identity(JsonDocument &doc) {
     doc["gateId"] = gate;
     doc["uid"] = uid;
-    doc["gateName"] = String("FPVGate ") + String(conf->getTimerNumber());
+    const char* customName = conf->getGateName();
+    doc["gateName"] = (customName && customName[0]) ? String(customName) : (String("FPVGate ") + String(conf->getTimerNumber()));
 }
 void health(JsonDocument &doc) {
     const bool online = receiverLink && receiverLink->online(millis());

@@ -377,7 +377,7 @@
 #define EEPROM_RESERVED_SIZE 1280
 #define CONFIG_MAGIC_MASK (0b11U << 30)
 #define CONFIG_MAGIC (0b01U << 30)
-#define CONFIG_VERSION 24U
+#define CONFIG_VERSION 25U
 
 // Race sync mode constants
 #define RACE_SYNC_DISABLED 0
@@ -487,7 +487,19 @@ typedef struct {
     uint8_t eventMode;             // 1 = race director Event tab shown (was reserved, zero)
     uint8_t singlePilotExcluded;   // zero in older configs: single slot races
     uint8_t _reservedC5[1];
+    // v25: wired Ethernet static IP / fallback, custom gate name, lap prefix, practice mode
+    uint8_t ethStaticEnabled;      // 0=DHCP with fallback, 1=Static IP immediately
+    uint8_t ethIp[4];              // Static / fallback IP (default 192.168.8.1)
+    uint8_t ethSubnet[4];          // Subnet mask (default 255.255.255.0)
+    uint8_t ethGateway[4];         // Gateway (default 0.0.0.0)
+    uint8_t ethDns[4];             // DNS (default 0.0.0.0)
+    uint8_t ethDhcpTimeoutSec;     // Seconds before DHCP fallback (default 45, range 5..120)
+    char gateName[24];             // Custom gate display name (empty = default)
+    uint8_t lapPrefix;             // 0=none, 1=pilot, 2=channel, 3=number
+    uint8_t practiceMode;          // 0=race, 1=practice (unlimited laps/time, no countdown)
 } laptimer_config_t;
+
+static_assert(sizeof(laptimer_config_t) <= EEPROM_RESERVED_SIZE, "laptimer_config_t exceeds EEPROM_RESERVED_SIZE");
 
 class Storage;  // Forward declaration
 class BatteryMonitor;  // Forward declaration
@@ -657,6 +669,16 @@ class Config {
     uint32_t getC5PilotColor(uint8_t pilot);
     uint8_t getC5RaceMask();
     uint8_t getEventMode();
+    uint8_t getEthStaticEnabled();
+    void getEthIp(uint8_t out[4]);
+    void getEthSubnet(uint8_t out[4]);
+    void getEthGateway(uint8_t out[4]);
+    void getEthDns(uint8_t out[4]);
+    uint8_t getEthDhcpTimeoutSec();
+    const char* getGateName();
+    uint8_t getLapPrefix();
+    uint8_t getPracticeMode();
+    void setPracticeMode(uint8_t enabled);
     void setC5PilotIdentity(uint8_t pilot, const char* name, const char* phonetic, uint32_t color, bool races);
     void setC5Gain(uint8_t gain);
     
@@ -687,6 +709,7 @@ class Config {
     // v24 C5 pilot fields: empty names, the Calibration tab's slot colours,
     // and the slot on the main frequency racing (all slots if none is).
     void initC5PilotIdentity();
+    void initV25Fields();
 };
 
 #endif // CONFIG_H

@@ -454,6 +454,8 @@ const SettingsUI = (() => {
     add(pages.system,'Receiver & signal filtering','receiver',block(source.system,'settings.system.receiver_radio'));
     add(pages.system,'Battery monitoring','battery',block(source.system,'settings.system.battery'));
     add(pages.wifi,'Wi-Fi network','wifi',block(source.wifi,'settings.wifi.title')).append(...[wifiActions,wifiNote].filter(Boolean));
+    add(pages.wifi,'Gate identity','gateIdentity',block(source.wifi,'settings.eth.identity_title'));
+    add(pages.wifi,'Ethernet (Wired LAN)','ethernet',block(source.wifi,'settings.eth.title'));
     add(pages.wifi,'Linked timers','sync',block(source.wifi,'settings.sync.title'));
     add(pages.elrs,'Radio control (ELRS)','elrs',contents(source.elrs));
     const ledNodes=[...source.led.children];const externalHeading=ledNodes.find(n=>n.tagName==='H3');
@@ -502,7 +504,7 @@ const SettingsUI = (() => {
     const trigger=$('nav-link-config');
     if(trigger){trigger.tabIndex=0;trigger.setAttribute('role','button');trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls','settingsModal');trigger.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openSettingsModal();}});}
     const legacyOpen=openSettingsModal,legacyClose=closeSettingsModal;
-    openSettingsModal=function(){previousFocus=document.activeElement;document.documentElement.classList.add('configuration-open');legacyOpen();theme();sync();switchSettingsSection(null,active);syncTuning();document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=true);close.focus();};
+    openSettingsModal=function(){previousFocus=document.activeElement;document.documentElement.classList.add('configuration-open');legacyOpen();theme();sync();switchSettingsSection(null,active);syncTuning();if(typeof refreshEthernetLiveStatus==='function')refreshEthernetLiveStatus();document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=true);close.focus();};
     closeSettingsModal=function(){legacyClose();syncTuning();document.documentElement.classList.remove('configuration-open');document.querySelectorAll('body > header,body > main,body > footer').forEach(n=>n.inert=false);previousFocus?.focus?.();};
     const legacySave=saveConfig;
     saveConfig=async function(...args){

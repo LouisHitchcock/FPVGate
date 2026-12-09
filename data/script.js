@@ -900,6 +900,55 @@ function loadEventMode(value) {
   applyEventMode(box.checked);
 }
 
+function updateEthernetFieldVisibility() {
+  const staticBox = document.getElementById("ethStaticEnabled");
+  const timeoutEl = document.getElementById("ethDhcpTimeoutSec");
+  if (staticBox && timeoutEl) timeoutEl.disabled = !!staticBox.checked;
+}
+
+function loadNetworkV25Fields(configData) {
+  if (!configData || typeof document === "undefined") return;
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val !== undefined && document.activeElement !== el) el.value = String(val);
+  };
+  setVal("gateName", configData.gateName ?? "");
+  const ethBox = document.getElementById("ethStaticEnabled");
+  if (ethBox && configData.ethStaticEnabled !== undefined) ethBox.checked = !!+configData.ethStaticEnabled;
+  setVal("ethIp", configData.ethIp || "192.168.8.1");
+  setVal("ethSubnet", configData.ethSubnet || "255.255.255.0");
+  setVal("ethGateway", configData.ethGateway || "0.0.0.0");
+  setVal("ethDns", configData.ethDns || "0.0.0.0");
+  setVal("ethDhcpTimeoutSec", configData.ethDhcpTimeoutSec ?? 45);
+  updateEthernetFieldVisibility();
+}
+
+function refreshEthernetLiveStatus() {
+  if (typeof document === "undefined") return;
+  const el = document.getElementById("ethLiveStatus");
+  if (!el) return;
+  fetch("/api/system/info")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((info) => {
+      if (!info) return;
+      const eth = info.ethernet;
+      if (!eth) {
+        el.textContent = "Wired Ethernet hardware not detected on this board (settings still saved for backups).";
+        return;
+      }
+      if (!eth.link) {
+        el.textContent = "Ethernet: Cable unplugged (Link down)";
+        return;
+      }
+      const mode = eth.fixed ? "Static / Fallback" : "DHCP";
+      const duplex = eth.fullDuplex ? "Full Duplex" : "Half Duplex";
+      const speed = eth.mbps ? `${eth.mbps} Mbps ${duplex}` : "";
+      const ip = eth.ip || "Waiting for DHCP...";
+      el.textContent = `Ethernet: Connected — ${ip} (${mode})${speed ? " • " + speed : ""}`;
+    })
+    .catch(() => {});
+}
+
 function c5RacePilotsNow() {
   return c5ReceiverSelected() ? C5UI.getRacePilots() : [];
 }
@@ -1861,6 +1910,7 @@ async function initializeApp(e) {
       receiverRadioSelect.value = configData.receiverRadio;
     }
     loadEventMode(configData.eventMode);
+    loadNetworkV25Fields(configData);
     loadC5Profiles(configData.c5Pilots || [], configData.c5Gain);
     if (c5ReceiverSelected()) c5RaceResync();
     toggleNovaFilterSection();
@@ -2766,6 +2816,13 @@ async function saveConfig() {
     maxHeatTime30s: maxHeatTime30s,
     receiverRadio: receiverRadioSelect ? parseInt(receiverRadioSelect.value) : 0,
     eventMode: document.getElementById("eventMode")?.checked ? 1 : 0,
+    gateName: (document.getElementById("gateName")?.value || "").trim(),
+    ethStaticEnabled: document.getElementById("ethStaticEnabled")?.checked ? 1 : 0,
+    ethIp: (document.getElementById("ethIp")?.value || "192.168.8.1").trim(),
+    ethSubnet: (document.getElementById("ethSubnet")?.value || "255.255.255.0").trim(),
+    ethGateway: (document.getElementById("ethGateway")?.value || "0.0.0.0").trim(),
+    ethDns: (document.getElementById("ethDns")?.value || "0.0.0.0").trim(),
+    ethDhcpTimeoutSec: Math.max(5, Math.min(120, parseInt(document.getElementById("ethDhcpTimeoutSec")?.value || "45", 10) || 45)),
     c5Gain: getC5GainForSave(),
     c5Pilots: getC5ProfilesForSave(),
     novaFilterKalman: document.getElementById("novaFilterKalman") ? (document.getElementById("novaFilterKalman").checked ? 1 : 0) : 1,
@@ -3065,6 +3122,7 @@ async function refreshConfigFromDevice() {
       toggleNovaFilterSection();
     }
     loadEventMode(configData.eventMode);
+    loadNetworkV25Fields(configData);
     if (configData.c5Pilots && typeof C5UI !== "undefined" && !/^(pending|saving)$/.test(C5UI.saveState())) {
       loadC5Profiles(configData.c5Pilots, configData.c5Gain);
       if (!raceRunning && !c5Race.active) renderUnifiedRaceView();

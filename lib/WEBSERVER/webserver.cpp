@@ -2177,6 +2177,15 @@ EEPROM:\n";
         DEBUG("\n");
 #endif
         conf->fromJson(jsonObj);
+#ifdef FPVGATE_ETH_W5500
+        if (!jsonObj["ethStaticEnabled"].isNull() || !jsonObj["ethIp"].isNull() ||
+            !jsonObj["ethSubnet"].isNull() || !jsonObj["ethGateway"].isNull() ||
+            !jsonObj["ethDns"].isNull() || !jsonObj["ethDhcpTimeoutSec"].isNull()) {
+            uint8_t eIp[4], eSub[4], eGw[4], eDns[4];
+            conf->getEthIp(eIp); conf->getEthSubnet(eSub); conf->getEthGateway(eGw); conf->getEthDns(eDns);
+            ethnet_configure(conf->getEthStaticEnabled() != 0, eIp, eSub, eGw, eDns, conf->getEthDhcpTimeoutSec());
+        }
+#endif
         
         // Update battery monitor voltage divider if it changed
 #ifdef HAS_BATTERY_MONITOR
