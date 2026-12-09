@@ -1033,7 +1033,7 @@
       "title": "Ethernet (Wired LAN)",
       "gate_name": "Gate Name:",
       "gate_name_placeholder": "e.g. Start Gate or Gate 1",
-      "gate_name_tip": "Shown in multi-gate discovery and third-party timing apps (SlapRF, RotorHazard). Leave blank for default.",
+      "gate_name_tip": "Shown in multi-gate discovery and third-party timing apps (RotorHazard, LapStream, SlapRF). Leave blank for default.",
       "static_ip": "Use Static IP:",
       "static_ip_tip": "Skip DHCP and assign the IP below immediately on cable link-up. Ideal for field use without a router.",
       "ip": "Static / Fallback IP:",

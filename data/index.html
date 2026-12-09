@@ -1375,7 +1375,7 @@
                 <label for="gateName" data-i18n="settings.eth.gate_name">Gate Name:</label>
                 <input type="text" id="gateName" maxlength="23" placeholder="e.g. Start Gate or Gate 1" data-i18n-placeholder="settings.eth.gate_name_placeholder" />
               </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.gate_name_tip">Shown in multi-gate discovery and third-party timing apps (SlapRF, RotorHazard). Leave blank for default.</span></div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.gate_name_tip">Shown in multi-gate discovery and third-party timing apps (RotorHazard, LapStream, SlapRF). Leave blank for default.</span></div>
 
               <h3 data-i18n="settings.eth.title">Ethernet (Wired LAN)</h3>
               <div id="ethLiveStatus" style="margin-bottom: 12px; padding: 10px 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color);">Ethernet status: checking...</div>
@@ -1592,31 +1592,29 @@
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.ui.history_advanced_filters_tip">Show the full filter panel on the Race History tab: pilot, text, date and lap filters. Off shows just the sort dropdown. Remembered on this device.</div>
 
               <h3 data-i18n="settings.system.race_analytics_title">Race Analytics Display</h3>
-              <div data-i18n="settings.system.race_analytics_desc" style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color);">
-                Fastest lap, fastest 3 consecutive, best 3 laps and median lap are always shown on the Race tab. Choose which charts to show below them; each one you turn on gets a tab there.
-              </div>
+              <p class="cfg-section-lead" data-i18n="settings.system.race_analytics_desc">Fastest lap, fastest 3 consecutive, best 3 laps and median lap are always shown on the Race tab. Choose which charts to show below them; each one you turn on gets a tab there.</p>
 
-              <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 10px; padding: 12px; background-color: var(--bg-secondary); border-radius: 6px;">
-                <label class="switch" style="flex-shrink: 0;">
-                  <input type="checkbox" id="raceAnalyticsToggleConsistency" onchange="toggleRaceAnalyticsPanel('consistency', this.checked)" />
-                  <span class="slider"></span>
-                </label>
-                <div>
-                  <div style="font-weight: bold; font-size: 14px;">Consistency</div>
-                  <div style="font-size: 12px; color: var(--secondary-color); margin-top: 2px;">Show distribution and spread of lap times</div>
+              <div class="config-item">
+                <label for="raceAnalyticsToggleConsistency">Consistency:</label>
+                <div style="flex: 1">
+                  <label class="switch">
+                    <input type="checkbox" id="raceAnalyticsToggleConsistency" onchange="toggleRaceAnalyticsPanel('consistency', this.checked)" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
               </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Show distribution and spread of lap times</div>
 
-              <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 6px;">
-                <label class="switch" style="flex-shrink: 0;">
-                  <input type="checkbox" id="raceAnalyticsToggleLapTimes" onchange="toggleRaceAnalyticsPanel('lapTimes', this.checked)" />
-                  <span class="slider"></span>
-                </label>
-                <div>
-                  <div style="font-weight: bold; font-size: 14px;" data-i18n="analysis.panel_lap_times">Lap Times</div>
-                  <div style="font-size: 12px; color: var(--secondary-color); margin-top: 2px;" data-i18n="settings.system.race_analytics_lap_times_desc">Show per-lap trend chart for all pilots</div>
+              <div class="config-item">
+                <label for="raceAnalyticsToggleLapTimes" data-i18n="analysis.panel_lap_times">Lap Times</label>
+                <div style="flex: 1">
+                  <label class="switch">
+                    <input type="checkbox" id="raceAnalyticsToggleLapTimes" onchange="toggleRaceAnalyticsPanel('lapTimes', this.checked)" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
               </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.system.race_analytics_lap_times_desc">Show per-lap trend chart for all pilots</div>
 
               <div id="eventDirectorPreferences"></div>
               <h3>Event Mode</h3>
