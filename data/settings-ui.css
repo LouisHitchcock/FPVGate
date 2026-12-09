@@ -590,3 +590,35 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .cfg-row>.cfg-num,
 #settingsModal .cfg-row>.cfg-stepper{justify-self:end}
 
+/* Compact Full-Width Self-Test Results Bento Card */
+#settingsModal .diag-st-results[hidden]{display:none!important}
+#settingsModal .dx-st-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#settingsModal .dx-st-grid{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;
+}
+@media(max-width:960px){#settingsModal .dx-st-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){#settingsModal .dx-st-grid{grid-template-columns:1fr}}
+#settingsModal .dx-st-cell{
+  display:flex;flex-direction:column;gap:2px;padding:7px 10px;border-radius:7px;
+  background:var(--rf-well);border-left:2.5px solid var(--cfg-accent);min-width:0;
+}
+#settingsModal .dx-st-cell.st-skip{border-left-color:var(--cfg-muted);opacity:.78}
+#settingsModal .dx-st-cell.st-fail{
+  border-left-color:var(--rf-bad);
+  background:color-mix(in srgb,var(--rf-bad) 10%,var(--rf-well));
+}
+#settingsModal .dx-st-cell-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+#settingsModal .dx-st-name{
+  display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;
+  color:var(--cfg-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;
+}
+#settingsModal .dx-st-cell.st-pass .dx-ic{color:var(--rf-ok);font-style:normal}
+#settingsModal .dx-st-cell.st-skip .dx-ic{color:var(--cfg-muted);font-style:normal}
+#settingsModal .dx-st-cell.st-fail .dx-ic{color:var(--rf-bad);font-style:normal}
+#settingsModal .dx-st-dur{
+  flex:none;font:500 10.5px/1 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:var(--cfg-muted);
+}
+#settingsModal .dx-st-cell-sub{
+  font-size:11px;line-height:1.3;color:var(--cfg-muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}

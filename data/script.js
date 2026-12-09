@@ -10708,6 +10708,8 @@ function runSelfTest() {
       let skippedCount = 0;
       let failedCount = 0;
 
+      const reportLines = [];
+      let gridHtml = "";
       data.tests.forEach((test) => {
         const status = statusOf(test);
         const durationMs = test.duration != null ? test.duration : (test.duration_ms || 0);
@@ -10716,12 +10718,14 @@ function runSelfTest() {
         else if (status === "fail") { failedCount++; anyFailed = true; statusIcon = "\u2717"; }
         else { passedCount++; }
 
-        html += `<div class="dx-st-row st-${status}">
-          <div class="dx-check-head">
-            <span><i class="dx-ic">${statusIcon}</i>${test.name}${status === "skip" ? ` <span class="rf-pill">${i18n.t("settings.diagnostics.skipped")}</span>` : ""}</span>
-            <span class="dx-st-dur">${durationMs} ms</span>
+        const detailText = test.details || "";
+        reportLines.push(`[${status.toUpperCase().padEnd(4)}] ${test.name} (${durationMs} ms)${detailText ? " — " + detailText : ""}`);
+        gridHtml += `<div class="dx-st-cell st-${status}" title="${escapeHtml(detailText)}">
+          <div class="dx-st-cell-top">
+            <span class="dx-st-name"><i class="dx-ic">${statusIcon}</i>${escapeHtml(test.name)}</span>
+            <span class="dx-st-dur">${status === "skip" ? i18n.t("settings.diagnostics.skipped") : (durationMs + " ms")}</span>
           </div>
-          <div class="dx-check-detail">${test.details || ""}</div>
+          ${detailText ? `<div class="dx-st-cell-sub">${escapeHtml(detailText)}</div>` : ""}
         </div>`;
       });
 
@@ -10753,24 +10757,37 @@ function runSelfTest() {
         stArc.style.stroke = anyFailed ? "var(--rf-bad)" : "var(--cfg-accent)";
       }
 
-      html = `<div class="dx-st-summary">
-        <span><i class="rf-dot ${anyFailed ? "bad" : "ok"}" style="display:inline-block;margin-right:6px"></i>${summaryTitle}</span>
-        <span class="dx-check-detail">${summaryLine}</span>
-      </div>` + html;
+      const serial = data.c5?.serial || "";
+      const fwVer = document.getElementById("dS3Ver")?.textContent || "";
+      const reportHeader = [
+        `FPVGate Self-Test Report (${new Date().toISOString()})`,
+        fwVer ? `Firmware: ${fwVer}` : null,
+        /^C5MK-[0-9A-F]{12}$/.test(serial) ? `C5 Serial: ${serial}` : null,
+        `Summary: ${summaryLine}`,
+        "",
+        ...reportLines,
+      ].filter(x => x !== null).join("\n");
 
-      resultsListDiv.innerHTML = html;
-      const serial = data.c5?.serial;
-      if (/^C5MK-[0-9A-F]{12}$/.test(serial || "")) {
-        const copyButton = document.createElement("button");
-        const copyStatus = document.createElement("span");
-        copyButton.textContent = i18n.t("settings.diagnostics.copy_c5_serial");
-        copyStatus.setAttribute("role", "status");
-        copyButton.addEventListener("click", async () => {
-          const copied = await copyC5Serial(serial);
-          copyStatus.textContent = " " + i18n.t(copied ? "settings.diagnostics.c5_serial_copied" : "settings.diagnostics.c5_serial_manual");
-        });
-        resultsListDiv.append(copyButton, copyStatus);
+      const resCard = document.getElementById("diagStResultsCard");
+      const resPill = document.getElementById("diagStResPill");
+      if (resPill) {
+        resPill.innerHTML = `<i class="rf-dot ${anyFailed ? "bad" : "ok"}"></i>${escapeHtml(summaryTitle)} · ${escapeHtml(summaryLine)}`;
       }
+      const wireCopy = (btn) => {
+        if (!btn) return;
+        btn.hidden = false;
+        btn.textContent = "Copy results";
+        btn.onclick = async () => {
+          const ok = await copyC5Serial(reportHeader);
+          btn.textContent = ok ? "Copied ✓" : "Copy failed";
+          setTimeout(() => { btn.textContent = "Copy results"; }, 1800);
+        };
+      };
+      wireCopy(document.getElementById("diagStCopyBtn"));
+      wireCopy(document.getElementById("diagStQuickCopyBtn"));
+
+      resultsListDiv.innerHTML = `<div class="dx-st-grid">${gridHtml}</div>`;
+      if (resCard) resCard.hidden = false;
       resultsDiv.style.display = "block";
 
       // Re-enable button

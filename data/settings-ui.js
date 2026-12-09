@@ -755,9 +755,37 @@ const SettingsUI = (() => {
       '</svg>' +
       '<div class="d2-stl"><p id="diagStSummaryLine">18 hardware &amp; software checks · ~3 s.</p><small id="diagStSubLine">Storage, LittleFS, SD, Wi-Fi, radio, audio &amp; LEDs.</small></div>';
     stCard.append(stRingBox);
-    if (runTestsBtn) stCard.append(runTestsBtn);
+    const stBtnRow = element('div', 'diag-actions');
+    if (runTestsBtn) stBtnRow.append(runTestsBtn);
+    const quickCopyBtn = element('button', 'diag-st-copy');
+    quickCopyBtn.type = 'button';
+    quickCopyBtn.id = 'diagStQuickCopyBtn';
+    quickCopyBtn.textContent = 'Copy results';
+    quickCopyBtn.hidden = true;
+    stBtnRow.append(quickCopyBtn);
+    stCard.append(stBtnRow);
     if (testLoading) { testLoading.removeAttribute('style'); testLoading.style.display = 'none'; testLoading.className = 'c5m-note'; stCard.append(testLoading); }
-    if (testResults) { testResults.removeAttribute('style'); testResults.style.display = 'none'; stCard.append(testResults); }
+
+    // Full-width Self-test Results Bento card (hidden until self-test runs so Row 1 stays compact)
+    const stResCard = makeCard('Self-test results', 'diag-card-wide diag-st-results');
+    stResCard.id = 'diagStResultsCard';
+    stResCard.hidden = true;
+    const stResHead = stResCard.querySelector('header');
+    const stResActions = element('div', 'dx-st-head-actions');
+    stResActions.innerHTML = '<span class="rf-pill" id="diagStResPill"></span>';
+    const stCopyBtn = element('button', 'c5m-copy');
+    stCopyBtn.type = 'button';
+    stCopyBtn.id = 'diagStCopyBtn';
+    stCopyBtn.textContent = 'Copy results';
+    stResActions.append(stCopyBtn);
+    stResHead.append(stResActions);
+    if (testResults) {
+      testResults.removeAttribute('style');
+      testResults.style.display = 'none';
+      const innerH = testResults.querySelector(':scope > h4');
+      if (innerH) innerH.remove();
+      stResCard.append(testResults);
+    }
 
     // Card 3: S3 System Monitor with 2x3 tiles & real live SVG sparklines (matches m1c_refined_diag)
     const s3Card = makeCard('S3 System Monitor', 'diag-s3', '<span class="rf-pill" id="diagS3Pill"><i class="rf-dot ok live"></i>Live · 1.5 s</span>');
