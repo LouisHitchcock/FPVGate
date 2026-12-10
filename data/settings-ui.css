@@ -692,3 +692,81 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
   background:color-mix(in srgb,var(--rf-warn) 10%,var(--rf-well));
 }
 #settingsModal .dx-st-cell.st-warn .dx-ic{color:var(--rf-warn);font-style:normal}
+/* Gate LED controllers (gate-leds.js) */
+#settingsModal .gl-mount{display:block}
+#settingsModal .gl-lead{margin:0 0 10px;color:var(--cfg-muted);font-size:12.5px;line-height:1.5}
+#settingsModal .gl-muted{color:var(--cfg-muted);font-size:12px;line-height:1.5;margin:4px 0 0}
+#settingsModal .gl-status{display:flex;gap:9px;align-items:flex-start;padding:9px 11px;margin:0 0 10px;border-radius:8px;background:var(--rf-well);color:var(--cfg-body);font-size:12.5px;line-height:1.5}
+#settingsModal .gl-status.warn{background:color-mix(in srgb,var(--rf-warn) 10%,var(--rf-well))}
+#settingsModal .gl-status small{color:var(--cfg-muted);font-size:11.5px}
+#settingsModal .gl-status b{color:var(--cfg-strong)}
+#settingsModal .gl-dot{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--cfg-muted);opacity:.55}
+#settingsModal .gl-dot.ok{background:var(--rf-ok);opacity:1}
+#settingsModal .gl-dot.warn{background:var(--rf-warn);opacity:1}
+#settingsModal .gl-dot.bad{background:var(--rf-bad);opacity:1}
+#settingsModal .gl-list,#settingsModal .gl-found,#settingsModal .gl-devs{list-style:none;margin:0;padding:0;border-radius:8px;background:var(--rf-well);overflow:hidden}
+#settingsModal .gl-ctl,#settingsModal .gl-found>li{display:flex;align-items:flex-start;gap:10px;padding:9px 11px}
+#settingsModal .gl-ctl+.gl-ctl,#settingsModal .gl-found>li+li,#settingsModal .gl-dev+.gl-dev{border-top:1px solid var(--rf-hair)}
+#settingsModal .gl-ctl-main,#settingsModal .gl-found>li>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+#settingsModal .gl-ctl-main small,#settingsModal .gl-found small{color:var(--cfg-muted);font-size:11.5px;line-height:1.4}
+#settingsModal button.gl-name{display:flex;align-items:baseline;gap:8px;min-width:0;min-height:0;max-width:100%;margin:0;padding:0!important;background:transparent!important;color:var(--cfg-strong)!important;font-size:13.5px;font-weight:400;text-align:left;cursor:text}
+#settingsModal button.gl-name:hover:not(:disabled){background:transparent!important}
+#settingsModal button.gl-name:hover b{text-decoration:underline;text-decoration-color:var(--rf-div);text-underline-offset:3px}
+#settingsModal button.gl-name:focus-visible{outline:2px solid var(--cfg-accent);outline-offset:2px;border-radius:3px}
+#settingsModal .gl-ctl code,#settingsModal .gl-dev code{color:var(--cfg-muted);font-size:11.5px;background:none;padding:0}
+#settingsModal input.gl-rename{width:100%;max-width:220px;min-height:28px!important;padding:3px 8px!important;font-size:13px!important}
+#settingsModal .gl-acts{display:flex;gap:6px;flex:none;align-items:center;margin-left:auto}
+#settingsModal button.gl-sm{min-height:28px;padding:3px 11px!important;font-size:12px;margin:0}
+#settingsModal button.gl-ghost{background:transparent!important;color:var(--cfg-muted)!important}
+#settingsModal button.gl-ghost:hover:not(:disabled),#settingsModal button.gl-name:focus-visible{background:var(--rf-tint)!important;color:var(--cfg-strong)!important}
+#settingsModal button.gl-danger{background:color-mix(in srgb,var(--rf-bad) 22%,transparent)!important;color:var(--cfg-strong)!important}
+#settingsModal .gl-empty{padding:14px 12px;color:var(--cfg-muted);font-size:12.5px;line-height:1.5}
+#settingsModal div.gl-empty{border-radius:8px;background:var(--rf-well);display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#settingsModal .gl-add{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+#settingsModal .gl-add input{flex:1;min-width:170px}
+#settingsModal .gl-add button{margin:0}
+#settingsModal .gl-finder{margin-top:10px;padding:10px 11px;border-radius:8px;background:var(--rf-card)}
+#settingsModal .gl-finder[hidden]{display:none}
+#settingsModal .gl-finder-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--cfg-strong)}
+#settingsModal .gl-finder-head>span{display:flex;gap:4px}
+#settingsModal .gl-finder .gl-found{margin-top:8px}
+#settingsModal .gl-found>li>button,#settingsModal .gl-found>li>.gl-muted{flex:none;margin:0;align-self:center}
+#settingsModal .gl-tag{display:inline-block;margin-left:7px;padding:0 7px;border-radius:999px;background:var(--rf-tint);color:var(--cfg-body);font-size:10.5px;font-weight:600;line-height:1.6;vertical-align:1px}
+#settingsModal .gl-tag.acc{background:var(--rf-fill);color:var(--cfg-strong)}
+#settingsModal .gl-found b{color:var(--cfg-strong);font-size:13px}
+#settingsModal .gl-title{display:flex;align-items:center;flex-wrap:wrap;gap:0}
+#settingsModal .gl-spin{display:inline-block;width:11px;height:11px;margin-right:8px;border-radius:50%;border:2px solid var(--rf-div);border-top-color:var(--cfg-accent);animation:gl-spin .8s linear infinite;vertical-align:-1px}
+@keyframes gl-spin{to{transform:rotate(360deg)}}
+#settingsModal .gl-foot{display:flex;justify-content:space-between;align-items:center;margin-top:8px;color:var(--cfg-muted);font-size:11.5px}
+#settingsModal .gl-devs{margin:10px 0 4px}
+#settingsModal .gl-dev{padding:10px 11px}
+#settingsModal .gl-dev-head{display:flex;align-items:center;gap:9px;color:var(--cfg-strong);font-size:13.5px}
+#settingsModal .gl-dev-head .gl-dot{margin-top:0}
+#settingsModal .gl-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:9px}
+#settingsModal label.gl-chip{position:relative;display:block!important;min-height:0;cursor:pointer;margin:0}
+#settingsModal .gl-chip input.cfg-checkbox{position:absolute!important;opacity:0!important;width:1px!important;height:1px!important;margin:0!important;pointer-events:none}
+#settingsModal .gl-chip>span{display:flex;flex-direction:column;gap:1px;height:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;background:var(--rf-tint);color:var(--cfg-muted);transition:background .15s,color .15s}
+#settingsModal .gl-chip b{font-size:12px;font-weight:600;color:inherit}
+#settingsModal .gl-chip small{font-size:10.5px;display:flex;align-items:center;gap:5px;opacity:.85}
+#settingsModal .gl-chip input:checked+span{background:var(--rf-fill);color:var(--cfg-strong)}
+#settingsModal .gl-chip input:focus-visible+span{outline:2px solid var(--cfg-accent);outline-offset:1px}
+#settingsModal .gl-chip input:disabled+span{opacity:.5;cursor:default}
+#settingsModal .gl-sw{display:inline-block;width:8px;height:8px;border-radius:50%}
+#settingsModal .gl-light{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;margin-top:10px;padding:10px 11px;border-radius:7px;background:var(--rf-card)}
+#settingsModal .gl-light>label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--cfg-muted);margin:0}
+#settingsModal .gl-light output{color:var(--cfg-strong);font-variant-numeric:tabular-nums}
+#settingsModal .gl-light select,#settingsModal .gl-light input[type=range]{width:100%}
+#settingsModal .gl-light-acts{grid-column:1/-1;display:flex;gap:8px}
+#settingsModal .gl-light-acts button{margin:0}
+#settingsModal .gl-all{margin-top:10px;padding:10px 11px;border-radius:8px;background:var(--rf-well)}
+#settingsModal .gl-all-head{display:flex;align-items:center;gap:9px;color:var(--cfg-strong);font-size:13.5px}
+#settingsModal .gl-ref{margin-top:12px;font-size:12px;color:var(--cfg-muted)}
+#settingsModal .gl-ref summary{cursor:pointer;padding:4px 0;color:var(--cfg-muted)}
+#settingsModal .gl-ref summary:hover{color:var(--cfg-strong)}
+#settingsModal .gl-ref table{width:100%;border-collapse:collapse;margin-top:6px}
+#settingsModal .gl-ref td{padding:5px 8px 5px 0;border-top:1px solid var(--rf-hair);vertical-align:top}
+#settingsModal .gl-ref code{color:var(--cfg-body);font-size:11.5px;white-space:nowrap}
+#settingsModal .gl-toast{position:fixed;left:50%;bottom:72px;transform:translate(-50%,8px);z-index:20;padding:7px 14px;border-radius:8px;background:var(--cfg-strong);color:var(--cfg-panel);font-size:12.5px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;max-width:80%}
+#settingsModal .gl-toast.on{opacity:1;transform:translate(-50%,0)}
+#settingsModal .gl-toast.bad{background:var(--rf-bad);color:#fff}
+@media(max-width:580px){#settingsModal .gl-chips{grid-template-columns:repeat(2,minmax(0,1fr))}#settingsModal .gl-light{grid-template-columns:1fr}#settingsModal .gl-dev-head{flex-wrap:wrap}#settingsModal .gl-add input{min-width:0;width:100%;flex-basis:100%}}

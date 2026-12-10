@@ -2049,31 +2049,8 @@ async function initializeApp(e) {
       updateLedPresetUI();
     }
 
-    // Load Gate LED settings from config
-    const gateLEDsEnabledToggle = document.getElementById("gateLEDsEnabled");
-    const webhookRaceStartToggle = document.getElementById("webhookRaceStart");
-    const webhookRaceStopToggle = document.getElementById("webhookRaceStop");
-    const webhookLapToggle = document.getElementById("webhookLap");
-    const gateLEDOptions = document.getElementById("gateLEDOptions");
-
-    if (gateLEDsEnabledToggle && configData.gateLEDsEnabled !== undefined) {
-      gateLEDsEnabledToggle.checked = configData.gateLEDsEnabled === 1;
-      if (gateLEDOptions) {
-        gateLEDOptions.style.display = configData.gateLEDsEnabled === 1 ? "block" : "none";
-      }
-    }
-
-    if (webhookRaceStartToggle && configData.webhookRaceStart !== undefined) {
-      webhookRaceStartToggle.checked = configData.webhookRaceStart === 1;
-    }
-
-    if (webhookRaceStopToggle && configData.webhookRaceStop !== undefined) {
-      webhookRaceStopToggle.checked = configData.webhookRaceStop === 1;
-    }
-
-    if (webhookLapToggle && configData.webhookLap !== undefined) {
-      webhookLapToggle.checked = configData.webhookLap === 1;
-    }
+    // Gate LED controllers (gate-leds.js) load their own state from /webhooks
+    window.GateLeds?.refresh();
 
     // Initialize battery monitoring UI on page load
     const batterySection = document.getElementById("batteryMonitoringSection");
@@ -4103,80 +4080,6 @@ function toggleLedManualOverride(enabled) {
   sendLedCommand("override", { enable })
     .then((data) => console.log("LED manual override:", enabled ? "enabled" : "disabled", data))
     .catch((err) => console.error("Failed to toggle LED manual override:", err));
-}
-
-function toggleGateLEDs(enabled) {
-  const enable = enabled ? 1 : 0;
-
-  // Show/hide Gate LED options based on enabled state
-  const optionsDiv = document.getElementById("gateLEDOptions");
-  if (optionsDiv) {
-    optionsDiv.style.display = enabled ? "block" : "none";
-  }
-
-  // Load gate devices list when enabling
-  if (enabled) loadGateDevices();
-
-  // Send the config update
-  fetch("/config", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ gateLEDsEnabled: enable }),
-  })
-    .then((response) => response.json())
-    .then((data) => console.log("Gate LEDs:", enabled ? "enabled" : "disabled", data))
-    .catch((err) => console.error("Failed to toggle Gate LEDs:", err));
-}
-
-function toggleWebhookRaceStart(enabled) {
-  const enable = enabled ? 1 : 0;
-
-  fetch("/config", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ webhookRaceStart: enable }),
-  })
-    .then((response) => response.json())
-    .then((data) => console.log("Webhook Race Start:", enabled ? "enabled" : "disabled", data))
-    .catch((err) => console.error("Failed to toggle webhook race start:", err));
-}
-
-function toggleWebhookRaceStop(enabled) {
-  const enable = enabled ? 1 : 0;
-
-  fetch("/config", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ webhookRaceStop: enable }),
-  })
-    .then((response) => response.json())
-    .then((data) => console.log("Webhook Race Stop:", enabled ? "enabled" : "disabled", data))
-    .catch((err) => console.error("Failed to toggle webhook race stop:", err));
-}
-
-function toggleWebhookLap(enabled) {
-  const enable = enabled ? 1 : 0;
-
-  fetch("/config", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ webhookLap: enable }),
-  })
-    .then((response) => response.json())
-    .then((data) => console.log("Webhook Lap:", enabled ? "enabled" : "disabled", data))
-    .catch((err) => console.error("Failed to toggle webhook lap:", err));
 }
 
 function generateAudio() {
@@ -9766,6 +9669,8 @@ function importConfig(input) {
           webhookRaceStart: config.webhookRaceStart,
           webhookRaceStop: config.webhookRaceStop,
           webhookLap: config.webhookLap,
+          webhookEvents: config.webhookEvents,
+          webhookNames: config.webhookNames,
           // Operation mode
           opMode: config.opMode,
         }),
@@ -11537,134 +11442,6 @@ function selectTrack() {
     .catch((error) => console.error("Error selecting track:", error));
 }
 
-// ===== WEBHOOK MANAGEMENT =====
-
-function toggleWebhooks(enabled) {
-  const webhooksContent = document.getElementById("webhooksContent");
-  if (webhooksContent) {
-    webhooksContent.style.display = enabled ? "block" : "none";
-  }
-
-  // Enable/disable webhooks on backend
-  fetch("/webhooks/enable", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: "enabled=" + (enabled ? "1" : "0"),
-  })
-    .then((response) => response.json())
-    .then((data) => {
-      console.log("Webhooks:", enabled ? "enabled" : "disabled", data);
-      if (enabled) {
-        loadWebhooks();
-      }
-    })
-    .catch((error) => console.error("Error toggling webhooks:", error));
-}
-
-function loadWebhooks() {
-  fetch("/webhooks")
-    .then((response) => response.json())
-    .then((data) => {
-      displayWebhooks(data.webhooks || []);
-    })
-    .catch((error) => console.error("Error loading webhooks:", error));
-}
-
-function displayWebhooks(webhooks) {
-  const webhooksListContent = document.getElementById("webhooksListContent");
-  if (!webhooksListContent) return;
-
-  if (webhooks.length === 0) {
-    webhooksListContent.innerHTML = `<p style="color: var(--secondary-color); text-align: center; padding: 16px;">${i18n.t("settings.webhooks.no_webhooks")}</p>`;
-    return;
-  }
-
-  let html = '<div style="display: flex; flex-direction: column; gap: 8px;">';
-
-  webhooks.forEach((ip) => {
-    html += `
-      <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; border-left: 4px solid var(--accent-color);">
-        <div>
-          <a href="http://${ip}" target="_blank" style="font-weight: bold; font-size: 15px; color: var(--primary-color); text-decoration: none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${ip}</a>
-          <div style="font-size: 13px; color: var(--secondary-color); margin-top: 2px;">http://${ip}/Lap, /RaceStart, /RaceStop</div>
-        </div>
-        <button onclick="removeWebhook('${ip}')" style="padding: 6px 12px; font-size: 14px; background-color: var(--danger-color);">${i18n.t("history.remove")}</button>
-      </div>
-    `;
-  });
-
-  html += "</div>";
-  webhooksListContent.innerHTML = html;
-}
-
-function addWebhook() {
-  const ipInput = document.getElementById("webhookIP");
-  const ip = ipInput.value.trim();
-
-  if (!ip) {
-    alert(i18n.t("messages.webhook_enter_ip"));
-    return;
-  }
-
-  // Basic IP validation
-  const ipPattern = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
-  if (!ipPattern.test(ip)) {
-    alert(i18n.t("messages.webhook_valid_ip"));
-    return;
-  }
-
-  fetch("/webhooks/add", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: "ip=" + encodeURIComponent(ip),
-  })
-    .then((response) => response.json())
-    .then((data) => {
-      if (data.status === "OK") {
-        ipInput.value = ""; // Clear input
-        loadWebhooks(); // Reload list
-        console.log("Webhook added:", ip);
-      } else {
-        alert(i18n.t("messages.webhook_add_error") + ": " + (data.message || i18n.t("messages.unknown_error")));
-      }
-    })
-    .catch((error) => {
-      console.error("Error adding webhook:", error);
-      alert(i18n.t("messages.webhook_add_error"));
-    });
-}
-
-function removeWebhook(ip) {
-  if (!confirm(i18n.t("messages.webhook_remove_confirm", { ip: ip }))) {
-    return;
-  }
-
-  fetch("/webhooks/remove", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: "ip=" + encodeURIComponent(ip),
-  })
-    .then((response) => response.json())
-    .then((data) => {
-      if (data.status === "OK") {
-        loadWebhooks(); // Reload list
-        console.log("Webhook removed:", ip);
-      } else {
-        alert(i18n.t("messages.webhook_remove_error"));
-      }
-    })
-    .catch((error) => {
-      console.error("Error removing webhook:", error);
-      alert(i18n.t("messages.webhook_remove_error"));
-    });
-}
-
 // ===== RACE LEADER COLOR =====
 
 var currentLeaderColor = null; // Track last sent color to avoid redundant sends
@@ -11784,156 +11561,6 @@ function updateRaceLeader(mostRecentColor) {
 
 function clearRaceLeader() {
   currentLeaderColor = null;
-}
-
-// ===== GATE LED CONTROL =====
-
-function loadGateDevices() {
-  fetch("/webhooks")
-    .then((r) => r.json())
-    .then((data) => renderGateDevices(data.webhooks || []))
-    .catch((e) => console.error("Error loading gate devices:", e));
-}
-
-function renderGateDevices(webhooks) {
-  const container = document.getElementById("gateDevicesList");
-  if (!container) return;
-
-  if (webhooks.length === 0) {
-    container.innerHTML = `<p style="color: var(--secondary-color); text-align: center; padding: 12px; font-size: 13px">${i18n.t("settings.led.no_gate_devices")}</p>`;
-    return;
-  }
-
-  const esc = (ip) => ip.replace(/\./g, "_");
-  let html = '';
-
-  webhooks.forEach((ip, idx) => {
-    const eid = esc(ip);
-    html += `
-      <div style="padding: 14px; background-color: var(--bg-secondary); border-radius: 8px; margin-bottom: 8px; border-left: 4px solid var(--accent-color)">
-        <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer" onclick="toggleGateDetail('${eid}')">
-          <div>
-            <span style="font-weight: bold; font-size: 14px">${i18n.t("settings.led.gate_n", { n: idx + 1 })}</span>
-            <span style="font-size: 12px; color: var(--secondary-color); margin-left: 8px">${ip}</span>
-          </div>
-          <span id="gateArrow_${eid}" style="font-size: 12px; color: var(--secondary-color); transition: transform 0.2s">&#9660;</span>
-        </div>
-        <div id="gateDetail_${eid}" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color)">
-          <div class="config-item" style="margin-bottom: 8px">
-            <label style="min-width: 80px">${i18n.t("settings.led.effect")}</label>
-            <select id="gateEffect_${eid}" style="flex: 1">
-              <option value="off">${i18n.t("settings.led.effects.off")}</option>
-              <option value="solid" selected>${i18n.t("settings.led.effects.solid")}</option>
-              <option value="rainbow">${i18n.t("settings.led.effects.rainbow")}</option>
-              <option value="fade">${i18n.t("settings.led.effects.fade")}</option>
-              <option value="pulse">${i18n.t("settings.led.effects.pulse")}</option>
-              <option value="sparkle">${i18n.t("settings.led.effects.sparkle")}</option>
-            </select>
-          </div>
-          <div class="config-item" style="margin-bottom: 8px">
-            <label style="min-width: 80px">${i18n.t("settings.led.color")}</label>
-            <input type="color" id="gateColor_${eid}" value="#FF0000" style="height: 36px; flex: 1; max-width: 80px; border: 2px solid var(--border-color); border-radius: 4px" />
-          </div>
-          <div class="config-item" style="margin-bottom: 8px">
-            <label style="min-width: 80px">${i18n.t("settings.led.brightness_short")}</label>
-            <div style="flex: 1; display: flex; align-items: center; gap: 8px">
-              <input type="range" id="gateBri_${eid}" min="0" max="255" value="200" style="flex: 1" oninput="document.getElementById('gateBriV_${eid}').textContent=this.value" />
-              <span id="gateBriV_${eid}" style="font-size: 13px; min-width: 28px">200</span>
-            </div>
-          </div>
-          <div class="config-item" style="margin-bottom: 12px">
-            <label style="min-width: 80px">${i18n.t("settings.led.speed_short")}</label>
-            <div style="flex: 1; display: flex; align-items: center; gap: 8px">
-              <input type="range" id="gateSpd_${eid}" min="1" max="100" value="50" style="flex: 1" oninput="document.getElementById('gateSpdV_${eid}').textContent=this.value" />
-              <span id="gateSpdV_${eid}" style="font-size: 13px; min-width: 28px">50</span>
-            </div>
-          </div>
-          <button onclick="sendToGate('${ip}')" style="width: 100%; background-color: var(--accent-color)">${i18n.t("settings.led.apply_gate_n", { n: idx + 1 })}</button>
-        </div>
-      </div>
-    `;
-  });
-
-  container.innerHTML = html;
-}
-
-function toggleGateDetail(eid) {
-  const detail = document.getElementById("gateDetail_" + eid);
-  const arrow = document.getElementById("gateArrow_" + eid);
-  if (!detail) return;
-  const visible = detail.style.display !== "none";
-  detail.style.display = visible ? "none" : "block";
-  if (arrow) arrow.style.transform = visible ? "" : "rotate(180deg)";
-}
-
-function sendToGate(ip) {
-  const eid = ip.replace(/\./g, "_");
-  const colorHex = document.getElementById("gateColor_" + eid).value;
-  const r = parseInt(colorHex.substring(1, 3), 16);
-  const g = parseInt(colorHex.substring(3, 5), 16);
-  const b = parseInt(colorHex.substring(5, 7), 16);
-  const payload = {
-    ip: ip,
-    effect: document.getElementById("gateEffect_" + eid).value,
-    brightness: parseInt(document.getElementById("gateBri_" + eid).value),
-    speed: parseInt(document.getElementById("gateSpd_" + eid).value),
-    color: [r, g, b],
-  };
-  fetch("/webhooks/send", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-    .then((r) => r.json())
-    .then((d) => console.log("Gate " + ip + ":", d))
-    .catch((e) => console.error("Gate send error:", e));
-}
-
-function sendToAllGates() {
-  const colorHex = document.getElementById("gateColorAll").value;
-  const r = parseInt(colorHex.substring(1, 3), 16);
-  const g = parseInt(colorHex.substring(3, 5), 16);
-  const b = parseInt(colorHex.substring(5, 7), 16);
-  const payload = {
-    ip: "all",
-    effect: document.getElementById("gateEffectAll").value,
-    brightness: parseInt(document.getElementById("gateBrightnessAll").value),
-    speed: parseInt(document.getElementById("gateSpeedAll").value),
-    color: [r, g, b],
-  };
-  fetch("/webhooks/send", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-    .then((r) => r.json())
-    .then((d) => console.log("All gates:", d))
-    .catch((e) => console.error("Gate send error:", e));
-}
-
-function testWebhook() {
-  fetch("/webhooks/trigger/flash", {
-    method: "POST",
-  })
-    .then((response) => {
-      if (!response.ok) {
-        return response.json().then((data) => {
-          throw new Error(data.message || i18n.t("messages.unknown_error"));
-        });
-      }
-      return response.json();
-    })
-    .then((data) => {
-      if (data.status === "OK") {
-        alert(i18n.t("messages.webhook_test_sent"));
-      } else {
-        alert(i18n.t("messages.error_generic", { n: data.message || i18n.t("messages.unknown_error") }));
-      }
-    })
-    .catch((error) => {
-      console.error("Error testing webhook:", error);
-      alert(i18n.t("messages.error_generic", { n: error.message }));
-    });
 }
 
 // Load tracks when settings modal opens
@@ -12075,32 +11702,8 @@ function openSettingsModal() {
           themeSelect.value = config.theme;
         }
 
-        // Gate LEDs and webhook event settings
-        const gateLEDsEnabledToggle = document.getElementById("gateLEDsEnabled");
-        const webhookRaceStartToggle = document.getElementById("webhookRaceStart");
-        const webhookRaceStopToggle = document.getElementById("webhookRaceStop");
-        const webhookLapToggle = document.getElementById("webhookLap");
-        const gateLEDOptions = document.getElementById("gateLEDOptions");
-
-        if (gateLEDsEnabledToggle && config.gateLEDsEnabled !== undefined) {
-          gateLEDsEnabledToggle.checked = config.gateLEDsEnabled === 1;
-          if (gateLEDOptions) {
-            gateLEDOptions.style.display = config.gateLEDsEnabled === 1 ? "block" : "none";
-          }
-          if (config.gateLEDsEnabled === 1) loadGateDevices();
-        }
-
-        if (webhookRaceStartToggle && config.webhookRaceStart !== undefined) {
-          webhookRaceStartToggle.checked = config.webhookRaceStart === 1;
-        }
-
-        if (webhookRaceStopToggle && config.webhookRaceStop !== undefined) {
-          webhookRaceStopToggle.checked = config.webhookRaceStop === 1;
-        }
-
-        if (webhookLapToggle && config.webhookLap !== undefined) {
-          webhookLapToggle.checked = config.webhookLap === 1;
-        }
+        // Gate LED controllers
+        window.GateLeds?.refresh();
 
         // Tracks
         const tracksEnabled = config.tracksEnabled === 1;
@@ -12118,14 +11721,6 @@ function openSettingsModal() {
           }
         }
 
-        // Webhooks
-        const webhooksEnabled = config.webhooksEnabled === 1;
-        const webhooksCheckbox = document.getElementById("webhooksEnabled");
-        if (webhooksCheckbox) {
-          webhooksCheckbox.checked = webhooksEnabled;
-          toggleWebhooks(webhooksEnabled);
-        }
-        
         // Race Sync Settings
         if (config.timerNumber !== undefined) {
           timerNumber = config.timerNumber;

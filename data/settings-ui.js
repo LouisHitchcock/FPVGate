@@ -10,7 +10,7 @@ const SettingsUI = (() => {
     ['ui','ui','User Interface','Interface'], ['osd','overlays','Streaming & overlays','Interface'],
     ['tuning','tuning','Receiver Tuning','Maintenance'], ['maintenance','maintenance','Firmware & backup','Maintenance'], ['diagnostics','diagnostics','Diagnostics','Maintenance']
   ];
-  const aliases = { webhooks:'led', race:'general', hardware:'system', connections:'wifi', lighting:'led', display:'osd' };
+  const aliases = { webhooks:'wifi', race:'general', hardware:'system', connections:'wifi', lighting:'led', display:'osd' };
   let modal, content, categorySelect, status, previousFocus, active = 'general', timer, c5El, c5Group, singlePilotGroup, c5Board, renderC5Board, tuningHost, tuningApi, tuningLoading = false, ledPreviewApi = null, diagMonitorApi = null;
   const proxies = [];
   let saveSequence=0;
@@ -449,39 +449,8 @@ const SettingsUI = (() => {
     const h2 = page.querySelector('h2');
     if (h2 && !page.querySelector('.cfg-page-sub')) {
       const sub = element('p', 'cfg-page-sub');
-      sub.textContent = 'Device LEDs, external gate LED webhooks and master control for every gate.';
+      sub.textContent = "The gate's own LEDs, and what each LED controller does on race events.";
       h2.after(sub);
-    }
-
-    // Group webhook event toggles into exact 3-card "Send on" row while preserving original checkboxes
-    const gateOpts = $('gateLEDOptions');
-    const evDefs = [
-      ['webhookRaceStart', 'Race start', '2× green'],
-      ['webhookRaceStop', 'Race stop', '2× red'],
-      ['webhookLap', 'Lap', 'white']
-    ];
-    const evInputs = evDefs.map(([id]) => $(id)).filter(Boolean);
-    if (gateOpts && evInputs.length === 3 && !gateOpts.querySelector('.l1-evs')) {
-      const firstRow = evInputs[0].closest('.config-item');
-      const sendRow = element('div', 'config-item cfg-row');
-      const sendLab = document.createElement('label');
-      sendLab.textContent = 'Send on';
-      const evWrap = element('div', 'l1-evs');
-      evDefs.forEach(([id, title, sub]) => {
-        const cb = $(id);
-        const origRow = cb.closest('.config-item');
-        cb.classList.add('l1-ev-cb');
-        const card = element('label', 'l1-ev');
-        card.htmlFor = id;
-        const txt = document.createElement('span');
-        txt.innerHTML = '<b>' + title + '</b><small>' + sub + '</small>';
-        card.append(cb, txt);
-        evWrap.append(card);
-        if (origRow) origRow.remove();
-      });
-      sendRow.append(sendLab, evWrap);
-      if (firstRow && firstRow.parentNode) firstRow.before(sendRow);
-      else gateOpts.prepend(sendRow);
     }
 
     // Live LED strip preview (scales up to 24 visible segments)
@@ -1140,12 +1109,12 @@ const SettingsUI = (() => {
     add(pages.wifi,'Gate identity','gateIdentity',block(source.wifi,'settings.eth.identity_title'));
     const ethGroup=add(pages.wifi,'Ethernet (Wired LAN)','ethernet',block(source.wifi,'settings.eth.title'));ethGroup.dataset.cfgGroup='ethernet';if(window.fpvgateHasEthernet===false)ethGroup.hidden=true;
     add(pages.wifi,'Linked timers','sync',block(source.wifi,'settings.sync.title'));
+    add(pages.wifi,'LED controllers','ledControllers',contents(source.webhooks));
     add(pages.elrs,'Radio control (ELRS)','elrs',contents(source.elrs));
     const ledNodes=[...source.led.children];const externalHeading=ledNodes.find(n=>n.tagName==='H3');
     const deviceNodes=[];for(const node of ledNodes){if(node===externalHeading)break;if(node.tagName!=='H2')deviceNodes.push(node);}
     add(pages.led,'Device LEDs','deviceLeds',deviceNodes);
-    const endpoints=source.webhooks;endpoints.className='cfg-endpoints';add(pages.led,'External controller endpoints','endpoints',contents(endpoints));
-    if(externalHeading)externalHeading.remove();add(pages.led,'Race-event lighting & manual control','externalLeds',contents(source.led));
+    if(externalHeading)externalHeading.remove();add(pages.led,'Gate LED controllers','gateLedControllers',contents(source.led));
     add(pages.ui,'Appearance & language','appearance',appearance);
     add(pages.ui,'Race workflow','workflow',[eventMode, practiceModeRow].filter(Boolean));
     add(pages.ui,'Race Notes','notes',[row('showRaceNotesButton'),row('openRaceNotesOnRaceEnd')]);

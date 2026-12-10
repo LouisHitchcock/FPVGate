@@ -1230,112 +1230,8 @@
               </div>
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.manual_tip">When enabled, race events won't affect LED settings</div>
 
-              <h3 style="margin-top: 24px" data-i18n="settings.led.gate_leds">Gate LEDs (Webhooks)</h3>
-              <div class="config-item">
-                <label for="gateLEDsEnabled" data-i18n="settings.led.enable_gate">Enable Gate LEDs:</label>
-                <div style="flex: 1">
-                  <label class="switch">
-                    <input type="checkbox" id="gateLEDsEnabled" onchange="toggleGateLEDs(this.checked)" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-              </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.gate_tip">Send webhooks to external LED controllers during race events</div>
-
-              <div id="gateLEDOptions" style="display: none; margin-left: 24px; margin-top: 12px">
-                <div class="config-item">
-                  <label for="webhookRaceStart" data-i18n="settings.led.race_start">Race Start Flash:</label>
-                  <div style="flex: 1">
-                    <label class="switch">
-                      <input type="checkbox" id="webhookRaceStart" onchange="toggleWebhookRaceStart(this.checked)" />
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.race_start_tip">Send /RaceStart webhook (2x Green flashes)</div>
-
-                <div class="config-item" style="margin-top: 12px">
-                  <label for="webhookRaceStop" data-i18n="settings.led.race_stop">Race Stop Flash:</label>
-                  <div style="flex: 1">
-                    <label class="switch">
-                      <input type="checkbox" id="webhookRaceStop" onchange="toggleWebhookRaceStop(this.checked)" />
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.race_stop_tip">Send /RaceStop webhook (2x Red flashes)</div>
-
-                <div class="config-item" style="margin-top: 12px">
-                  <label for="webhookLap" data-i18n="settings.led.lap_flash">Lap Flash:</label>
-                  <div style="flex: 1">
-                    <label class="switch">
-                      <input type="checkbox" id="webhookLap" onchange="toggleWebhookLap(this.checked)" />
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.lap_flash_tip">Send /Lap webhook (White flash)</div>
-
-                <div class="config-item" style="margin-top: 16px">
-                  <label for="leaderColorMode" data-i18n="settings.led.race_leader_color">Race Leader Color:</label>
-                  <select id="leaderColorMode" onchange="saveLeaderColorMode()">
-                    <option value="0" data-i18n="settings.led.leader_disabled">Disabled</option>
-                    <option value="1" data-i18n="settings.led.leader_highest_lap">Highest Lap Count</option>
-                    <option value="2" data-i18n="settings.led.leader_fastest_lap" data-i18n="analysis.fastest_lap">Fastest Lap</option>
-                    <option value="3" data-i18n="settings.led.leader_fastest_3" data-i18n="analysis.fastest_3_consec">Fastest 3 Consecutive</option>
-                    <option value="4" data-i18n="settings.led.leader_most_recent">Most Recent Lap</option>
-                    <option value="5" data-i18n="settings.led.leader_fastest_average">Fastest Average</option>
-                  </select>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.leader_tip">Automatically set gate LEDs to the race leader's pilot color</div>
-
-                <h4 style="margin-top: 20px; margin-bottom: 12px" data-i18n="settings.led.gate_control_title">Gate LED Control</h4>
-
-                <!-- All Gates Master Control -->
-                <div style="padding: 14px; background-color: var(--bg-secondary); border-radius: 8px; margin-bottom: 12px">
-                  <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer" onclick="document.getElementById('allGatesPanel').style.display = document.getElementById('allGatesPanel').style.display === 'none' ? 'block' : 'none'">
-                    <span style="font-weight: bold; font-size: 15px" data-i18n="settings.led.all_gates">All Gates</span>
-                    <span style="font-size: 12px; color: var(--secondary-color)" data-i18n="settings.led.master_control">Master Control</span>
-                  </div>
-                  <div id="allGatesPanel" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color)">
-                    <div class="config-item" style="margin-bottom: 8px">
-                      <label style="min-width: 80px" data-i18n="settings.led.effect">Effect:</label>
-                      <select id="gateEffectAll" style="flex: 1">
-                        <option value="off" data-i18n="settings.led.effects.off">Off</option>
-                        <option value="solid" selected data-i18n="settings.led.effects.solid">Solid</option>
-                        <option value="rainbow" data-i18n="settings.led.effects.rainbow">Rainbow</option>
-                        <option value="fade" data-i18n="settings.led.effects.fade">Color Fade</option>
-                        <option value="pulse" data-i18n="settings.led.effects.pulse">Pulse</option>
-                        <option value="sparkle" data-i18n="settings.led.effects.sparkle">Sparkle</option>
-                      </select>
-                    </div>
-                    <div class="config-item" style="margin-bottom: 8px">
-                      <label style="min-width: 80px" data-i18n="settings.led.color">Color:</label>
-                      <input type="color" id="gateColorAll" value="#FF0000" style="height: 36px; flex: 1; max-width: 80px; border: 2px solid var(--border-color); border-radius: 4px" />
-                    </div>
-                    <div class="config-item" style="margin-bottom: 8px">
-                      <label style="min-width: 80px" data-i18n="settings.led.brightness_short">Brightness:</label>
-                      <div style="flex: 1; display: flex; align-items: center; gap: 8px">
-                        <input type="range" id="gateBrightnessAll" min="0" max="255" value="200" style="flex: 1" oninput="document.getElementById('gateBrightnessAllVal').textContent=this.value" />
-                        <span id="gateBrightnessAllVal" style="font-size: 13px; min-width: 28px">200</span>
-                      </div>
-                    </div>
-                    <div class="config-item" style="margin-bottom: 12px">
-                      <label style="min-width: 80px" data-i18n="settings.led.speed_short">Speed:</label>
-                      <div style="flex: 1; display: flex; align-items: center; gap: 8px">
-                        <input type="range" id="gateSpeedAll" min="1" max="100" value="50" style="flex: 1" oninput="document.getElementById('gateSpeedAllVal').textContent=this.value" />
-                        <span id="gateSpeedAllVal" style="font-size: 13px; min-width: 28px">50</span>
-                      </div>
-                    </div>
-                    <button onclick="sendToAllGates()" style="width: 100%; background-color: var(--accent-color)" data-i18n="settings.led.apply_all_gates">Apply to All Gates</button>
-                  </div>
-                </div>
-
-                <!-- Individual Gate Devices -->
-                <div id="gateDevicesList">
-                  <p style="color: var(--secondary-color); text-align: center; padding: 12px; font-size: 13px" data-i18n="settings.led.loading_gates">Loading gate devices...</p>
-                </div>
-              </div>
+              <h3 data-i18n="settings.led.gate_leds">Gate LED controllers</h3>
+              <div id="gateLedBehaviourMount" class="gl-mount"></div>
             </div>
 
             <!-- WiFi & Connection Section -->
@@ -1499,60 +1395,8 @@
 
             <!-- Webhooks Section -->
             <div id="settings-webhooks" class="settings-section">
-              <h2 data-i18n="settings.webhooks.title">Webhooks</h2>
-
-              <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
-                <p style="margin: 0 0 8px 0"><strong data-i18n="settings.webhooks.description">Send HTTP POST requests to external LED controllers during race events.</strong></p>
-                <p style="margin: 0; color: var(--secondary-color)" data-i18n="settings.webhooks.sub_description">Configure IP addresses to trigger webhooks: /Lap, /RaceStart, /RaceStop, /GhostLap, /off, /flash</p>
-              </div>
-
-              <div class="config-item">
-                <label for="webhooksEnabled" data-i18n="settings.webhooks.enable">Enable Webhooks:</label>
-                <div style="flex: 1">
-                  <label class="switch">
-                    <input type="checkbox" id="webhooksEnabled" onchange="toggleWebhooks(this.checked)" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-              </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.webhooks.enable_tip">Enable to send webhooks to configured devices</div>
-
-              <div id="webhooksContent" style="display: none">
-                <h3 data-i18n="settings.webhooks.endpoints">Webhook Endpoints</h3>
-
-                <div style="margin-bottom: 16px">
-                  <div class="config-item">
-                    <label for="webhookIP" data-i18n="settings.webhooks.controller_ip">LED Controller IP:</label>
-                    <input type="text" id="webhookIP" placeholder="e.g. 192.168.0.75" maxlength="15" pattern="\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}" style="flex: 1" data-i18n-placeholder="settings.webhooks.placeholder_ip" />
-                  </div>
-                  <button onclick="addWebhook()" style="width: 100%; margin-top: 8px" data-i18n="settings.webhooks.add">Add Webhook</button>
-                </div>
-
-                <div id="webhooksList" style="margin-top: 16px">
-                  <h4 style="margin-bottom: 12px" data-i18n="settings.webhooks.configured">Configured Webhooks</h4>
-                  <div id="webhooksListContent">
-                    <p style="color: var(--secondary-color); text-align: center; padding: 16px" data-i18n="settings.webhooks.no_webhooks">No webhooks configured yet</p>
-                  </div>
-                </div>
-
-                <div style="margin-top: 24px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px">
-                  <h4 style="margin: 0 0 8px 0" data-i18n="settings.webhooks.test">Test Webhook</h4>
-                  <p style="margin: 0 0 12px 0; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.webhooks.test_description">Send a test flash to all configured webhooks</p>
-                  <button onclick="testWebhook()" style="width: 100%; background-color: var(--accent-color)" data-i18n="settings.webhooks.send_test">Send Test Flash</button>
-                </div>
-
-                <div style="margin-top: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px">
-                  <h4 style="margin: 0 0 8px 0" data-i18n="settings.webhooks.events_title">Webhook Events:</h4>
-                  <ul style="margin: 0; padding-left: 20px; color: var(--secondary-color)">
-                    <li><strong>/Lap</strong> - <span data-i18n="settings.webhooks.event_lap">White flash (0.5s) on lap completion</span></li>
-                    <li><strong>/RaceStart</strong> - <span data-i18n="settings.webhooks.event_start">2x green flashes on race start</span></li>
-                    <li><strong>/RaceStop</strong> - <span data-i18n="settings.webhooks.event_stop">2x red flashes on race stop</span></li>
-                    <li><strong>/GhostLap</strong> - <span data-i18n="settings.webhooks.event_ghost">White flash on ghost lap (future)</span></li>
-                    <li><strong>/off</strong> - <span data-i18n="settings.webhooks.event_off">Turn off LEDs</span></li>
-                    <li><strong>/flash</strong> - <span data-i18n="settings.webhooks.event_flash">Manual white flash</span></li>
-                  </ul>
-                </div>
-              </div>
+              <h2 data-i18n="settings.webhooks.title">LED controllers</h2>
+              <div id="ledControllersMount" class="gl-mount"></div>
             </div>
 
             <!-- User Interface Section -->
@@ -2195,7 +2039,7 @@
       (async () => {
         const styles = ["style.css", "settings-ui.css", "history-ui.css", "calib-styles.css"];
         for (const file of styles) { const style=document.createElement('style'); style.textContent=await download(file); document.head.appendChild(style); }
-        const scripts = ["jquery-3.7.1.min.js", "i18n.js", "audio-announcer.js", "smoothie.js", "history-filters.js", "script.js", "race-trace.js", "c5-multipilot.js", "event-director-ui.js", "event.js", "settings-ui.js", "history-analysis.js", "history-ui.js"], downloaded = [];
+        const scripts = ["jquery-3.7.1.min.js", "i18n.js", "audio-announcer.js", "smoothie.js", "history-filters.js", "script.js", "race-trace.js", "c5-multipilot.js", "event-director-ui.js", "event.js", "gate-leds.js", "settings-ui.js", "history-analysis.js", "history-ui.js"], downloaded = [];
         for (const file of scripts) downloaded.push([file, await download(file)]);
         let executionError = null;
         const onError = event => { executionError = event.error || new Error(event.message); };
