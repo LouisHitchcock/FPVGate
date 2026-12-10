@@ -54,6 +54,7 @@ struct Eeprom { laptimer_config_t image{}; void get(int, laptimer_config_t& out)
 ${helpers}
 ${method('void Config::initC5PilotIdentity()')}
 ${method('void Config::initV25Fields()')}
+${method('void Config::initV26Fields()')}
 ${method('void Config::setDefaults(void)')}
 ${method('void Config::load(void)')}
 ${method('uint8_t Config::getReceiverRadio()')}
@@ -124,10 +125,11 @@ int main() {
     EEPROM.image.practiceMode = 0xff;
     strcpy(EEPROM.image.pilotName, "V24Pilot");
     c.load();
-    assert((c.conf.version & ~CONFIG_MAGIC_MASK) == 25U);
+    assert((c.conf.version & ~CONFIG_MAGIC_MASK) == 26U);
     assert(strcmp(c.conf.pilotName, "V24Pilot") == 0);
     assert(c.conf.ethStaticEnabled == 0 && c.conf.ethIp[0] == 192 && c.conf.ethIp[1] == 168 && c.conf.ethIp[2] == 8 && c.conf.ethIp[3] == 1);
     assert(c.conf.ethDhcpTimeoutSec == 45 && c.conf.practiceMode == 0 && c.conf.gateName[0] == 0);
+    assert(c.conf.webhookNames[0][0] == 0);
     puts("receiver defaults, 256 setter inputs, saved-config enforcement and pin map passed");
 }
 `;

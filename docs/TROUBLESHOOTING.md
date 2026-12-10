@@ -64,7 +64,7 @@ Full guide: [Networking](NETWORKING.md).
 | Ethernet: direct cable to a laptop | Wait 45 s (or enable Use Static IP), set the laptop to `192.168.8.2` / `255.255.255.0`, open `http://192.168.8.1`. |
 | Ethernet: saved a Static IP I can't reach | Connect over Wi-Fi (`192.168.4.1`) or USB with the cable unplugged (`192.168.7.1`); fix the address or untick **Use Static IP**. |
 | Phone keeps dropping the hotspot | Tell the phone to stay connected without internet; turn off "switch to mobile data". |
-| Webhook LEDs don't flash | Gate LEDs and webhooks enabled? Targets reachable from the gate's network (Wi-Fi station, hotspot client or Ethernet)? Use **Send Test Flash**. |
+| Gate LED controllers don't flash | Is **Light gates on race events** on, and is the event ticked for that controller? Press **Flash** next to it in Connections > LED controllers: a red dot means the gate can't reach it. Controllers must be on the gate's hotspot, the same Wi-Fi or Ethernet. A controller that keeps failing is skipped for race events for 30 s. |
 
 ## ESP32-C5 receiver
 

@@ -16,6 +16,9 @@
 - Set the number of WS2812 LEDs on the LED pin (1-64) under LEDs & gate control.
 - Add a Muted browser beep option.
 - Self-test and C5 receiver check results show in a full-width card with Copy results.
+- LED controllers (formerly webhooks) move to Connections, with **Find devices** to list devices on the gate's hotspot and mDNS devices such as WLED. Name each controller and test it with Flash; a status dot shows whether it answered.
+- Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
+- Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
 
 The C5 identity check passed on the physical C5MK AIO. An OTA flash with the Cloudflare flow was also confirmed on the bench.
 

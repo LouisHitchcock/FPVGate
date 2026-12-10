@@ -196,13 +196,22 @@ Export/import race JSON from History. JSON does not include the binary
 `.rssi` traces: copy the SD card too if you want to marshal later. Deleting a
 race is permanent unless you kept a backup.
 
-## LEDs and webhooks
+## LEDs and gate LED controllers
 
 **Configuration > LEDs & gate control**: ten presets, brightness, speed,
-colours and Manual LED Control (race events leave the LEDs alone). Webhooks
-send `/Lap`, `/RaceStart`, `/RaceStop`, `/GhostLap`, `/off` and `/flash` to up
-to ten external LED controllers, over Wi-Fi station, the access point or
-Ethernet. **Race Leader Color** paints gate LEDs in the leader's colour.
+colours and Manual LED Control (race events leave the LEDs alone).
+
+Gate LED controllers are other gates' LED boxes, WLED strips or anything else
+that answers HTTP. Add up to ten under **Connections > LED controllers**:
+press **Find devices** to list devices on the gate's hotspot and devices that
+advertise themselves on the network, or type an IP. Click a name to rename it
+and press **Flash** to check it answers.
+
+Then, under **LEDs & gate control > Gate LED controllers**, turn on **Light
+gates on race events** and tick what each controller does: race start (2 ×
+green), race stop (2 × red), every lap (white) and leader colour. **Light**
+sends a colour or effect to one controller and **Set colour** to all of them.
+Controllers work over Wi-Fi station, the gate's hotspot or Ethernet.
 
 ## Overlays (OBS)
 

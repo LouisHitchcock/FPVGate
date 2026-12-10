@@ -249,26 +249,33 @@ switch. Never use the arm switch.
 | **Number of LEDs** | Board default | 1-64 | How many WS2812 LEDs are on the LED pin, for gates with a longer strip than the board's own LEDs. Applies straight away and is saved in config. A blank or out-of-range saved value falls back to the board default. |
 | **Manual LED Control** | Off | On / Off | When on, race events do not change the LEDs. |
 
-### External controller endpoints (webhooks)
+### Gate LED controllers
 
-| Setting | Default | Range | What it does |
-| --- | --- | --- | --- |
-| **Enable Webhooks** | Off | On / Off | Sends HTTP POST requests to external LED controllers. |
-| **LED Controller IP** + **Add Webhook** | - | Up to 10 IPv4 addresses | Targets for `/Lap`, `/RaceStart`, `/RaceStop`, `/GhostLap`, `/off`, `/flash`. |
-| **Send Test Flash** | - | - | Sends `/flash` to every target. |
-
-v1.9.1: webhooks are sent whenever the gate has a network path - Wi-Fi
-station, a client connected to its access point, **or** Ethernet - not only in
-Wi-Fi station mode.
-
-### Race-event lighting & manual control
+v1.9.1 splits LED controllers (other gates' LED boxes, WLED strips, anything
+that answers HTTP) across two pages. **Connections > LED controllers** is the
+list of controllers. **LEDs & gate control > Gate LED controllers** sets what
+each one does.
 
 | Setting | Default | Range / options | What it does |
 | --- | --- | --- | --- |
-| **Enable Gate LEDs** | On | On / Off | Master switch for webhook-driven gate LEDs. |
-| **Race Start Flash** / **Race Stop Flash** / **Lap Flash** | On / On / On | On / Off | `/RaceStart` (2 × green), `/RaceStop` (2 × red), `/Lap` (white). |
-| **Race Leader Color** | Disabled | Disabled · Highest Lap Count · Fastest Lap · Fastest 3 Consecutive · Most Recent Lap · Fastest Average | Paints gate LEDs in the current leader's pilot colour. Saved in this browser. |
-| **Gate LED Control > All Gates** | Solid, #FF0000, brightness 200, speed 50 | Effect: Off · Solid · Rainbow · Color Fade · Pulse · Sparkle; brightness 0-255; speed 1-100 | **Apply to All Gates** sends a manual effect; individual gates are listed below it. |
+| **Find devices** (Connections) | - | - | Lists devices on the gate's hotspot and devices that advertise themselves on the network (mDNS, e.g. WLED). Tags WLED and FPVGate devices, and says whether each one has a web server. **Add** puts it on the list. Not available while a race runs. |
+| **IP address** + **Add** (Connections) | - | Up to 10 IPv4 addresses | Adds a controller the search can't see. |
+| Controller name (Connections) | IP address | Up to 11 characters | Click the name to rename it, e.g. "Start gate". |
+| **Flash** (both pages) | - | - | Sends `/flash` to one controller, or **Flash all**. The status dot then shows whether it answered. |
+| Remove ✕ (Connections) | - | - | Click once to arm, again to remove. |
+| **Light gates on race events** | Off | On / Off | Master switch for race start, stop, lap and leader colour. Replaces the old Enable Webhooks and Enable Gate LEDs switches. Flash, Light and Set colour work with it off. |
+| Event chips per controller | All on | **Race start** (`/RaceStart`, 2 × green) · **Race stop** (`/RaceStop`, 2 × red) · **Every lap** (`/Lap`, white) · **Leader colour** (`/RaceColor`) | Choose which events each controller lights up for. |
+| **Leader colour** | Off | Off · Most laps · Fastest lap · Fastest 3 consecutive · Most recent lap · Fastest average | Paints the controllers that have Leader colour ticked in the leading pilot's colour. Saved in this browser. |
+| **Light** (per controller) / **Set colour** (all) | Solid, #0A84FF, brightness 200, speed 50 | Effect: Off · Solid · Rainbow · Colour fade · Pulse · Sparkle; brightness 0-255; speed 1-100 | Sends a manual effect to `/webhook` as JSON. **Turn off** sends `/off`. |
+
+Status dots: green answered, red didn't answer or returned an error, grey not
+tried yet. A controller that fails three race events in a row is skipped for
+race events for 30 seconds, so a missing controller never delays lap timing.
+All sends are queued, one at a time, and never block the web page.
+
+Controllers are reached whenever the gate has a network path: Wi-Fi station,
+a client connected to its hotspot, or Ethernet. On the hotspot, controllers
+get addresses like 192.168.4.x.
 
 ---
 
