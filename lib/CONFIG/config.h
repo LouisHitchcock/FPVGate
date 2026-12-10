@@ -378,9 +378,17 @@
 #endif
 
 #define EEPROM_RESERVED_SIZE 1280
+
+// Per-controller race events (laptimer_config_t::webhookEvents, v26)
+#define WEBHOOK_EV_START  0x01  // /RaceStart
+#define WEBHOOK_EV_STOP   0x02  // /RaceStop
+#define WEBHOOK_EV_LAP    0x04  // /Lap
+#define WEBHOOK_EV_LEADER 0x08  // /RaceColor (race leader colour)
+#define WEBHOOK_EV_ALL    0x0F
+#define WEBHOOK_NAME_LEN  12  // 11 characters; the EEPROM block has little room left
 #define CONFIG_MAGIC_MASK (0b11U << 30)
 #define CONFIG_MAGIC (0b01U << 30)
-#define CONFIG_VERSION 25U
+#define CONFIG_VERSION 26U
 
 // Race sync mode constants
 #define RACE_SYNC_DISABLED 0
@@ -501,6 +509,8 @@ typedef struct {
     uint8_t lapPrefix;             // 0=none, 1=pilot, 2=channel, 3=number
     uint8_t practiceMode;          // 0=race, 1=practice (unlimited laps/time, no countdown)
     uint8_t ledCount;              // Configurable WS2812 LED count (0 = board default NUM_LEDS, 1..MAX_RGB_LEDS)
+    uint8_t webhookEvents[10];     // v26: WEBHOOK_EV_* bits for each controller in webhookIPs
+    char webhookNames[10][WEBHOOK_NAME_LEN]; // v26: controller label, empty = show the IP
 } laptimer_config_t;
 
 static_assert(sizeof(laptimer_config_t) <= EEPROM_RESERVED_SIZE, "laptimer_config_t exceeds EEPROM_RESERVED_SIZE");
@@ -554,6 +564,8 @@ class Config {
     uint8_t getWebhookRaceStart();
     uint8_t getWebhookRaceStop();
     uint8_t getWebhookLap();
+    uint8_t getWebhookEvents(uint8_t index);
+    const char* getWebhookName(uint8_t index);
     char* getSsid();
     char* getPassword();
     uint8_t getOperationMode();
@@ -595,7 +607,8 @@ class Config {
     void setTracksEnabled(uint8_t enabled);
     void setSelectedTrackId(uint32_t trackId);
     void setWebhooksEnabled(uint8_t enabled);
-    bool addWebhookIP(const char* ip);
+    bool addWebhookIP(const char* ip, const char* name = nullptr, uint8_t events = WEBHOOK_EV_ALL);
+    bool setWebhookMeta(const char* ip, const char* name, int16_t events);  // events < 0 = unchanged
     bool removeWebhookIP(const char* ip);
     void clearWebhookIPs();
     void setGateLEDsEnabled(uint8_t enabled);
@@ -716,6 +729,7 @@ class Config {
     // and the slot on the main frequency racing (all slots if none is).
     void initC5PilotIdentity();
     void initV25Fields();
+    void initV26Fields();
 };
 
 #endif // CONFIG_H

@@ -142,7 +142,7 @@ void LapTimer::start() {
     if (g_rgbLed) g_rgbLed->flashGreen();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStart()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerRaceStart();
     }
 
@@ -185,7 +185,7 @@ void LapTimer::stop() {
     if (g_rgbLed) g_rgbLed->flashReset();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStop()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerRaceStop();
     }
 }
@@ -650,7 +650,7 @@ void LapTimer::finishLap() {
     if (g_rgbLed) g_rgbLed->flashLap();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerLap();
     }
 }

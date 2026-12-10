@@ -574,7 +574,7 @@ void setup() {
     for (uint8_t i = 0; i < config.getWebhookCount(); i++) {
         const char* ip = config.getWebhookIP(i);
         if (ip) {
-            webhookManager.addWebhook(ip);
+            webhookManager.addWebhook(ip, config.getWebhookName(i), config.getWebhookEvents(i));
             DEBUG("Loaded webhook: %s\n", ip);
         }
     }

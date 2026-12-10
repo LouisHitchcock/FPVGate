@@ -43,6 +43,7 @@
 #include <array>
 #include <vector>
 
+#include "devicefinder.h"
 #include "debug.h"
 #include "storage.h"  // webAssetExists(): assets ship gzipped, see gzip_assets.py
 
@@ -812,7 +813,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
 #ifdef HAS_RGB_LED
             if (g_rgbLed) g_rgbLed->flashLap();
 #endif
-            if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+            if (webhooks && conf->getGateLEDsEnabled()) {
                 webhooks->triggerLap();
             }
         }
@@ -1451,7 +1452,7 @@ EEPROM:\n";
             }
 #endif
             // Trigger lap webhook if Gate LEDs enabled and Lap enabled
-            if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+            if (webhooks && conf->getGateLEDsEnabled()) {
                 webhooks->triggerLap();
             }
             // Send lap to master if in slave mode
@@ -1470,7 +1471,7 @@ EEPROM:\n";
             transportMgr->broadcastRaceStateEvent("started");
         }
         // Trigger race start webhook if Gate LEDs enabled
-        if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStart()) {
+        if (webhooks && conf->getGateLEDsEnabled()) {
             webhooks->triggerRaceStart();
         }
         request->send(200, "application/json", "{\"status\": \"OK\"}");
@@ -1490,7 +1491,7 @@ EEPROM:\n";
             }
 #endif
             // Trigger lap webhook if Gate LEDs enabled and Lap enabled
-            if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+            if (webhooks && conf->getGateLEDsEnabled()) {
                 webhooks->triggerLap();
             }
         }
@@ -1503,7 +1504,7 @@ EEPROM:\n";
             transportMgr->broadcastRaceStateEvent("stopped");
         }
         // Trigger race stop webhook if Gate LEDs enabled
-        if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStop()) {
+        if (webhooks && conf->getGateLEDsEnabled()) {
             webhooks->triggerRaceStop();
         }
         request->send(200, "application/json", "{\"status\": \"OK\"}");
@@ -4112,154 +4113,218 @@ EEPROM:\n";
     });
 
     // Webhook management endpoints
-    server.on("/webhooks", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        String json = "{\"enabled\":" + String(webhooks ? (webhooks->isEnabled() ? "true" : "false") : "false") + ",\"webhooks\":[";
+    // ---- Gate LED controllers (webhooks) ----
+    // Race events go to each controller that chose them (WEBHOOK_EV_*), while
+    // "Light gates on race events" (webhooksEnabled + gateLEDsEnabled) is on.
+    // Flash, Off and effects are manual and work either way. Everything is
+    // queued for the main loop, so a missing controller never stalls a request.
+    auto webhookNetworkJson = [this](JsonObject net) {
+        const wifi_mode_t mode = WiFi.getMode();
+        const bool ap = mode & WIFI_MODE_AP;
+        const bool sta = (mode & WIFI_MODE_STA) && WiFi.status() == WL_CONNECTED;
+        net["hotspot"] = ap;
+        if (ap) {
+            net["hotspotSsid"] = WiFi.softAPSSID();
+            net["hotspotIp"] = WiFi.softAPIP().toString();
+            net["hotspotClients"] = WiFi.softAPgetStationNum();
+        }
+        net["wifi"] = sta;
+        if (sta) {
+            net["wifiSsid"] = WiFi.SSID();
+            net["wifiIp"] = WiFi.localIP().toString();
+        }
+#ifdef FPVGATE_ETH_W5500
+        net["ethernet"] = ethnet_has_ip();
+#endif
+        net["ready"] = WebhookManager::networkReady();
+    };
+    auto raceBusy = [this]() {
+        return timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running);
+    };
+    auto parseEvents = [](AsyncWebServerRequest* request) -> int16_t {
+        if (!request->hasParam("events", true)) return -1;
+        return (int16_t)(request->getParam("events", true)->value().toInt() & WEBHOOK_EV_ALL);
+    };
+    auto validIp = [](const String& ip) {
+        IPAddress a;
+        return ip.length() >= 7 && ip.length() <= 15 && a.fromString(ip) && a != IPAddress(0, 0, 0, 0);
+    };
+    auto sendStatus = [](AsyncWebServerRequest* request, int code, const char* status, const char* message) {
+        JsonDocument doc;
+        doc["status"] = status;
+        doc["message"] = message;
+        String out;
+        serializeJson(doc, out);
+        request->send(code, "application/json", out);
+    };
+
+    server.on("/webhooks", HTTP_GET, [this, webhookNetworkJson](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        doc["enabled"] = conf->getWebhooksEnabled() == 1 && conf->getGateLEDsEnabled() == 1;
+        JsonArray ips = doc["webhooks"].to<JsonArray>();  // kept for older pages and tools
+        JsonArray list = doc["devices"].to<JsonArray>();
+        const uint32_t now = millis();
         if (webhooks) {
-            uint8_t count = webhooks->getWebhookCount();
-            for (uint8_t i = 0; i < count; i++) {
-                if (i > 0) json += ",";
-                json += "\"" + String(webhooks->getWebhookIP(i)) + "\"";
+            for (uint8_t i = 0; i < webhooks->getWebhookCount(); i++) {
+                const WebhookDevice* d = webhooks->getDevice(i);
+                if (!d) continue;
+                ips.add(d->ip);
+                JsonObject o = list.add<JsonObject>();
+                o["ip"] = d->ip;
+                o["name"] = d->name;
+                o["events"] = d->events;
+                const char* state = "unknown";
+                if (webhooks->isBackedOff(i, now)) state = "backoff";
+                else if (d->lastOkMs && (!d->lastFailMs || (int32_t)(d->lastOkMs - d->lastFailMs) > 0)) state = "ok";
+                else if (d->lastFailMs) state = "fail";
+                o["state"] = state;
+                if (d->lastOkMs) o["okAgoMs"] = now - d->lastOkMs;
+                if (d->lastFailMs) o["failAgoMs"] = now - d->lastFailMs;
+                o["lastCode"] = d->lastCode;
             }
         }
-        json += "]}";
-        request->send(200, "application/json", json);
+        webhookNetworkJson(doc["network"].to<JsonObject>());
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
         led->on(200);
     });
 
-    server.on("/webhooks/add", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (request->hasParam("ip", true)) {
-            String ip = request->getParam("ip", true)->value();
-            if (webhooks && webhooks->addWebhook(ip.c_str())) {
-                conf->addWebhookIP(ip.c_str());
-                request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Webhook added\"}");
-            } else {
-                request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Failed to add webhook\"}");
-            }
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing ip\"}");
-        }
+    server.on("/webhooks/add", HTTP_POST, [this, parseEvents, validIp, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("ip", true)) return sendStatus(request, 400, "ERROR", "Missing ip");
+        const String ip = request->getParam("ip", true)->value();
+        if (!validIp(ip)) return sendStatus(request, 400, "ERROR", "Enter an IP address like 192.168.4.12");
+        const String name = request->hasParam("name", true) ? request->getParam("name", true)->value() : String();
+        const int16_t ev = parseEvents(request);
+        const uint8_t events = ev < 0 ? WEBHOOK_EV_ALL : (uint8_t)ev;
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        if (webhooks->indexOf(ip.c_str()) >= 0) return sendStatus(request, 409, "ERROR", "That controller is already in the list");
+        if (webhooks->getWebhookCount() >= MAX_WEBHOOKS) return sendStatus(request, 409, "ERROR", "The list is full (10 controllers)");
+        if (!webhooks->addWebhook(ip.c_str(), name.c_str(), events)) return sendStatus(request, 400, "ERROR", "Failed to add controller");
+        conf->addWebhookIP(ip.c_str(), name.c_str(), events);
+        sendStatus(request, 200, "OK", "Controller added");
         led->on(200);
     });
 
-    server.on("/webhooks/remove", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (request->hasParam("ip", true)) {
-            String ip = request->getParam("ip", true)->value();
-            if (webhooks && webhooks->removeWebhook(ip.c_str())) {
-                conf->removeWebhookIP(ip.c_str());
-                request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Webhook removed\"}");
-            } else {
-                request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhook not found\"}");
-            }
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing ip\"}");
+    server.on("/webhooks/update", HTTP_POST, [this, parseEvents, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("ip", true)) return sendStatus(request, 400, "ERROR", "Missing ip");
+        const String ip = request->getParam("ip", true)->value();
+        const bool hasName = request->hasParam("name", true);
+        const String name = hasName ? request->getParam("name", true)->value() : String();
+        const int16_t ev = parseEvents(request);
+        if (!webhooks || !webhooks->setDeviceMeta(ip.c_str(), hasName ? name.c_str() : nullptr, ev)) {
+            return sendStatus(request, 404, "ERROR", "Controller not found");
         }
+        conf->setWebhookMeta(ip.c_str(), hasName ? name.c_str() : nullptr, ev);
+        sendStatus(request, 200, "OK", "Controller updated");
         led->on(200);
     });
 
-    server.on("/webhooks/clear", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (webhooks) {
-            webhooks->clearWebhooks();
-            conf->clearWebhookIPs();
-            request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"All webhooks cleared\"}");
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-        }
+    server.on("/webhooks/remove", HTTP_POST, [this, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("ip", true)) return sendStatus(request, 400, "ERROR", "Missing ip");
+        const String ip = request->getParam("ip", true)->value();
+        if (!webhooks || !webhooks->removeWebhook(ip.c_str())) return sendStatus(request, 404, "ERROR", "Controller not found");
+        conf->removeWebhookIP(ip.c_str());
+        sendStatus(request, 200, "OK", "Controller removed");
         led->on(200);
     });
 
-    server.on("/webhooks/enable", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (request->hasParam("enabled", true)) {
-            bool enabled = request->getParam("enabled", true)->value() == "1";
-            if (webhooks) {
-                webhooks->setEnabled(enabled);
-                conf->setWebhooksEnabled(enabled ? 1 : 0);
-                request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Webhooks " + String(enabled ? "enabled" : "disabled") + "\"}");
-            } else {
-                request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-            }
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing enabled\"}");
-        }
+    server.on("/webhooks/clear", HTTP_POST, [this, sendStatus](AsyncWebServerRequest *request) {
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        webhooks->clearWebhooks();
+        conf->clearWebhookIPs();
+        sendStatus(request, 200, "OK", "All controllers removed");
         led->on(200);
     });
 
-    // Proxy endpoint: forward JSON to individual or all gate LED controllers
-    AsyncCallbackJsonWebHandler *webhookSendHandler = new AsyncCallbackJsonWebHandler("/webhooks/send", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        if (!webhooks) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-            return;
-        }
-        
+    // The one switch in the UI: "Light gates on race events". Older firmware
+    // needed both Enable Webhooks and Enable Gate LEDs; this sets both.
+    server.on("/webhooks/enable", HTTP_POST, [this, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("enabled", true)) return sendStatus(request, 400, "ERROR", "Missing enabled");
+        const bool enabled = request->getParam("enabled", true)->value() == "1";
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        webhooks->setEnabled(enabled);
+        conf->setWebhooksEnabled(enabled ? 1 : 0);
+        conf->setGateLEDsEnabled(enabled ? 1 : 0);
+        sendStatus(request, 200, "OK", enabled ? "Race events on" : "Race events off");
+        led->on(200);
+    });
+
+    // Effect for one controller or all ({"ip":"all"|ip,"effect","color":[r,g,b],"brightness","speed"}),
+    // sent to the controller's /webhook endpoint from the main loop.
+    AsyncCallbackJsonWebHandler *webhookSendHandler = new AsyncCallbackJsonWebHandler("/webhooks/send", [this, sendStatus](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
         JsonObject jsonObj = json.as<JsonObject>();
         String targetIP = jsonObj["ip"] | "all";
-        
-        // Build the payload to forward (everything except the "ip" field)
         JsonDocument fwdDoc;
         if (!jsonObj["effect"].isNull()) fwdDoc["effect"] = jsonObj["effect"];
         if (!jsonObj["brightness"].isNull()) fwdDoc["brightness"] = jsonObj["brightness"];
         if (!jsonObj["speed"].isNull()) fwdDoc["speed"] = jsonObj["speed"];
         if (!jsonObj["color"].isNull()) {
-            JsonArray srcColor = jsonObj["color"];
             JsonArray dstColor = fwdDoc["color"].to<JsonArray>();
-            for (JsonVariant v : srcColor) dstColor.add(v);
+            for (JsonVariant v : jsonObj["color"].as<JsonArray>()) dstColor.add(v);
         }
-        
         String payload;
         serializeJson(fwdDoc, payload);
-        
-        uint8_t sent = 0;
-        uint8_t failed = 0;
-        
-        if (targetIP == "all") {
-            uint8_t count = webhooks->getWebhookCount();
-            for (uint8_t i = 0; i < count; i++) {
-                if (webhooks->sendDirectJSON(webhooks->getWebhookIP(i), payload.c_str())) {
-                    sent++;
-                } else {
-                    failed++;
-                }
-            }
-        } else {
-            if (webhooks->sendDirectJSON(targetIP.c_str(), payload.c_str())) {
-                sent = 1;
-            } else {
-                failed = 1;
-            }
-        }
-        
-        char buf[128];
-        snprintf(buf, sizeof(buf), "{\"status\": \"OK\", \"sent\": %d, \"failed\": %d}", sent, failed);
-        request->send(200, "application/json", buf);
+        if (!WebhookManager::networkReady()) return sendStatus(request, 409, "ERROR", "No network can reach the controllers");
+        const uint8_t queued = webhooks->queueJSON(targetIP.c_str(), payload.c_str());
+        if (!queued) return sendStatus(request, 404, "ERROR", "No matching controller");
+        char buf[64];
+        snprintf(buf, sizeof(buf), "{\"status\":\"OK\",\"queued\":%u}", queued);
+        request->send(202, "application/json", buf);
         led->on(200);
     });
     server.addHandler(webhookSendHandler);
 
-    // Manual webhook triggers (for testing)
-    server.on("/webhooks/trigger/flash", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (!webhooks) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-            return;
-        }
-        
-        if (!webhooks->isEnabled()) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks are disabled\"}");
-            return;
-        }
-        
-        uint8_t hookCount = webhooks->getWebhookCount();
-        if (hookCount == 0) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"No webhooks configured\"}");
-            return;
-        }
-        
-        DEBUG("Triggering flash webhook to %d endpoints\n", hookCount);
-        
-        // Send response before triggering webhooks to avoid blocking
-        request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Flash triggered\"}");
+    // Manual test flash / off for one controller (?ip=) or all of them.
+    auto manualTrigger = [this, sendStatus](AsyncWebServerRequest *request, bool flash) {
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        if (webhooks->getWebhookCount() == 0) return sendStatus(request, 400, "ERROR", "No controllers added");
+        if (!WebhookManager::networkReady()) return sendStatus(request, 409, "ERROR", "No network can reach the controllers");
+        String ip = "all";
+        if (request->hasParam("ip", true)) ip = request->getParam("ip", true)->value();
+        else if (request->hasParam("ip")) ip = request->getParam("ip")->value();
+        const uint8_t queued = flash ? webhooks->triggerFlash(ip.c_str()) : webhooks->triggerOff(ip.c_str());
+        if (!queued) return sendStatus(request, 404, "ERROR", "No matching controller");
+        char buf[64];
+        snprintf(buf, sizeof(buf), "{\"status\":\"OK\",\"message\":\"Sent\",\"queued\":%u}", queued);
+        request->send(200, "application/json", buf);
         led->on(200);
-        
-        // Trigger webhooks after response sent
-        webhooks->triggerFlash();
+    };
+    server.on("/webhooks/trigger/flash", HTTP_POST, [manualTrigger](AsyncWebServerRequest *request) { manualTrigger(request, true); });
+    server.on("/webhooks/trigger/off", HTTP_POST, [manualTrigger](AsyncWebServerRequest *request) { manualTrigger(request, false); });
+
+    // Find devices: hotspot clients and mDNS advertisers. Never during a race.
+    server.on("/api/network/devices/scan", HTTP_POST, [raceBusy, sendStatus](AsyncWebServerRequest *request) {
+        if (raceBusy()) return sendStatus(request, 409, "ERROR", "Searching is paused while a race runs");
+        if (DeviceFinder::state() == FINDER_SCANNING) return sendStatus(request, 202, "OK", "Already searching");
+        if (!DeviceFinder::start()) return sendStatus(request, 503, "ERROR", "Could not start the search");
+        sendStatus(request, 202, "OK", "Searching");
+    });
+
+    server.on("/api/network/devices", HTTP_GET, [this, webhookNetworkJson](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        const FinderState st = DeviceFinder::state();
+        doc["state"] = st == FINDER_SCANNING ? "scanning" : (st == FINDER_DONE ? "done" : "idle");
+        if (st == FINDER_DONE) doc["ageMs"] = millis() - DeviceFinder::finishedAtMs();
+        JsonArray list = doc["devices"].to<JsonArray>();
+        for (uint8_t i = 0; i < DeviceFinder::count(); i++) {
+            const FoundDevice* d = DeviceFinder::at(i);
+            if (!d) continue;
+            JsonObject o = list.add<JsonObject>();
+            o["ip"] = d->ip;
+            if (d->mac[0]) o["mac"] = d->mac;
+            if (d->name[0]) o["name"] = d->name;
+            if (d->service[0]) o["service"] = d->service;
+            o["hotspot"] = (d->sources & FINDER_FROM_HOTSPOT) != 0;
+            o["mdns"] = (d->sources & FINDER_FROM_MDNS) != 0;
+            if (d->web >= 0) o["web"] = d->web == 1;
+            o["added"] = webhooks && webhooks->indexOf(d->ip) >= 0;
+        }
+        webhookNetworkJson(doc["network"].to<JsonObject>());
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
     });
 
     // Rebooting automatically after each upload would restart the device

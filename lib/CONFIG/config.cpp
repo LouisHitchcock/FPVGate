@@ -126,6 +126,7 @@ void Config::load(void) {
         // (they read back as 0xFF), so every migration path fills them.
         if (version >= 10 && version < 24) initC5PilotIdentity();
         if (version >= 10 && version < 25) initV25Fields();
+        if (version >= 10 && version < 26) initV26Fields();
 
         // Migration from version 21 to 22: reinterpret maxHeatTime field from
         // minutes to 30-second blocks. Storage layout unchanged (both uint8_t
@@ -151,6 +152,12 @@ void Config::load(void) {
             modified = true;
             write();
             DEBUG("Migration complete, config preserved\n");
+        }
+        else if (version == 25) {
+            DEBUG("Migrating config from v25 to v26 (per-controller gate LED events and names)\n");
+            conf.version = CONFIG_VERSION | CONFIG_MAGIC;
+            modified = true;
+            write();
         }
         else if (version == 24) {
             DEBUG("Migrating config from v24 to v25 (Ethernet static IP, gateName, lapPrefix, practiceMode)\n");
@@ -554,6 +561,12 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
     config["webhookRaceStart"] = conf.webhookRaceStart;
     config["webhookRaceStop"] = conf.webhookRaceStop;
     config["webhookLap"] = conf.webhookLap;
+    JsonArray webhookEvents = config["webhookEvents"].to<JsonArray>();
+    JsonArray webhookNames = config["webhookNames"].to<JsonArray>();
+    for (uint8_t i = 0; i < conf.webhookCount; i++) {
+        webhookEvents.add(conf.webhookEvents[i]);
+        webhookNames.add(conf.webhookNames[i]);
+    }
     config["name"] = conf.pilotName;
     config["pilotCallsign"] = conf.pilotCallsign;
     config["pilotPhonetic"] = conf.pilotPhonetic;
@@ -889,14 +902,42 @@ void Config::fromJson(JsonObject source) {
             memset(conf.webhookIPs, 0, sizeof(conf.webhookIPs));
             conf.webhookCount = 0;
 
+            // A backup from before v26 has no per-controller events: give
+            // every controller the old gate-wide Race start/stop/Lap choices.
+            const uint8_t legacy = (conf.webhookRaceStart ? WEBHOOK_EV_START : 0) |
+                                   (conf.webhookRaceStop ? WEBHOOK_EV_STOP : 0) |
+                                   (conf.webhookLap ? WEBHOOK_EV_LAP : 0) | WEBHOOK_EV_LEADER;
+            memset(conf.webhookNames, 0, sizeof(conf.webhookNames));
             for (JsonVariant ip : webhookArray) {
                 if (conf.webhookCount < 10) {
                     const char* ipStr = ip.as<const char*>() ? ip.as<const char*>() : "";
                     strlcpy(conf.webhookIPs[conf.webhookCount], ipStr, 16);
+                    conf.webhookEvents[conf.webhookCount] = legacy;
                     conf.webhookCount++;
                 }
             }
             modified = true;
+        }
+    }
+    if (!source["webhookEvents"].isNull()) {
+        uint8_t i = 0;
+        for (JsonVariant v : source["webhookEvents"].as<JsonArray>()) {
+            if (i >= conf.webhookCount) break;
+            const uint8_t ev = (uint8_t)(v.as<unsigned>() & WEBHOOK_EV_ALL);
+            if (conf.webhookEvents[i] != ev) { conf.webhookEvents[i] = ev; modified = true; }
+            i++;
+        }
+    }
+    if (!source["webhookNames"].isNull()) {
+        uint8_t i = 0;
+        for (JsonVariant v : source["webhookNames"].as<JsonArray>()) {
+            if (i >= conf.webhookCount) break;
+            const char* name = v.as<const char*>() ? v.as<const char*>() : "";
+            if (strncmp(conf.webhookNames[i], name, WEBHOOK_NAME_LEN - 1) != 0) {
+                strlcpy(conf.webhookNames[i], name, WEBHOOK_NAME_LEN);
+                modified = true;
+            }
+            i++;
         }
     }
 
@@ -1522,7 +1563,7 @@ void Config::setWebhooksEnabled(uint8_t enabled) {
     }
 }
 
-bool Config::addWebhookIP(const char* ip) {
+bool Config::addWebhookIP(const char* ip, const char* name, uint8_t events) {
     if (conf.webhookCount >= 10) {
         DEBUG("Max webhooks reached\n");
         return false;
@@ -1537,9 +1578,35 @@ bool Config::addWebhookIP(const char* ip) {
     }
     
     strlcpy(conf.webhookIPs[conf.webhookCount], ip, 16);
+    strlcpy(conf.webhookNames[conf.webhookCount], name ? name : "", WEBHOOK_NAME_LEN);
+    conf.webhookEvents[conf.webhookCount] = events & WEBHOOK_EV_ALL;
     conf.webhookCount++;
     modified = true;
     return true;
+}
+
+bool Config::setWebhookMeta(const char* ip, const char* name, int16_t events) {
+    for (uint8_t i = 0; i < conf.webhookCount; i++) {
+        if (strcmp(conf.webhookIPs[i], ip) != 0) continue;
+        if (name && strncmp(conf.webhookNames[i], name, WEBHOOK_NAME_LEN - 1) != 0) {
+            strlcpy(conf.webhookNames[i], name, WEBHOOK_NAME_LEN);
+            modified = true;
+        }
+        if (events >= 0 && conf.webhookEvents[i] != (uint8_t)(events & WEBHOOK_EV_ALL)) {
+            conf.webhookEvents[i] = (uint8_t)(events & WEBHOOK_EV_ALL);
+            modified = true;
+        }
+        return true;
+    }
+    return false;
+}
+
+uint8_t Config::getWebhookEvents(uint8_t index) {
+    return index < conf.webhookCount ? conf.webhookEvents[index] : 0;
+}
+
+const char* Config::getWebhookName(uint8_t index) {
+    return index < conf.webhookCount ? conf.webhookNames[index] : "";
 }
 
 bool Config::removeWebhookIP(const char* ip) {
@@ -1548,9 +1615,13 @@ bool Config::removeWebhookIP(const char* ip) {
             // Shift remaining IPs down
             for (uint8_t j = i; j < conf.webhookCount - 1; j++) {
                 strlcpy(conf.webhookIPs[j], conf.webhookIPs[j + 1], 16);
+                memcpy(conf.webhookNames[j], conf.webhookNames[j + 1], WEBHOOK_NAME_LEN);
+                conf.webhookEvents[j] = conf.webhookEvents[j + 1];
             }
             conf.webhookCount--;
             memset(conf.webhookIPs[conf.webhookCount], 0, 16);  // Clear last entry
+            memset(conf.webhookNames[conf.webhookCount], 0, WEBHOOK_NAME_LEN);
+            conf.webhookEvents[conf.webhookCount] = 0;
             modified = true;
             return true;
         }
@@ -1560,6 +1631,8 @@ bool Config::removeWebhookIP(const char* ip) {
 
 void Config::clearWebhookIPs() {
     memset(conf.webhookIPs, 0, sizeof(conf.webhookIPs));
+    memset(conf.webhookNames, 0, sizeof(conf.webhookNames));
+    memset(conf.webhookEvents, 0, sizeof(conf.webhookEvents));
     conf.webhookCount = 0;
     modified = true;
 }
@@ -1840,6 +1913,17 @@ void Config::initV25Fields() {
     conf.practiceMode = 0;
 }
 
+// v26: each gate LED controller chooses its own race events. Upgraded
+// boards read erased EEPROM there, so start every existing controller on the
+// old gate-wide Race start / stop / Lap switches, plus the leader colour.
+void Config::initV26Fields() {
+    const uint8_t legacy = (conf.webhookRaceStart == 1 ? WEBHOOK_EV_START : 0) |
+                           (conf.webhookRaceStop == 1 ? WEBHOOK_EV_STOP : 0) |
+                           (conf.webhookLap == 1 ? WEBHOOK_EV_LAP : 0) | WEBHOOK_EV_LEADER;
+    for (uint8_t i = 0; i < 10; i++) conf.webhookEvents[i] = i < conf.webhookCount ? legacy : 0;
+    memset(conf.webhookNames, 0, sizeof(conf.webhookNames));
+}
+
 void Config::setC5PilotIdentity(uint8_t pilot, const char* name, const char* phonetic, uint32_t color, bool races) {
     if (pilot >= 8) return;
     timingActive_[pilot] = false;
@@ -1989,6 +2073,7 @@ void Config::setDefaults(void) {
     conf.c5Gain = 30;  // the C5's bench-tested gain; a close quad clips above it
     initC5PilotIdentity();
     initV25Fields();
+    initV26Fields();
     // Novacore filter defaults
     conf.novaFilterKalman = 1;       // Kalman on
     conf.novaFilterMedian = 0;       // Median off
