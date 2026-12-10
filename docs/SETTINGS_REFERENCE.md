@@ -103,7 +103,7 @@ All speech and beeps play in the **browser** that has the race page open.
 
 | Setting | Default | Range / options | Applies to | What it does |
 | --- | --- | --- | --- | --- |
-| **Browser Beep** + **Preview** | Classic | Classic · Soft · High · Low · Double | This browser | Crossing beep sound on this phone or computer. |
+| **Browser Beep** + **Preview** | Classic | Classic · Soft · High · Low · Double · Muted | This browser | Crossing beep sound on this phone or computer. **Muted** silences every browser beep, including Beep Every Lap and Beep for Gate 1, while spoken announcements continue. |
 | **Beep Every Lap** | Off | On / Off | This browser | Adds a beep at each crossing alongside any spoken announcement. |
 | **Beep for Gate 1** | Off | On / Off | This browser | Short beep instead of the spoken Gate 1 call. |
 | **Say Lap Time Too** | Off | On / Off | This browser | For the 2- and 3-lap announcers, also speak each individual lap. |
@@ -246,6 +246,7 @@ switch. Never use the arm switch.
 | **Solid / Fade / Strobe Color** | #DD00A5 / #0080FF / #FFFFFF | Colour picker | Shown for the matching preset. |
 | **Animation Speed** | 5 | 1-20 | Rainbow, pulse and animation speed. |
 | **LED Brightness** | 120 | 0-255 | |
+| **Number of LEDs** | Board default | 1-64 | How many WS2812 LEDs are on the LED pin, for gates with a longer strip than the board's own LEDs. Applies straight away and is saved in config. A blank or out-of-range saved value falls back to the board default. |
 | **Manual LED Control** | Off | On / Off | When on, race events do not change the LEDs. |
 
 ### External controller endpoints (webhooks)
@@ -354,9 +355,9 @@ restores it. A config export is not a backup of races, RSSI traces or events.
 | --- | --- |
 | **Debug Mode** | Live RSSI overlay on the race screen; its ⧉ button opens the RSSI debug window (multi-pilot on a C5). |
 | **Retry SD mount** | Re-mounts the SD card while the gate is idle (after reseating a card). |
-| **Run System Self-Test** | 18 checks, each Pass / Fail / Skip by capability: RX5808, Lap timer, Audio (buzzer), Config, Race history, Web server, OTA, Storage, LittleFS, EEPROM, Wi-Fi, Battery, Track manager, Webhooks, Transport, RGB LED, SD card, USB. With a C5 selected a 19th **C5 identity** check reports the C5 serial, firmware version and board. Writes temporary files: run it between heats. |
+| **Run System Self-Test** | 18 checks, each Pass / Fail / Skip by capability: RX5808, Lap timer, Audio (buzzer), Config, Race history, Web server, OTA, Storage, LittleFS, EEPROM, Wi-Fi, Battery, Track manager, Webhooks, Transport, RGB LED, SD card, USB. With a C5 selected a 19th **C5 identity** check reports the C5 serial, firmware version and board. Writes temporary files: run it between heats. Results appear in a full-width card, three checks per row, with **Copy results** for bug reports. |
 | **Test buzzer** | Sounds the gate buzzer. |
-| **Run C5 Checks** | A few seconds of live checks: connected, *hears the gate* (`hearsS3`, i.e. the S3 TX → C5 RX wire works), firmware version vs the paired 1.3.1, tuning ready, racing slots, RSSI samples, and link errors (sequence gaps, drops, bad records). Run with no race in progress. |
+| **Run C5 Checks** | A few seconds of live checks: connected, *hears the gate* (`hearsS3`, i.e. the S3 TX → C5 RX wire works), firmware version vs the paired 1.3.1, tuning ready, racing slots, RSSI samples, and link errors (sequence gaps, drops, bad records). Run with no race in progress. Results appear in their own full-width card with **Copy results**. |
 | **Save Log to SD Card** / **Download log.txt** | One text file with gate and receiver status, the last crash, latest checks and the log, for bug reports. |
 | **Run SPI Mod Test** | Sweeps Raceband to prove the RX5808 SPI mod: varied RSSI = modded; flat = not modded. |
 | **System Monitor** | Live event stream (Wi-Fi, race events, RSSI changes, webhooks) with Start/Clear/Auto-scroll. |

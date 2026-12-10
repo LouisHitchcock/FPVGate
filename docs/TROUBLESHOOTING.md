@@ -109,6 +109,8 @@ include the `.rssi` trace files; copy the SD card if you need them).
 | C5 Auto-calibrate gives *no suggestion* | Fewer than 3 distinct passes for that pilot: fly more, closer passes. |
 | RX5808 never changes channel | SPI mod missing: run **Diagnostics > Run SPI Mod Test** (flat RSSI = not modded). |
 | Auto-Threshold has no effect | Expected: `autoThresholdEnabled` is stored but not used by the v1.9.1 detector. |
+| One short or false lap in a race | Press **✕** next to it in the race table (C5) to discard it, or use **Discard Selected** in Visual Marshal afterwards. It stops counting but stays on record; **Restore** brings it back. |
+| Event changes say *Saves when the race stops* | Expected: Event edits made during a heat are held in the browser and saved after Stop. Keep that tab open until then. |
 
 Full guide: [Calibration](CALIBRATION_GUIDE.md#field-troubleshooting).
 
@@ -119,6 +121,7 @@ Full guide: [Calibration](CALIBRATION_GUIDE.md#field-troubleshooting).
 | No speech on a phone | Turn on **Voice playback** (Audio & announcer) and press **Test Voice**: iOS needs a tap before audio. Silent switch off, media volume up. |
 | Wrong words before the time | Check **Prefix Before Time** (None / Pilot Name / Channel / Pilot Number) and the **Sample Callout** preview. |
 | Speech stops when the phone locks | Browsers suspend audio in the background; keep the race page in front. |
+| No browser beeps | Check **Browser Beep** is not set to **Muted** (Audio & announcer). |
 | Gate buzzer silent | **Diagnostics > Test buzzer**; check buzzer polarity and pin. Browser Beep Volume does not change the gate buzzer. |
 
 ## Hardware

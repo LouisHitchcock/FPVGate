@@ -5,7 +5,7 @@ in-app updater does both).
 
 ## Set up and run an event
 
-Enable Event Mode under **Configuration > Race & timing > Race workflow**
+Enable Event Mode under **Configuration > User Interface > Race workflow**
 (ESP32-C5 receiver required). The Event tab has three
 pages: Run event, Pilots & setup, and Results.
 
@@ -84,6 +84,33 @@ pilot mapping. Confirmation checks saved race history again. If laps changed,
 the corrected results are shown and require another confirmation. Missing
 history or an incomplete slot mapping blocks confirmation. Revision conflicts
 retain the draft; export it before explicitly reloading from the gate.
+
+## Editing during a race
+
+You can keep working on the event while a heat is flying: add or rename
+pilots, re-seed, change groups and channels, and rearrange upcoming heats,
+including in the Node Editor. The status line reads *Race running: changes
+apply to upcoming heats and save when it stops.*
+
+The gate does not write the event to flash mid-race, because flash writes
+interrupt the C5 receiver's samples. Your edits are held in this browser and
+the save indicator shows *Saves when the race stops*. When the race stops and
+the gate has recorded the result, the browser takes the gate's updated event
+and reapplies your edits on top, so the finished heat's result is kept. If
+your edits added a race whose number the gate has since used, it is
+renumbered.
+
+These stay blocked until the race stops, because they would disturb the heat
+in progress:
+
+- New event, import event and reload from the gate
+- Restart, deleting races and **Race now**
+- Deleting the group that is racing, or a group that already has results
+- Deleting a pilot who is in the running heat
+
+Keep the browser tab that made the edits open until the race stops: held
+edits are lost if that tab is closed or reloaded first. Bracket progression
+still waits for the race to stop.
 
 ## Development checks
 

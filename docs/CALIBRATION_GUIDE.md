@@ -178,13 +178,39 @@ thresholds are wrong.
   optionally `?pilot=0..7`). The gate streams the race's RSSI trace back from
   the SD card in 512-byte chunks, so it is safe on low-RAM boards, and every
   connected browser updates through the `c5RaceSync` event.
-- Delete a false or extra lap from the live race table
-  (`POST /api/c5/deleteLap?pilot=&index=&merge=`). Deleting a middle lap
-  merges its time into the next lap.
+- **Discard** a false or short lap with the **✕** next to it in the live race
+  table (see [Discarding a lap](#discarding-a-lap)).
+- **Double-click** a pilot's name or lap column on the Race screen to open
+  Visual Marshal on the race so far. Move, add or discard crossings, adjust
+  Min Lap, refresh the trace, and **Save Changes** to replace that race's
+  live laps (`POST /api/c5/race/setLaps`).
 - Channels, gain and which pilots race stay **locked** during a race.
 
 Recalculation needs the live RSSI capture on the SD card; without an SD card
 the gate answers *no live RSSI capture available to recalculate*.
+
+### Discarding a lap
+
+New in v1.9.1, and the same idea as RotorHazard's discard: a false or short
+lap is kept on record but stops counting, so you can change your mind later.
+
+- In the live race table, press **✕** next to the lap. It drops out of the lap
+  count and the numbering, and its time folds into the next counted lap. The
+  discarded time stays visible, struck through, under the lap it folded into.
+- Press **Restore** on a discarded line to count it again.
+- Discards made before the race is saved are kept with it. History, the race
+  analysis and Visual Marshal show them as discarded rather than losing them.
+- After the race, discard or restore laps in Visual Marshal or the race
+  editor (see below).
+
+The gate does this with `POST /api/c5/discardLap?pilot=0..7&index=N&discard=1|0`,
+where `index` counts every recorded pass, discarded or not. It answers 409
+when no C5 race is running. `GET /api/c5/race` adds `rawLaps` and `discarded`
+for each pilot once a lap has been discarded.
+
+Discard is available on the ESP32-C5 receiver. Saving the live Visual Marshal
+(**Save Changes** mid-race) writes the counted laps only, so discards made
+before that point become permanent.
 
 ## Visual Marshal feedback loop
 
@@ -199,8 +225,10 @@ improve your thresholds for next time:
 3. Adjust **Enter RSSI**, **Exit RSSI** and **Min Lap (s)**, then press
    **Recalculate Laps** to preview the laps those values would have produced.
    These preview fields do not change the device on their own.
-4. Fix individual crossings (move, add or **Delete Selected Pass**) and
-   **Save Changes** to correct the saved race.
+4. Fix individual crossings (move, add, **Discard Selected** / **Restore
+   Selected**, or **Delete Selected**) and **Save Changes** to correct
+   the saved race. A discarded pass stays on the chart as a dashed grey
+   marker and is saved with the race; a deleted pass is gone.
 5. When the preview looks right, press **Apply to Current Pilot** to save the
    Enter/Exit values to the matching pilot **and channel** in the current C5
    setup. Saved lap results are changed separately (step 4).

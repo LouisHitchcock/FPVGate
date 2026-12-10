@@ -47,8 +47,11 @@ RX5808 capture supports baseline/pass recording, ignored regions and editable
 calculated thresholds. C5 has per-slot live traces, gain, Enter/Exit, pilot
 identity, Race participation and auto-calibration with a preview before saving.
 During a C5 race, Enter/Exit, pilot names and Min Lap Time can be edited live
-(applied in RAM and on the C5, persisted at Stop); laps can be deleted and
-recalculated from the SD RSSI trace with a 512-byte streaming pass. Channels,
+(applied in RAM and on the C5, persisted at Stop); laps can be recalculated
+from the SD RSSI trace with a 512-byte streaming pass, or marshalled live by
+double-clicking a pilot. A false lap is discarded rather than deleted: it stops
+counting and folds into the next lap but stays on record and can be restored,
+like RotorHazard. Discarded passes are saved with the race. Channels,
 gain and race participation stay locked while racing. The stored
 `autoThresholdEnabled`/`autoThresholdOffset` fields are not used by the v1.9.1
 detector.
@@ -100,8 +103,9 @@ C5 v2 captures eight physical slots as peak-held bytes with elapsed timestamps
 at a nominal 20 ms interval. The 45,000-frame cap is about 15 minutes;
 recording can truncate or show gaps without extending detector precision.
 
-The editor can add/remove/move/recalculate crossings per pilot and saves all
-pilots together. Missing/corrupt/legacy remote traces use typed entry.
+The editor can add/remove/move/discard/recalculate crossings per pilot and
+saves all pilots together. Discarded passes are stored beside the counted laps
+(`discardedPasses`, milliseconds from the race start). Missing/corrupt/legacy remote traces use typed entry.
 Race JSON exports do not include binary sidecars; keep SD backups for traces.
 
 ## Audio and LEDs

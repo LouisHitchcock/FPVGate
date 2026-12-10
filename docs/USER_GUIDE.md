@@ -122,9 +122,16 @@ race up from the gate.
 
 **Live editing (C5):** during a race you can adjust a pilot's Enter/Exit, name
 and the Min Lap Time from the Calibration tab, **Recalculate Laps** from the
-SD trace, and delete a false lap from the race table. Changes apply
-immediately and are saved to flash at Stop. Channels stay locked.
+SD trace, and double-click a pilot on the Race screen to open Visual Marshal
+on the race so far. Changes apply immediately and are saved to flash at Stop.
+Channels stay locked.
 See [Live mid-race editing](CALIBRATION_GUIDE.md#live-mid-race-editing-c5).
+
+**Discarding a false lap (C5):** press **✕** next to a lap in the race table.
+The lap stops counting and its time folds into the next lap, but it stays on
+record, struck through, so **Restore** brings it back. Discarded laps are
+saved with the race and shown in History and Visual Marshal. See
+[Discarding a lap](CALIBRATION_GUIDE.md#discarding-a-lap).
 
 **If the save fails** (usually the SD card), a banner offers **Retry Save** or
 **Discard & Reset**. The race stays in RAM until one succeeds; Start and Clear
@@ -153,7 +160,9 @@ Pick a display experience (Guided, Club, Node Editor or Custom) under
 
 The gate records each saved race against its heat and, with automatic
 progression, prepares the next heat. It never starts a race on its own.
-Editing and seeding need the page. Export the event and history before a major
+Editing and seeding need the page. Pilots, seeding, groups and upcoming heats
+can be changed while a heat is running; the changes save when it stops (see
+[Editing during a race](EVENT_DIRECTOR_UI.md#editing-during-a-race)). Export the event and history before a major
 update. See [Event Director](EVENT_DIRECTOR_UI.md) and
 [Event progression](GATE_EVENT_PROGRESSION.md).
 
@@ -173,9 +182,11 @@ multi-pilot result.
 ### Visual Marshal (lap editing)
 
 Open a race and choose **Marshal** (races with an RSSI trace) or **Edit**.
-Select the pilot, then move, add or delete crossings, or adjust Enter/Exit/Min
-Lap and **Recalculate Laps** to preview. **Save Changes** writes every pilot's
-edits. **Apply to Current Pilot** copies the Enter/Exit to the matching pilot
+Select the pilot, then move, add, discard or delete crossings, or adjust
+Enter/Exit/Min Lap and **Recalculate Laps** to preview. A discarded crossing
+stays on the chart, dashed and grey, and is kept with the race; a deleted one
+is removed. The race editor has the same **Discard** / **Restore** per lap.
+**Save Changes** writes every pilot's edits. **Apply to Current Pilot** copies the Enter/Exit to the matching pilot
 and channel in the current C5 setup. Review graphs are ~20 ms peak-held
 samples, so recalculated times can differ slightly from the live ones.
 

@@ -214,7 +214,9 @@ to eight channels, measuring each one about 1000 times a second.
 - Event Mode: roster, groups, race formats, heat order, Elo or lap-time seeding, standings
 - Calibration wizard with ignore regions and editable results; C5 auto-calibrate with preview
 - Practice Mode: instant start, unlimited laps, optional save
-- Live mid-race threshold / min-lap editing, lap deletion and recalculation (C5)
+- Live mid-race threshold / min-lap editing, live Visual Marshal and recalculation (C5)
+- Discard false laps without losing them, RotorHazard style (C5)
+- Edit pilots, seeding and upcoming heats while a heat is running
 
 **Race analysis**
 - Live standings with gaps and fastest-lap highlighting
@@ -328,7 +330,9 @@ Engineering and test reports live in [docs/engineering](docs/engineering/).
 ## What's new in 1.9.1
 
 - **Practice Mode**: instant start with no countdown, lap limit or heat timer; a fixed 63-lap ring buffer per pilot (zero RAM growth) and an optional **Save Practice Session**
-- **Live race editing (C5)**: change Enter/Exit, pilot names and Min Lap Time mid-race, delete false laps, and **Recalculate Laps** from the SD RSSI trace (512-byte streaming, broadcast to every browser)
+- **Lap discard (C5)**: mark a false lap with ✕ and it stops counting but stays on record, struck through, with **Restore** to bring it back. Saved with the race and shown in History and Visual Marshal
+- **Event edits mid-race**: change pilots, seeding and upcoming heats while a heat runs; edits save when it stops
+- **Live race editing (C5)**: change Enter/Exit, pilot names and Min Lap Time mid-race, double-click a pilot to marshal the race so far, and **Recalculate Laps** from the SD RSSI trace (512-byte streaming, broadcast to every browser)
 - **Reworked announcer**: *Prefix Before Time* (None / Pilot Name / Channel "R1" / Pilot Number), *Time Detail*, live **Sample Callout** and **Test Callout**
 - **SD resilience**: one shared SD lock, streaming trace writes, and a **Discard & Reset** escape hatch if a card stalls during save. Use microSD up to 32 GB, FAT32
 - **Ethernet**: Static IP, configurable DHCP fallback timeout (default 45 s) and automatic `192.168.8.1` fallback on the Waveshare S3-ETH
