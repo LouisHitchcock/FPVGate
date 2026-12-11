@@ -2,6 +2,8 @@
 
 ## 1.9.1 (in development)
 
+- Pairs with C5MK 1.3.1, the receiver firmware for this release. Update the C5 to use the C5 serial in self-test, the C5 System Monitor and the link checks. The C5MK AIO uses the `c5mkaio` image; early AIOs and DIY XIAO C5 receivers use `xiaoc5`.
+- Add an FPVScores preview export on the Event tab and a local uploader that builds RotorHazard's FPVScores import. Uploads to FPVScores stay off until FPVScores approves the integration.
 - C5MK AIO self-test reports the C5 serial, firmware version, and board over the existing UART link. The same fields are available to production tools through `/api/selftest`.
 - Gate OTA lists stable releases through the versioned FPVGate firmware API and selects the matching firmware and filesystem for the detected board. The prerelease and local-file update options remain available.
 - Copy the C5 serial from Diagnostics. The OTA confirmation shows the detected board, installed version and selected release, flags downgrades, and checks both stable download sizes before writing.

@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="980" height="931" viewBox="0 0 980 931" role="img" aria-labelledby="t d">
-<title id="t">XIAO ESP32S3 host + ESP32-C5 receiver (C5MK 1.3.0)</title>
+<title id="t">XIAO ESP32S3 host + ESP32-C5 receiver (C5MK 1.3.1)</title>
 <desc id="d">Host side is identical on SeeedXIAOESP32S3, XIAOS3Plus, FPVGateAIO, FPVGateSolo and FPVGateC5MKAIO: S3 D3/GPIO4 = TX, S3 D4/GPIO5 = RX. The C5 side depends on the C5MK image: c5mkaio (C5MK AIO PCB) vs legacy xiaoc5 (DIY XIAO C5).</desc>
 <rect x="1" y="1" width="978" height="929" rx="18" fill="#0f172a" stroke="#334155" stroke-width="2"/>
-<text x="40.0" y="58.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="22" font-weight="700" fill="#f8fafc" text-anchor="start">XIAO ESP32S3 host + ESP32-C5 receiver (C5MK 1.3.0)</text>
+<text x="40.0" y="58.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="22" font-weight="700" fill="#f8fafc" text-anchor="start">XIAO ESP32S3 host + ESP32-C5 receiver (C5MK 1.3.1)</text>
 <text x="40.0" y="82.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#94a3b8" text-anchor="start">Host side is identical on SeeedXIAOESP32S3, XIAOS3Plus, FPVGateAIO, FPVGateSolo and FPVGateC5MKAIO: S3 D3/GPIO4 = TX, S3</text>
 <text x="40.0" y="100.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#94a3b8" text-anchor="start">D4/GPIO5 = RX. The C5 side depends on the C5MK image: c5mkaio (C5MK AIO PCB) vs legacy xiaoc5 (DIY XIAO C5).</text>
 <rect x="40" y="132" width="270" height="590" rx="12" fill="#1e293b" stroke="#475569" stroke-width="1.6"/>
@@ -21,7 +21,7 @@
 <text x="56.0" y="705.5" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">D0 · GPIO1</text>
 <rect x="420" y="166" width="520" height="166" rx="10" fill="#1e293b" stroke="#c084fc" stroke-width="1.6"/>
 <rect x="420" y="166" width="520" height="28" rx="10" fill="#c084fc" fill-opacity="0.22"/>
-<text x="434.0" y="185.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">ESP32-C5 running FPVGate C5MK 1.3.0</text>
+<text x="434.0" y="185.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc" text-anchor="start">ESP32-C5 running FPVGate C5MK 1.3.1</text>
 <text x="584.0" y="211.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11.5" font-weight="700" fill="#c084fc" text-anchor="start">c5mkaio</text>
 <text x="702.7" y="211.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11.5" font-weight="700" fill="#c084fc" text-anchor="start">xiaoc5 (legacy)</text>
 <text x="821.3" y="211.0" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace" font-size="11.5" font-weight="700" fill="#c084fc" text-anchor="start">c5zero</text>
@@ -113,5 +113,5 @@
 <text x="54.0" y="835.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">board name does not match the hardware; the gate refuses mismatched C5 updates.</text>
 <text x="40.0" y="856.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">• D-labels are board-local: XIAO S3 D4 is GPIO5 but XIAO C5 D4 is GPIO23. Cross TX→RX. Power the C5 from 5 V/VUSB, never</text>
 <text x="54.0" y="874.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#e2e8f0" text-anchor="start">the S3's 3V3 pin. Disconnect RX5808 CLK/DATA before fitting a C5 on a XIAO.</text>
-<text x="40.0" y="903.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">Sources: FPVGate v1.9.1 lib/CONFIG/config.h (C5_UART_TX_PIN 4, C5_UART_RX_PIN 5) · C5MK 1.3.0 multipilot/platformio.ini</text>
+<text x="40.0" y="903.0" font-family="-apple-system,'Segoe UI',Helvetica,Arial,sans-serif" font-size="11" font-weight="400" fill="#94a3b8" text-anchor="start">Sources: FPVGate v1.9.1 lib/CONFIG/config.h (C5_UART_TX_PIN 4, C5_UART_RX_PIN 5) · C5MK 1.3.1 multipilot/platformio.ini</text>
 </svg>
