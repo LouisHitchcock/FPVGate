@@ -978,6 +978,7 @@ const RaceEvent = (() => {
         ${renderFormats()}`}
         <div class="ev-actions ev-foot">
           <button class="c5p-btn c5p-small" data-act="export-results-csv"${doc.races.length ? "" : " disabled"} title="Every heat's result, one row per pilot">Results CSV</button>
+          <button class="c5p-btn c5p-small" data-act="export-fpvscores"${doc.races.length ? "" : " disabled"} title="Review confirmed heats and download them for the local FPVScores uploader. The gate sends nothing to FPVScores.">FPVScores preview</button>
           <button class="c5p-btn c5p-small" data-act="export-results-report"${doc.races.length ? "" : " disabled"} title="A page to print or share: leaderboard, groups and every heat">Results report</button>
           <button class="c5p-btn c5p-small" data-act="export-event" title="The whole event as one file: pilots, groups, formats, heat order and results">Export event</button>
           <button class="c5p-btn c5p-small" data-act="import-event" title="Replace this event with one from a file">Import event</button>
@@ -1801,6 +1802,114 @@ const RaceEvent = (() => {
     });
   }
 
+  // FPVScores review export. The gate never contacts FPVScores: this builds a
+  // file for the local uploader (tools/fpvscores_uploader.py) once the director
+  // has reviewed it. Every confirmed heat is joined to its saved race by the
+  // timestamp recorded with the result, and each pilot by the recorded slot.
+  // Positions come from the same row/compare ranking the Event tab shows.
+  let preparingFpvscores = false;
+
+  async function exportFpvscores() {
+    if (preparingFpvscores || !doc?.races.length) return;
+    if (raceRunning || doc.schedule.reviewRaceId) {
+      note = "Stop the race and confirm its results before preparing an FPVScores export.";
+      render();
+      return;
+    }
+    preparingFpvscores = true;
+    const snapshot = JSON.stringify(doc);
+    const event = JSON.parse(snapshot);
+    const eventRevision = revision;
+    try {
+      const pending = new Set(event.races.map(race => race.timestamp));
+      if (pending.size !== event.races.length || [...pending].some(t => !Number.isSafeInteger(t) || t <= 0)) {
+        throw new Error("The event has missing or duplicate saved-race timestamps.");
+      }
+
+      const info = await fetch("/api/v1/info", { cache: "no-store" });
+      if (!info.ok) throw new Error("Could not identify the source gate.");
+      const { gateId } = await info.json();
+      if (!gateId) throw new Error("The source gate did not provide its ID.");
+
+      // Newest first, four per page. One walk, no automatic retry: a busy
+      // history (HTTP 503) is reported and the director tries again.
+      const saved = new Map();
+      let before = Math.max(...pending) + 1;
+      while (pending.size) {
+        const response = await fetch(`/api/v1/race-results?before=${before}`, { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not read Race History. Try again when storage is idle.");
+        const page = await response.json();
+        for (const race of page.races || []) {
+          if (pending.delete(race.timestamp)) saved.set(race.timestamp, race);
+        }
+        if (!page.hasMore || !Number.isSafeInteger(page.nextBefore) || page.nextBefore >= before) break;
+        before = page.nextBefore;
+      }
+      if (pending.size) throw new Error(`${pending.size} event heat(s) are missing from Race History.`);
+
+      const scheduled = sequence(event.schedule.blocks, event);
+      const heats = [...event.races].sort((a, b) => a.timestamp - b.timestamp).map(race => {
+        const runs = saved.get(race.timestamp).runs || [];
+        const group = byId(event.groups, race.groupId);
+        const format = race.format || byId(event.formats, race.formatId);
+        if (!format) throw new Error(`The format for heat ${race.id} is missing.`);
+        if (!race.results.length) throw new Error(`Heat ${race.id} has no pilots.`);
+        let changed = false;
+        const pilots = race.results.map(result => {
+          const pilot = byId(event.pilots, result.pilotId);
+          const matches = runs.filter(run => run.slot != null && run.slot === result.slot);
+          if (!pilot || matches.length !== 1) throw new Error(`Pilot or slot mapping is incomplete for heat ${race.id}.`);
+          const run = matches[0];
+          const laps = run.gate1Ms == null ? [] : [run.gate1Ms, ...(run.lapTimesMs || [])];
+          if (laps.some(ms => !Number.isSafeInteger(ms) || ms < 0)) throw new Error(`Invalid lap times in heat ${race.id}.`);
+          if (JSON.stringify(laps) !== JSON.stringify(result.laps || [])) changed = true;
+          return { ...row(pilot.id, laps, format), slot: result.slot, name: pilot.name || "",
+                   historyCallsign: run.callsign || run.name || "", frequencyMhz: run.frequencyMhz ?? null };
+        }).sort(compare(format.win));
+        if (new Set(pilots.map(p => p.slot)).size !== pilots.length ||
+            new Set(pilots.map(p => p.pilotId)).size !== pilots.length) {
+          throw new Error(`Duplicate slots or pilots in heat ${race.id}.`);
+        }
+        const label = race.step != null && scheduled[race.step] === race.groupId ? `Heat ${race.step + 1}` : `Heat ${race.id}`;
+        return {
+          eventRaceId: race.id, timestamp: race.timestamp, label, step: race.step ?? null,
+          group: group?.name || "", groupId: race.groupId ?? null, changedSinceConfirm: changed,
+          format: { name: format.name || "", win: format.win || "most_laps", maxLaps: format.maxLaps || 0, timeLimitS: format.timeLimitS || 0 },
+          pilots: pilots.map((p, index) => ({
+            position: index + 1, eventPilotId: p.pilotId, slot: p.slot, name: p.name, historyCallsign: p.historyCallsign,
+            frequencyMhz: p.frequencyMhz, lapsMs: p.laps, lapCount: p.lapCount, totalMs: p.total,
+            toTargetMs: p.toTarget, bestLapMs: p.best, best3Ms: p.best3, result: resultText(p, format.win),
+          })),
+        };
+      });
+      if (JSON.stringify(doc) !== snapshot || raceRunning || doc.schedule.reviewRaceId) {
+        throw new Error("The event changed during preparation. Review the latest results and try again.");
+      }
+      const preview = heats.map(heat => `${heat.label} - ${heat.group} - ${heat.format.name}` +
+        (heat.changedSinceConfirm ? " (changed in Race History since confirmation)" : "") + "\n" +
+        heat.pilots.map(p => `  ${p.position}. ${p.name || "?"} (slot ${p.slot + 1}) - ${p.result}`).join("\n")).join("\n\n");
+      if (!confirm(`${event.name || "Event"}\n\n${preview}\n\nDownload these results for the local FPVScores uploader? Nothing is sent from the gate.`)) {
+        note = "FPVScores export cancelled. Nothing was downloaded.";
+        render();
+        return;
+      }
+      const racedIds = new Set(heats.flatMap(heat => heat.pilots.map(p => p.eventPilotId)));
+      download(`${fileStamp()}-fpvscores-review.json`, "application/json", JSON.stringify({
+        format: "fpvgate-fpvscores-review", schemaVersion: 1, gateId, eventName: event.name || "",
+        eventRevision, preparedAt: new Date().toISOString(),
+        pilots: event.pilots.filter(p => racedIds.has(p.id)).map(p => ({ eventPilotId: p.id, name: p.name || "" })),
+        heats,
+      }, null, 2));
+      note = "FPVScores review file downloaded. Map FPVScores pilots and upload it with the local uploader.";
+      render();
+    } catch (error) {
+      note = `FPVScores preview failed. ${error.message}`;
+      render();
+    } finally {
+      preparingFpvscores = false;
+    }
+  }
+
   function exportResultsCsv() {
     const sec = ms => ms == null ? "" : (ms / 1000).toFixed(3);
     const lines = [csvLine(["Event", "Heat", "Group", "Time", "Format", "Position", "Pilot", "Result", "Laps", "Total (s)", "Best lap (s)", `Best ${CONSECUTIVE} (s)`, "Lap times (s)"])];
@@ -1990,6 +2099,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
         if (!saving) load({ force: true });
         return;
       case "import-event": importEvent(); return;
+      case "export-fpvscores": exportFpvscores(); return;
       case "export-results-csv": exportResultsCsv(); return;
       case "export-results-report": exportResultsReport(); return;
       case "restart":
