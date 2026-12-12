@@ -14,6 +14,7 @@
 **[Web flasher](https://fpvgate.xyz/flasher.html)** ·
 **[Shop](https://fpvgate.xyz/shop.html)** ·
 **[Docs](#documentation)** ·
+**[Contribute](#contribute)** ·
 **[FAQ](#faq)**
 
 FPVGate is affordable, scalable FPV race timing, from solo practice to 8-pilot
@@ -305,10 +306,7 @@ RotorHazard integration.
 
 For test evidence and its limits, see the
 [post-soak investigation](docs/RH_POST_SOAK_INVESTIGATION.md).
-C5 race completion/saving runs on the gate. Unreleased alpha source adds
-[gate-managed Event results and next-heat loading](docs/GATE_EVENT_PROGRESSION.md);
-published Alpha 5 images still require a page for Event progression. Speech
-continues to need an open browser page. Physical qualification remains open.
+C5 race completion and saving run on the gate. See the [Event progression guide](docs/GATE_EVENT_PROGRESSION.md) for the current source and the release notes for your installed image. Speech requires an open browser page.
 
 ## What's new in 1.9.0
 
@@ -321,11 +319,16 @@ continues to need an open browser page. Physical qualification remains open.
 
 The [changelog](CHANGELOG.md) covers every release.
 
+## Contribute
+
+External pull requests are welcome. Help improve the embedded web UI, add tests, clarify the guides or test a firmware change on your board. Start with the [contribution guide](CONTRIBUTING.md), [development setup](docs/DEVELOPMENT.md) and [architecture](docs/ARCHITECTURE.md).
+
+Browse [good first issues](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), [help wanted](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and the [development roadmap](ROADMAP.md). Use [Discord](https://discord.gg/XwammuWCCj) for informal help or tester coordination. The [C5MK firmware repository](https://github.com/LouisHitchcock/FPVGateC5MK) handles receiver development.
+
 ## Community
 
 - **Chat and help:** [Discord](https://discord.gg/XwammuWCCj)
 - **Bugs and feature requests:** [GitHub Issues](https://github.com/LouisHitchcock/FPVGate/issues)
-- **Questions and ideas:** [GitHub Discussions](https://github.com/LouisHitchcock/FPVGate/discussions)
 - **Support development:** [Ko-fi](https://ko-fi.com/louishitchcock), or
   [buy a gate](https://fpvgate.xyz/shop.html)
 

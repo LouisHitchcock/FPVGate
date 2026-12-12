@@ -1,8 +1,6 @@
-# FPVGate alpha documentation
+# FPVGate documentation
 
-Current source branch: `V1.9.0`. Normal build label:
-`1.9.0-Alpha-6`. These guides describe the checked-in implementation,
-not a declaration that every feature/board has been physically qualified.
+Start from public GitHub `main` for development. Consult the release notes and qualification records for hardware validation of a particular image.
 
 ## Start here
 
@@ -42,6 +40,8 @@ not a declaration that every feature/board has been physically qualified.
 
 ## Development and testing
 
+- [Contributing](../CONTRIBUTING.md)
+- [Architecture](ARCHITECTURE.md)
 - [Development](DEVELOPMENT.md)
 - [Release process](RELEASE_PROCESS.md)
 - [Tools](../tools/README.md)

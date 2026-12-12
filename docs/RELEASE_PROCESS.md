@@ -1,15 +1,12 @@
-# FPVGate alpha release process
+# FPVGate release process
 
-This guide reflects `tools/package_release.py` and the checked-in
-`manual-release-build.yml`. A documentation/source commit does not change
-already published binaries.
+[Manual Release Build](../.github/workflows/manual-release-build.yml) builds downloadable release candidates. [Publish stable firmware to R2](../.github/workflows/publish-firmware-r2.yml) is the separate publication path. A documentation or source commit does not change already published binaries.
 
 ## Version and source
 
-The working branch is `V1.9.0`. Set `lib/VERSION/version.h`:
+For release preparation, set `lib/VERSION/version.h`:
 `FPVGATE_VERSION` is the base version and `FPVGATE_VERSION_STAGE` the suffix.
-The normal current label is `1.9.0-alpha-5`. Keep a nonempty alpha stage for
-pre-releases; only a final release uses an empty stage.
+Keep a non-empty stage for pre-releases. Use an empty stage for a final release.
 `FPVGateC5MKAIO_EMAProbe` overrides the stage and is never a shipping target.
 
 Record the exact production source commit, board set and hashes when building.
@@ -30,15 +27,13 @@ move an existing public tag as a routine publishing step.
 Keep this table, `BOARDS` in the packaging script, and the manual workflow's
 matrix in agreement. Retained custom targets are outside this six-board scope.
 
-## What the workflow actually does
+## Manual Release Build
 
-The checked-in workflow runs only on **workflow_dispatch**. Pushing a tag
-does not trigger it. It builds the six environments and uploads per-board
+The manual workflow uses **workflow_dispatch**. It builds the six environments and uploads per-board
 Actions artifacts plus a combined ZIP (90-day retention). It does not create
 a GitHub Release, commit binaries, move tags or publish the website.
 
-Unreleased source makes filesystem builds mandatory and uses the canonical
-packaging script, including the built bootloader, partition-derived filesystem
+The workflow builds the filesystems and uses the canonical packaging script, including the built bootloader, partition-derived filesystem
 offset and `boot_app0.bin`. Missing images/offsets fail the job; invalid version
 tags are rejected. PlatformIO Core is pinned to the locally tested 6.1.18.
 The matrix caches packages, not stale `.pio` build outputs. Each board artifact
@@ -46,8 +41,10 @@ contains all three layouts, a boot selector and board-specific instructions.
 `SHA256SUMS` covers the delivered files; verify it before flashing/publication.
 The aggregate ZIP retains per-board artifact directories (and their own board
 lists); it is not an automatically published release directory. Treat artifacts
-as unqualified build outputs until the hardware checklist passes. The changed
-workflow still needs an actual Actions run after it is pushed.
+as unqualified build outputs until the hardware checklist passes. The workflow log
+and checksums record build evidence. Record device qualification separately.
+
+The separate R2 workflow validates stable tags and their GitHub `main` ancestry, builds and verifies all six board packages, then publishes immutable objects and the release manifest in a tag-only job. Its pilot branch builds and verifies without publishing. Keep these release steps separate from contributor checks.
 
 ## Build and package
 

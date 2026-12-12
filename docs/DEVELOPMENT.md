@@ -1,8 +1,6 @@
 # FPVGate development guide
 
-For the `V1.9.0` branch. The normal build label is
-`1.9.0-alpha-5`; `FPVGateC5MKAIO_EMAProbe` is a diagnostic variant.
-Version strings come from `lib/VERSION/version.h`, not `platformio.ini`.
+For public development on GitHub `main`. Version strings come from [version.h](../lib/VERSION/version.h). Check your commit and target when reporting a build.
 
 ## Development setup
 
@@ -13,9 +11,9 @@ The PowerShell native script calls `g++` directly; the Jest config test also
 supports `CXX`.
 
 ```sh
-git clone --branch V1.9.0 https://github.com/LouisHitchcock/FPVGate.git
+git clone https://github.com/LouisHitchcock/FPVGate.git
 cd FPVGate
-python -m pip install platformio
+python -m pip install platformio==6.1.18
 npm install --prefix tests
 ```
 
@@ -41,7 +39,7 @@ Select the environment explicitly:
 | `LilyGOTEnergyS3` | Retained custom target, 8 MB layout |
 | `WaveshareESP32S3LCD2` | Retained LCD target, pioarduino, 8 MB layout on 16 MB flash |
 | `XIAOS3Plus` | Retained 16 MB custom target |
-| `FPVGateC5MKAIO_EMAProbe` | Bench isolation only, inherited C5MK AIO environment |
+| `FPVGateC5MKAIO_EMAProbe`, `FPVGateC5MKAIO_UARTTrace`, `FPVGateC5MKAIO_UARTTraceHigh`, `FPVGateC5MKAIO_C5MK130RC` | C5MK AIO diagnostic variants |
 
 Only the first six are packaged by `tools/package_release.py` and the manual
 CI matrix. `FPVGateLCDAIO.ini` is not included in `extra_configs`.
@@ -64,8 +62,7 @@ the `pio` shim is unavailable in the active Python environment.
 
 Build both firmware and filesystem. `scripts/gzip_assets.py` compresses a staged
 copy of `data/` inside the build directory; edit uncompressed source assets.
-`scripts/patch_async_event_source.py` applies the disconnect-race fix to the
-downloaded web-server library. Do not hand-edit the PlatformIO dependency cache
+The active [SSE patch hook](../scripts/patch_async_sse_modern.py) applies the cross-task fixes to the downloaded web-server library. Do not hand-edit the PlatformIO dependency cache
 as the permanent fix.
 
 Uploading LittleFS replaces the partition. Back up SD/flash history and traces
@@ -123,6 +120,8 @@ loads the next group. Keep its lease, revision and journal boundaries intact;
 see [Event progression](GATE_EVENT_PROGRESSION.md). Never mirror a gate-owned
 Event result into a second browser-side record.
 
+If the app or filesystem exceeds its partition, check the selected board, partition CSV and staged asset sizes. Use the [hardware recovery guide](GETTING_STARTED.md#upgrades-and-recovery) when a previously installed layout differs.
+
 The raw board definitions expose unresolved custom-target pin conflicts.
 Do not silently change an established wiring diagram by changing code during
 a documentation pass; qualify any proposed hardware change separately.
@@ -133,6 +132,8 @@ Edit the source in `data/`, run focused tests, build/upload LittleFS and reload
 the browser. A simple static HTTP server can preview layout, but cannot supply
 the device API, SSE or storage. Use fixtures for isolated page tests; a preview
 alone does not validate timing or race persistence.
+
+Run `node tools/preview_event_director.cjs` from the root and open `http://127.0.0.1:8099/` to exercise the Event Director against an in-memory demo. It uses the production Event scripts and provides a limited HTTP fixture. To inspect the full page layout, run `python -m http.server --bind 127.0.0.1 --directory data 8000` and open `http://127.0.0.1:8000/`. Use the fixtures or the device for interactions that require HTTP APIs or SSE.
 
 New visible strings should use locale keys. Add English and the other locale
 entries or verify fallback behavior. Keep UI and firmware config units aligned:
