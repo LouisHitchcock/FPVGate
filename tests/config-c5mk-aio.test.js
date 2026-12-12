@@ -47,10 +47,12 @@ struct portMUX_TYPE {};
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 ${header}
-static size_t strlcpy(char* dst, const char* src, size_t n) {
+static size_t testStrlcpy(char* dst, const char* src, size_t n) {
     size_t len = strlen(src); if (n) { size_t k = std::min(len, n - 1); memcpy(dst, src, k); dst[k] = 0; } return len;
 }
 struct Eeprom { laptimer_config_t image{}; void get(int, laptimer_config_t& out) { out = image; } } EEPROM;
+// Bind extracted firmware code to the fixture without shadowing host libc.
+#define strlcpy testStrlcpy
 ${helpers}
 ${method('void Config::initC5PilotIdentity()')}
 ${method('void Config::initV25Fields()')}
@@ -72,6 +74,7 @@ ${method('void Config::setExitRssi')}
 ${method('void Config::readC5TimingProfiles')}
 ${method('void Config::applyTimingBatch')}
 ${method('void Config::applyTimingSlot')}
+#undef strlcpy
 bool Config::write() { EEPROM.image = conf; modified = false; return true; }
 bool Config::loadFromSD() { return false; }
 int main() {

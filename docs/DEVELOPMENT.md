@@ -142,6 +142,8 @@ Browser audio requires a gesture and may use OS voices even with SD packs.
 
 ## Testing
 
+The release-targeted contributor checks exercise the production C5MK AIO build, clock-mapped slots, lap discard, and offline FPVScores export and uploader behaviour. See [release validation](RELEASE_PROCESS.md#contributor-ci-and-release-validation) for the Cloudflare manifest and delivery checks.
+
 From the repository root:
 
 ```sh

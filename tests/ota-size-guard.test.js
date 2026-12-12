@@ -85,3 +85,34 @@ describe("firmware update size guard", () => {
     expect(build(null)(file(9999999), file(9999999))).toEqual([]);
   });
 });
+
+
+describe("Cloudflare stable OTA selection", () => {
+  function resolve(board, release) {
+    const source = ["otaVersionParts", "otaVersionAtLeast", "otaBuildUrls"].map(extract).join("\n");
+    const build = new Function(
+      "otaDeviceInfo", "OTA_MODERN_LAYOUT_FROM", "OTA_SITE", source + "\nreturn otaBuildUrls;"
+    );
+    return build({ board }, "v1.7.3", "https://fpvgate.xyz")(release);
+  }
+
+  const prefix = "https://api.fpvgate.xyz/dl/v1.9.1/fpvgatec5mkaio/";
+  const firmware = { file: "firmware.bin", url: prefix + "firmware.bin", size: 1497401 };
+  const filesystem = { file: "littlefs.bin", url: prefix + "littlefs.bin", size: 4063232 };
+  const stable = parts => ({ tag: "v1.9.1", boards: { fpvgatec5mkaio: { parts } } });
+
+  test("uses the detected board's matched application and filesystem", () => {
+    expect(resolve("FPVGateC5MKAIO", stable([firmware, filesystem]))).toEqual({
+      firmware: firmware.url + "?src=gate-ota",
+      filesystem: filesystem.url + "?src=gate-ota",
+      firmwareSize: firmware.size,
+      filesystemSize: filesystem.size,
+    });
+  });
+
+  test("offers no download for the wrong board, an incomplete pair or an invalid size", () => {
+    expect(resolve("ESP32S3", stable([firmware, filesystem]))).toBeNull();
+    expect(resolve("FPVGateC5MKAIO", stable([firmware]))).toBeNull();
+    expect(resolve("FPVGateC5MKAIO", stable([firmware, { ...filesystem, size: 0 }]))).toBeNull();
+  });
+});
