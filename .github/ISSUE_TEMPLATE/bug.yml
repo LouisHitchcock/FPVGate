@@ -1,0 +1,34 @@
+name: "Bug or regression"
+description: "Report incorrect behaviour, a regression or a compatibility problem."
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Use this repository for FPVGate’s S3 firmware, embedded web UI and race system. For receiver firmware or the C5MK browser tools, see [FPVGateC5MK](https://github.com/LouisHitchcock/FPVGateC5MK/issues). For a shared link issue, include both versions and the transport. Remove credentials and identifying details from attachments.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "What happened and how can we reproduce it?"
+      description: "Describe the steps, what you expected and what happened. For intermittent problems, mention how often it occurs."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "Version or commit"
+      description: "Include both S3 and C5 firmware versions for a report involving the UART link, if known."
+  - type: textarea
+    id: setup
+    attributes:
+      label: "Board and setup"
+      description: "Board or build target, receiver, SD and other connected peripherals. Include OS, browser or network mode if relevant."
+  - type: input
+    id: last-working
+    attributes:
+      label: "Last working version"
+      description: "For a regression, include the last working firmware, commit or app version if known."
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Logs, screenshots or measurements"
+      description: "Attach relevant output. For performance reports, include a baseline and how you measured the change."
