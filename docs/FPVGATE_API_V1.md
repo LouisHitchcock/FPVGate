@@ -107,8 +107,10 @@ rows. Resume with the last row's sequence, computed from `seq` and `seqStep`.
 Pass replay is independent of RSSI replay.
 
 Send `set_nodes` with a `nodes` array containing one entry per receiver
-slot. Each can specify `slot` (defaults to array index), `freqMhz`,
-`enabled`, `enter` and `exit`. `enabled:false` or frequency zero parks a slot.
+slot (`nodesMax` entries). Each can specify `slot` (defaults to array index),
+`freqMhz` (or `frequencyMhz`), `enabled`, `enter`, `exit`, `name`, `phonetic`,
+`color` (`#RRGGBB`) and `racing` — the same slot fields as `POST /api/v1/slots`.
+`enabled:false` or frequency zero parks a slot.
 Top-level `gain` sets C5 gain. Settings are volatile unless `persist:true`.
 The acknowledgement includes `ok` and an HTTP-style `status`. When present,
 `id` is echoed on command acknowledgements. Antenna and dBm are unavailable.
@@ -119,7 +121,7 @@ readings outside the crossing.
 Hello and info include the stable MAC-derived `uid` and the gate's display
 name (`gateName`: the custom **Gate Name** if set, otherwise `FPVGate N`). On the local subnet send UDP payload `FPVGATE_DISCOVER_V1` to port
 39491. The gate unicasts a JSON reply with `uid`, `gateId`, `gateName`,
-`bootId`, `httpPort` and `wsPath`. Use the source address of the reply.
+`bootId`, `version`, `board`, `nodesMax`, `rawMax`, `httpPort` and `wsPath`. Use the source address of the reply.
 
 `{"cmd":"health"}` returns C5 connection and firmware status, scan-record
 rate, Ethernet link, Wi-Fi station RSSI, battery millivolts, heap and uptime.
@@ -129,7 +131,10 @@ or null when no scan is active.
 `identify` with boolean `on` toggles local LED pulses and short buzzer chirps.
 Identify expires after 15 seconds. `race_state` accepts `countdown`, `running`,
 `finished` and `idle` to cue supported local hardware. `lap_fx` flashes the
-lap LEDs and accepts an optional `lapMs` for audio. These commands acknowledge
+lap LEDs and accepts optional `lapMs` (for audio), `slot` (0 to `nodesMax - 1`)
+and `color` (`#RRGGBB`). When `color` is provided it overrides the flash colour;
+otherwise if `slot` is provided the pilot's configured slot colour is used
+(falling back to white when unset). These commands acknowledge
 queue acceptance and leave lap counts and saved results under the race
 controller's control. A timing client or WLED bridge can opt in to the `effect` subscription to
 receive accepted identify, race and lap cue requests.

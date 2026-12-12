@@ -61,7 +61,7 @@ class RgbLed {
     void setStatus(rgb_status_e status);
     void startCountdown();  // Start 3-2-1 countdown (deprecated, now just flashes green)
     void flashGreen();      // Flash green once for race start
-    void flashLap();        // Flash white for lap detection
+    void flashLap(CRGB color = CRGB::White);  // Flash white (or pilot color) for lap detection
     void flashReset();      // Flash red 3 times for race reset
     void off();
     

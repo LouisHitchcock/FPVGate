@@ -44,6 +44,10 @@ if (process.argv.includes('--slaprf')) {
       udp.send('FPVGATE_DISCOVER_V1', 39491, base.hostname);
     });
     assert.equal(reply.uid, info.uid);
+    assert.equal(reply.version, info.version);
+    assert.equal(reply.board, info.board);
+    assert.equal(reply.nodesMax, info.radio.nodesMax);
+    assert.equal(reply.rawMax, info.radio.rawMax);
     assert.equal(reply.wsPath, '/api/v1/ws');
   } finally { udp.close(); }
 }
@@ -119,7 +123,8 @@ try {
     assert.ok(frames.some(row => row.type === 'rssiBatch' && row.replay && row.seq === batch.seq));
     ws.send(JSON.stringify({cmd:'subscribe', sampleHz:0}));
     ws.send(JSON.stringify({cmd:'set_nodes', nodes:info.slots.map(s => ({
-      slot:s.slot, freqMhz:s.frequencyMhz, enabled:s.frequencyMhz !== 0
+      slot:s.slot, freqMhz:s.frequencyMhz, enabled:s.frequencyMhz !== 0,
+      name:s.name, phonetic:s.phonetic, color:s.color, racing:s.racing
     }))}));
     assert.equal((await frame('set_nodes')).ok, true);
     assert.deepEqual(await savedProfile(), saved);
@@ -127,6 +132,12 @@ try {
       if (frames[i].type === 'slot') frames.splice(i,1);
     ws.send(JSON.stringify({cmd:'identify', on:false}));
     assert.equal((await frame('identify')).ok, true);
+    ws.send(JSON.stringify({cmd:'lap_fx', slot:0, color:'#0080FF'}));
+    assert.equal((await frame('lap_fx')).ok, true);
+    ws.send(JSON.stringify({cmd:'lap_fx', slot:99}));
+    assert.equal((await frame('lap_fx')).ok, false);
+    ws.send(JSON.stringify({cmd:'lap_fx', color:'blue'}));
+    assert.equal((await frame('lap_fx')).ok, false);
   }
   const rssi = await frame('rssi');
   assert.equal(rssi.raw.length, info.radio.nodesMax);

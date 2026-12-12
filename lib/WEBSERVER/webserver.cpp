@@ -628,7 +628,12 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
 
 namespace {
 enum class ApiEffect : uint8_t { IdentifyOn, IdentifyOff, Countdown, Start, Stop, Clear, Lap };
-struct ApiEffectRequest { ApiEffect effect; uint32_t lapMs; };
+struct ApiEffectRequest {
+    ApiEffect effect;
+    bool hasColor;
+    uint32_t lapMs;
+    uint32_t color;
+};
 }
 
 bool Webserver::queueApiEffect(const char* command, JsonVariantConst args) {
@@ -638,6 +643,27 @@ bool Webserver::queueApiEffect(const char* command, JsonVariantConst args) {
         request.effect = args["on"].as<bool>() ? ApiEffect::IdentifyOn : ApiEffect::IdentifyOff;
     } else if (strcmp(command, "lap_fx") == 0) {
         if (args["lapMs"].is<JsonVariantConst>() && !args["lapMs"].is<uint32_t>()) return false;
+        const int maxNodes = (conf && conf->getReceiverRadio() == 2) ? 8 : 1;
+        int slot = -1;
+        if (args["slot"].is<JsonVariantConst>()) {
+            if (!args["slot"].is<uint8_t>() || args["slot"].as<int>() >= maxNodes) return false;
+            slot = args["slot"].as<int>();
+        }
+        if (args["color"].is<JsonVariantConst>()) {
+            const char* color = args["color"].as<const char*>();
+            if (!color || color[0] != '#' || strlen(color) != 7 ||
+                strspn(color + 1, "0123456789abcdefABCDEF") != 6) {
+                return false;
+            }
+            request.color = strtoul(color + 1, nullptr, 16);
+            request.hasColor = true;
+        } else if (slot >= 0 && conf) {
+            const uint32_t slotColor = conf->timingSlot(slot).color;
+            if (slotColor) {
+                request.color = slotColor;
+                request.hasColor = true;
+            }
+        }
         request.effect = ApiEffect::Lap;
         request.lapMs = args["lapMs"] | 0u;
     } else {
@@ -691,7 +717,12 @@ void Webserver::serviceApiEffects(uint32_t now) {
         case ApiEffect::Lap:
             if (led) led->on(150);
 #ifdef HAS_RGB_LED
-            if (g_rgbLed) g_rgbLed->flashLap();
+            if (g_rgbLed) {
+                const CRGB flash = request.hasColor
+                    ? CRGB((request.color >> 16) & 0xFF, (request.color >> 8) & 0xFF, request.color & 0xFF)
+                    : CRGB::White;
+                g_rgbLed->flashLap(flash);
+            }
 #endif
 #ifdef HAS_I2S_AUDIO
             if (g_audioAnnouncer && request.lapMs) g_audioAnnouncer->announceLap(request.lapMs);

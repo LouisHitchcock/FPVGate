@@ -160,18 +160,18 @@ void RgbLed::flashGreen() {
     DEBUG("RGB LED: Race start flash, will disable for 3s then resume at 50%% brightness\n");
 }
 
-void RgbLed::flashLap() {
+void RgbLed::flashLap(CRGB color) {
     saveCurrentState();  // Save current state before event
     
     // Save current brightness and set to maximum for bright flash
     uint8_t currentBrightness = FastLED.getBrightness();
-    FastLED.setBrightness(255); // Full brightness for bright white flash
+    FastLED.setBrightness(255); // Full brightness for bright lap flash
     
     isFlashing = true;
     flashStartMs = millis();
     flashDuration = FLASH_DURATION_MS;
     flashesRemaining = 0; // Single flash
-    flashColor = CRGB::White;
+    flashColor = color;
     currentMode = RGB_SOLID;
     for (int i = 0; i < activeLedCount; i++) {
         leds[i] = flashColor;
@@ -180,7 +180,7 @@ void RgbLed::flashLap() {
     
     // Schedule brightness restore after flash
     // Note: brightness will be restored in restoreSavedState() based on inRace flag
-    DEBUG("RGB LED: Bright white lap flash at full brightness\n");
+    DEBUG("RGB LED: Lap flash #%02X%02X%02X at full brightness\n", color.r, color.g, color.b);
 }
 
 void RgbLed::flashReset() {

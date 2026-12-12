@@ -414,9 +414,13 @@ void socketEvent(AsyncWebSocket *, AsyncWebSocketClient *client, AwsEventType ty
                 event["gateUs"] = esp_timer_get_time();
                 if (strcmp(op, "identify") == 0)
                     event["on"] = cmd["on"];
-                else if (strcmp(op, "lap_fx") == 0)
+                else if (strcmp(op, "lap_fx") == 0) {
                     event["lapMs"] = cmd["lapMs"];
-                else
+                    if (cmd["slot"].is<JsonVariant>())
+                        event["slot"] = cmd["slot"];
+                    if (cmd["color"].is<JsonVariant>())
+                        event["color"] = cmd["color"];
+                } else
                     event["state"] = cmd["state"];
                 publish(EFFECT, event);
             }
@@ -625,6 +629,10 @@ void discover(uint32_t now) {
     JsonDocument doc(&jsonAllocator);
     identity(doc);
     doc["bootId"] = boot;
+    doc["version"] = FPVGATE_VERSION_STRING();
+    doc["board"] = FPVGATE_BOARD_ID;
+    doc["nodesMax"] = nodes();
+    doc["rawMax"] = nodes() == 8 ? 1023 : 255;
     doc["wsPath"] = "/api/v1/ws";
     doc["httpPort"] = 80;
     const auto payload = encode(doc);
