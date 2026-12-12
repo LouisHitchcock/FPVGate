@@ -41,16 +41,20 @@ using std::min; using std::max;
 class JsonObject {}; class JsonDocument {}; class AsyncResponseStream {};
 using SemaphoreHandle_t = void*;
 ${header}
-static size_t strlcpy(char* dst, const char* src, size_t n) {
+static size_t testStrlcpy(char* dst, const char* src, size_t n) {
     size_t len = strlen(src); if (n) { size_t k = std::min(len, n - 1); memcpy(dst, src, k); dst[k] = 0; } return len;
 }
 struct Eeprom { laptimer_config_t image{}; void get(int, laptimer_config_t& out) { out = image; } } EEPROM;
+// Newer host libc versions provide strlcpy. Bind the extracted firmware code
+// to the fixture implementation without redeclaring the host function.
+#define strlcpy testStrlcpy
 ${helpers}
 ${method('void Config::initC5PilotIdentity()')}
 ${method('void Config::setDefaults(void)')}
 ${method('void Config::load(void)')}
 ${method('uint8_t Config::getReceiverRadio()')}
 ${method('void Config::setReceiverRadio(uint8_t radio)')}
+#undef strlcpy
 bool Config::write() { EEPROM.image = conf; modified = false; return true; }
 bool Config::loadFromSD() { return false; }
 int main() {
