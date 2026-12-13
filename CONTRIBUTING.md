@@ -32,6 +32,13 @@ python -m platformio run -e ESP32S3 -t buildfs
 
 Use the environment that matches your connected board for [flashing and serial monitoring](docs/DEVELOPMENT.md#building-from-source). Build application and LittleFS images from the same checkout. Edit the uncompressed files in `data/`. See [architecture](docs/ARCHITECTURE.md) and [repository layout](docs/REPOSITORY_LAYOUT.md) for the firmware modules, assets and tests.
 
+## Code style, comments and documentation
+
+- **Match nearby style:** Follow the conventions of the file you are editing and respect `.editorconfig`. Do not reformat untouched lines in a functional pull request.
+- **Comments explain why, not what:** Add concise comments to explain why non-obvious code exists (hardware quirks, timing or ISR invariants, clock-domain assumptions, lock ordering, EEPROM or protocol compatibility). Avoid narrating obvious code or leaving commented-out dead code.
+- **Plain, clean prose:** Do not use emojis or em dashes in code, comments or documentation. Use British English in newly written documentation.
+- **Keep docs in sync:** Update the relevant guide and test fixtures in the same pull request when changing behaviour, HTTP/SSE/WebSocket routes, UART framing, build targets or user-facing UI. Link to existing guides rather than duplicating command lists.
+
 ## Validate and submit
 
 1. Follow the style of nearby source and keep the change scoped. Update the current guide or contract if behaviour changes. Use locale keys for new user-visible text and verify fallback behaviour.
