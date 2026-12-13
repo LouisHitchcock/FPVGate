@@ -66,13 +66,46 @@ jobs:
         run: python -m platformio run -e "$BUILD_BOARD"
       - name: Build matching filesystem
         run: python -m platformio run -e "$BUILD_BOARD" -t buildfs
-      - name: Report image sizes
+      - name: Package experimental PR firmware artefact and report sizes
         shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          SHORT_SHA="${HEAD_SHA:0:8}"
+          STAGE="pr-artifact/${BUILD_BOARD}"
+          mkdir -p "$STAGE"
+          cp ".pio/build/$BUILD_BOARD/firmware.bin" "$STAGE/firmware.bin"
+          cp ".pio/build/$BUILD_BOARD/littlefs.bin" "$STAGE/littlefs.bin"
+          (
+            cd "$STAGE"
+            sha256sum firmware.bin littlefs.bin > SHA256SUMS.txt
+          )
+          cat > "$STAGE/BUILD_INFO.txt" <<EOF
+          EXPERIMENTAL PULL REQUEST FIRMWARE - NOT AN OFFICIAL RELEASE
+          Repository: ${GITHUB_REPOSITORY}
+          Pull Request: #${PR_NUMBER}
+          Board: ${BUILD_BOARD}
+          Commit: ${HEAD_SHA}
+          Built (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          Use for bench testing this pull request only. Keep a known-good official
+          release image available for recovery before flashing.
+          EOF
           {
-            printf '### %s images\n\n' "$BUILD_BOARD"
-            printf '| Image | Bytes |\n| --- | ---: |\n'
+            printf '### %s experimental PR images (`%s`)\n\n' "$BUILD_BOARD" "$SHORT_SHA"
+            printf '> **Experimental pull request build — not an official release.** For testing PR #%s only.\n\n' "$PR_NUMBER"
+            printf '| Image | Bytes | SHA-256 |\n| --- | ---: | --- |\n'
             for image in firmware.bin littlefs.bin; do
-              printf '| %s | %s |\n' "$image" "$(wc -c < ".pio/build/$BUILD_BOARD/$image")"
+              bytes="$(wc -c < "$STAGE/$image")"
+              digest="$(sha256sum "$STAGE/$image" | awk '{print $1}')"
+              printf '| `%s` | %s | `%s` |\n' "$image" "$bytes" "$digest"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload experimental PR firmware artefact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: experimental-pr-${{ github.event.pull_request.number }}-${{ matrix.board }}
+          path: pr-artifact/${{ matrix.board }}
+          retention-days: 7
+          if-no-files-found: error
