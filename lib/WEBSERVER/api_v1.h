@@ -14,6 +14,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *timer, C5MultiPilot
            Storage *storage, EffectHandler effects);
 void update();
 bool linked();
-void pass(const C5Pass &event);
+// Returns the pass's sequence number, for /api/v1/passes?since=.
+uint32_t pass(const C5Pass &event);
 void race(const char *state);
 } // namespace ApiV1

@@ -841,13 +841,14 @@ int slotUpdate(JsonVariant body, int single) {
 } // namespace
 
 bool linked() { return rhLinkCurrent(millis(), leaseMs.load(), 15000); }
-void pass(const C5Pass &p) {
+uint32_t pass(const C5Pass &p) {
     Lock lock(mutex);
     Record record{p, expand(p.crossingUs, esp_timer_get_time()), ++latest, uint8_t(nodes() == 8 ? 4 : 1)};
     if (ring) ring[(latest - 1) % RingCapacity] = record;
     JsonDocument doc(&jsonAllocator);
     fields(doc.to<JsonObject>(), record);
     publish(PASS, doc);
+    return record.seq;
 }
 void race(const char *state) {
     Lock lock(mutex);

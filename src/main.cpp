@@ -1039,9 +1039,10 @@ void loop() {
         }
 #endif
 
-        // Report the crossing to a linked RotorHazard plugin as an event (the
+        // Every crossing is recorded for API v1 and its replay, so a
+        // RotorHazard plugin that was cut off can fetch what it missed (the
         // C5's passes go straight from C5MultiPilot).
-        if (ws.rhLinked(millis()) && config.getReceiverRadio() != 2)
+        if (config.getReceiverRadio() != 2)
             ws.queueRhPass(0, timer.getLastCrossingAbsoluteMs(), 0);
         
 #ifdef HAS_I2S_AUDIO

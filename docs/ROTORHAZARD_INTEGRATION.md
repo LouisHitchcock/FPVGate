@@ -93,9 +93,16 @@ The plugin talks to the gate over HTTP:
 | `GET /api/rh/clock` | The gate's clock in microseconds since boot. Polled every 5 s; this also keeps the link alive |
 | `POST /api/rh/node` | `{"node":0,"frequency":5732,"enter":125,"exit":95}`: tune one node. Replies with the node as stored |
 | `GET /api/rh/events` | Server-sent events (needs `Accept: text/event-stream`): `rhPass` for each pass, `rhRssi` 20 times a second |
+| `GET /api/v1/passes?since=n` | The passes after sequence number `n`, from the last 64. The plugin reads it after a reconnect to recover passes it missed |
 | `POST /api/rh/testPass?node=n` | A pass on node `n` (0-based) now, sent to RotorHazard exactly as a real one, to check a setup (a split gate, say) without flying. Doesn't touch the gate's own race. Only while the plugin is linked (409 otherwise) |
 
 While the plugin has polled the clock in the last 15 seconds, the gate is linked: it reports every pass to RotorHazard, including outside the gate's own races, and RotorHazard applies its own race rules.
+
+### Recovering missed passes
+
+Each `rhPass` carries `seq`, the pass's API v1 sequence number, and `/api/rh/info` reports `"passSeq": true`. The gate records every pass with a sequence number, linked or not. When the plugin's event stream reconnects (a Wi-Fi drop, RotorHazard restarting the link), it asks for `/api/v1/passes?since=` the last number it saw and hands RotorHazard the passes it missed, each at its own gate timestamp, skipping any it already has. The gate keeps the last 64 passes.
+
+After a gate reboot the sequence starts again under a new `bootId`, and the gate's clock restarts. The plugin resynchronises the clock, then recovers the passes recorded since the reboot. Passes made while the gate itself was restarting are not recorded anywhere.
 
 A pass starts when a node's RSSI rises above EnterAt and ends once it has stayed below ExitAt for 300 ms. A dip below ExitAt that recovers above EnterAt within that time (multipath as a quad flies through) stays part of the same pass, so one fly-through is reported once, timed at its highest peak.
 
