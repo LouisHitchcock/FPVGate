@@ -45,6 +45,8 @@ Each page starts with a colour-coded SVG diagram.
 
 ## Development and testing
 
+- [Contributing](../CONTRIBUTING.md) ? [Architecture](ARCHITECTURE.md)
+
 - [Development](DEVELOPMENT.md) · [Release process](RELEASE_PROCESS.md) · [Repository layout](REPOSITORY_LAYOUT.md)
 - [Tools](../tools/README.md) · [Validation plan](../tools/VALIDATION_PLAN.md) · [Reliability runbook](../tools/RELIABILITY_RUNBOOK.md)
 - [Native harnesses](../tests/native/README.md)

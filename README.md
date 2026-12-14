@@ -350,11 +350,16 @@ Engineering and test reports live in [docs/engineering](docs/engineering/).
 
 The [changelog](CHANGELOG.md) covers every release.
 
+## Contribute
+
+External pull requests are welcome. Help improve the embedded web UI, add tests, clarify the guides or test a firmware change on your board. Start with the [contribution guide](CONTRIBUTING.md), [development setup](docs/DEVELOPMENT.md) and [architecture](docs/ARCHITECTURE.md).
+
+Browse [good first issues](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), [help wanted](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and the [development roadmap](ROADMAP.md). Use [Discord](https://discord.gg/XwammuWCCj) for informal help or tester coordination. The [C5MK firmware repository](https://github.com/LouisHitchcock/FPVGateC5MK) handles receiver development.
+
 ## Community
 
 - **Chat and help:** [Discord](https://discord.gg/XwammuWCCj)
 - **Bugs and feature requests:** [GitHub Issues](https://github.com/LouisHitchcock/FPVGate/issues)
-- **Questions and ideas:** [GitHub Discussions](https://github.com/LouisHitchcock/FPVGate/discussions)
 - **Support development:** [Ko-fi](https://ko-fi.com/louishitchcock), or
   [buy a gate](https://fpvgate.xyz/shop.html)
 

@@ -118,7 +118,21 @@ partition table changed in 1.8); OTA cannot alter the partition table.
 Historical alpha packages can still be checked with
 `node tools/verify_alpha5_release.mjs`; it applies only to that artifact set.
 
+## Contributor CI and release validation
+
+The GitHub [contributor workflow](../.github/workflows/contributor-validation.yml) builds `ESP32S3` and `FPVGateC5MKAIO` with matching LittleFS images, and checks portable timing, FPVScores and the release manifest contract. These checks use synthetic packages for the Cloudflare contract. Validate private release commits before making them public, then use the six-board packaging path for release evidence.
+
+For the production AIO, record the exact C5MK 1.3.1 receiver commit and build its `c5mkaio` environment with the SRAM check. The S3's stable OTA selector reads the Cloudflare firmware API. The built-in receiver updater reads C5MK GitHub Releases independently, so verify both channels and the paired hardware.
+
 ## After publication
+
+Run the read-only delivery check from the approved source checkout:
+
+```sh
+python tools/verify_r2_delivery.py v1.9.1 --commit APPROVED_FULL_SHA --verify-bytes
+```
+
+Replace `APPROVED_FULL_SHA` with the tagged source commit. The check compares the immutable R2 manifest with the versioned API, verifies the expected boards, parts and offsets, and checks the Worker download headers using HEAD. With `--verify-bytes`, it also hashes the files fetched directly from R2. The API may take a few minutes to reflect a new release. Record the delivery result alongside the bench OTA result.
 
 Check each board's manifest entry and downloads (lengths and hashes), flash a
 matching bench board, verify `/version` and `/api/system/info`, then test the

@@ -240,8 +240,7 @@ def main():
 
     print(f"\npackaged into {root}")
     print(f"  {len(boards)} boards, {len(boards) * len(PARTS)} board binaries, three copies each, plus boot_app0.bin")
-    print("\nNext: commit boards/*.bin (they are what the web flasher fetches),")
-    print("      tag, push, then verify at https://fpvgate.xyz/flasher.html")
+    print("\nVerify SHA256SUMS and see docs/RELEASE_PROCESS.md for stable R2 or pre-release delivery.")
     return 0
 
 
