@@ -774,18 +774,21 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
         JsonArray values = rssiDoc["rssi"].to<JsonArray>();
         JsonArray freqs = rssiDoc["freq"].to<JsonArray>();
         JsonArray inside = rssiDoc["in"].to<JsonArray>();
+        // The last values stay in memory when the link drops. Sending them
+        // would draw a frozen trace that looks live, so send zero instead.
+        const bool c5On = c5Link->online(currentTimeMs);
         for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
-            values.add(c5MultiPilot->rssi(i));
+            values.add(c5On ? c5MultiPilot->rssi(i) : 0);
             freqs.add(conf->getC5Frequency(i));
             inside.add(c5MultiPilot->inside(i) ? 1 : 0);
         }
-        rssiDoc["on"] = c5Link->online(currentTimeMs);
+        rssiDoc["on"] = c5On;
         // Online but not receiving the S3's commands (one-way link).
         rssiDoc["hears"] = c5Link->hearsS3();
         rssiDoc["deafEvents"] = c5Link->deafEvents();
         rssiDoc["echoLines"] = c5Link->echoLines();
         rssiDoc["started"] = c5Link->started();
-        rssiDoc["st"] = c5Link->state();
+        rssiDoc["st"] = c5On ? c5Link->state() : "OFFLINE";
         rssiDoc["mhz"] = c5Link->tunedFrequency();
         rssiDoc["gain"] = c5Link->reportedGain();
         rssiDoc["race"] = c5MultiPilot->running();
@@ -2043,7 +2046,9 @@ EEPROM:\n";
             doc["online"] = isOnline;
             doc["hearsS3"] = c5Link->hearsS3();
             doc["hearingKnown"] = c5Link->hearingKnown();
-            doc["state"] = c5Link->state();
+            // state() keeps the last status the C5 sent, which is stale once
+            // the link has dropped.
+            doc["state"] = isOnline ? c5Link->state() : "OFFLINE";
             doc["scanMode"] = c5Link->scanMode();
             doc["firmware"] = c5Link->firmware();
             doc["version"] = id.version[0] ? id.version : c5Link->version();
@@ -2073,7 +2078,7 @@ EEPROM:\n";
 
             JsonArray rssiArr = doc["rssi"].to<JsonArray>();
             for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
-                rssiArr.add(c5Link->rssi(i));
+                rssiArr.add(isOnline ? c5Link->rssi(i) : 0);
             }
 
             JsonObject health = doc["health"].to<JsonObject>();
