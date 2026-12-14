@@ -100,7 +100,13 @@ While the plugin has polled the clock in the last 15 seconds, the gate is linked
 
 ### Recovering missed passes
 
-Each `rhPass` carries `seq`, the pass's API v1 sequence number, and `/api/rh/info` reports `"passSeq": true`. The gate records every pass with a sequence number, linked or not. When the plugin's event stream reconnects (a Wi-Fi drop, RotorHazard restarting the link), it asks for `/api/rh/passes?since=` the last number it saw and hands RotorHazard the passes it missed, each at its own gate timestamp, skipping any it already has. The gate keeps the last 64 passes.
+Firmware with replay reports `"passSeq": true` from `/api/rh/info`. Each
+`rhPass` has a sequence number for that boot. When the event stream
+reconnects, the plugin requests `GET /api/rh/passes?since=<last seq>` and
+delivers missed passes at their original timestamps. The gate retains the
+latest 64 RotorHazard passes in memory. A gate reboot resets that history.
+On C5 gates, replay capture continues after the first RotorHazard clock
+poll even if the connection drops and the gate's own race is idle.
 
 After a gate reboot the sequence starts again under a new `bootId`, and the gate's clock restarts. The plugin resynchronises the clock, then recovers the passes recorded since the reboot. Passes made while the gate itself was restarting are not recorded anywhere.
 

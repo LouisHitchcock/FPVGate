@@ -503,11 +503,15 @@ void Webserver::sendRhUpdates(uint32_t currentTimeMs) {
     const bool linked = servicesStarted && rhLinked(currentTimeMs);
     const bool c5 = c5MultiPilot && conf->getReceiverRadio() == 2;
     const bool timing = servicesStarted && (ApiV1::linked() || (c5 && c5MultiPilot->running()));
-    if (c5MultiPilot) c5MultiPilot->setPassStream((linked || timing) && c5);
-    if (c5 && (linked || timing)) {
+    // After the first RH heartbeat, retain passes even when its live lease
+    // expires. Some installations leave the gate's own race stopped.
+    const bool replaying = servicesStarted && rhLinkMs_ != 0 && ApiV1::rhReplayAvailable();
+    const bool capture = c5 && (linked || timing || replaying);
+    if (c5MultiPilot) c5MultiPilot->setPassStream(capture);
+    if (capture) {
         C5Pass pass;
         while (c5MultiPilot->takePass(pass)) {
-            ApiV1::pass(pass);
+            if (linked || timing) ApiV1::pass(pass);
             const int64_t now = esp_timer_get_time();
             sendRhPass(linked, pass.pilot, now - (int64_t)(uint32_t)((uint32_t)now - pass.crossingUs), pass.peak / 4,
                        pass.peak, now - (int64_t)(uint32_t)((uint32_t)now - pass.levelUs));
