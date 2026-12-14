@@ -854,6 +854,9 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     // the connection and the caller cannot tell success from a crash.
     if (_rebootRequestedMs != 0 && (currentTimeMs - _rebootRequestedMs) > 600) {
         DEBUG("Rebooting on request\n");
+        // Settings are saved at most once a second, so a change made just
+        // before the reboot would otherwise be lost.
+        if (conf) conf->write();
         Serial.flush();
         ESP.restart();
     }
@@ -3628,8 +3631,9 @@ EEPROM:\n";
     server.on("/reboot", HTTP_POST, [this](AsyncWebServerRequest *request) {
         request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Rebooting...\"}");
         led->on(200);
-        // Restart immediately without delay to avoid blocking async_tcp task
-        ESP.restart();
+        // Use the deferred path so pending settings are saved first and the
+        // response reaches the browser before the restart.
+        _rebootRequestedMs = millis();
     });
 
     // SD card initialization endpoint

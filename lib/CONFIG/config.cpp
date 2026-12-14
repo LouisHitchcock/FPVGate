@@ -498,17 +498,22 @@ bool Config::write(void) {
 
     DEBUG("Writing to EEPROM (timerNumber=%d)\n", conf.timerNumber);
 
+    // Clear the flag before taking the snapshot, not after the slow SD backup.
+    // Setters run on the web server task while this write is in progress; one
+    // that lands during the backup sets the flag again and is written on the
+    // next cycle. Clearing it afterwards silently dropped that change.
+    modified = false;
     EEPROM.put(0, conf);
     const bool committed = EEPROM.commit();
+    if (!committed) modified = true;
 
     DEBUG("Writing to EEPROM done\n");
-    
+
     // Also backup to SD card if available
     if (committed && saveToSD()) {
         DEBUG("Config backed up to SD card\n");
     }
 
-    if (committed) modified = false;
     if (afterWrite_) afterWrite_();
     xSemaphoreGive(configWriteMutex);
     return committed;
