@@ -78,6 +78,13 @@ constexpr size_t WsMinInternalHeap = 24576;
 constexpr uint16_t MaxSpectrumBins = 160;
 // Allocated in PSRAM when present (reclaiming ~10.5 KB internal SRAM on PSRAM boards).
 Record *ring = nullptr;
+struct RhRecord {
+    int64_t us, levelUs;
+    int16_t rawPeak;
+    uint8_t node, peak;
+};
+RhRecord *rhRing = nullptr;
+uint32_t rhLatest = 0;
 struct SampleRow {
     int64_t us;
     uint16_t raw[8];
@@ -841,15 +848,23 @@ int slotUpdate(JsonVariant body, int single) {
 } // namespace
 
 bool linked() { return rhLinkCurrent(millis(), leaseMs.load(), 15000); }
-uint32_t pass(const C5Pass &p) {
+void pass(const C5Pass &p) {
     Lock lock(mutex);
     Record record{p, expand(p.crossingUs, esp_timer_get_time()), ++latest, uint8_t(nodes() == 8 ? 4 : 1)};
     if (ring) ring[(latest - 1) % RingCapacity] = record;
     JsonDocument doc(&jsonAllocator);
     fields(doc.to<JsonObject>(), record);
     publish(PASS, doc);
-    return record.seq;
 }
+bool rhReplayAvailable() { return rhRing != nullptr; }
+
+uint32_t recordRhPass(uint8_t node, int64_t us, uint8_t peak, int rawPeak, int64_t levelUs) {
+    Lock lock(mutex);
+    if (!rhRing) return 0;
+    rhRing[rhLatest % RingCapacity] = {us, levelUs, static_cast<int16_t>(rawPeak), node, peak};
+    return ++rhLatest;
+}
+
 void race(const char *state) {
     Lock lock(mutex);
     if (!timer)
@@ -1019,6 +1034,10 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         ring = static_cast<Record *>(heap_caps_calloc(RingCapacity, sizeof(Record), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (!ring) ring = static_cast<Record *>(calloc(RingCapacity, sizeof(Record)));
     }
+    if (!rhRing) {
+        rhRing = static_cast<RhRecord *>(heap_caps_calloc(RingCapacity, sizeof(RhRecord), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!rhRing) rhRing = static_cast<RhRecord *>(calloc(RingCapacity, sizeof(RhRecord)));
+    }
     if (!samples) {
         sampleCapacity = 256;
         samples = static_cast<SampleRow *>(heap_caps_calloc(sampleCapacity, sizeof(SampleRow), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -1150,6 +1169,40 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         refresh();
         JsonDocument doc(&jsonAllocator);
         clockFields(doc);
+        r->send(200, "application/json", encode(doc));
+    });
+    server.on("/api/rh/passes", HTTP_GET, [](AsyncWebServerRequest *r) {
+        String param = r->hasParam("since") ? r->getParam("since")->value() : String("0");
+        uint64_t since = strtoull(param.c_str(), nullptr, 10);
+        if (!param.length() || strspn(param.c_str(), "0123456789") != param.length() || since > UINT32_MAX) {
+            r->send(400);
+            return;
+        }
+        Lock lock(mutex);
+        if (!rhRing) {
+            r->send(503);
+            return;
+        }
+        const uint32_t oldest = rhLatest - std::min(rhLatest, RingCapacity);
+        JsonDocument doc(&jsonAllocator);
+        doc["bootId"] = boot;
+        doc["latestSeq"] = rhLatest;
+        doc["truncated"] = since < oldest;
+        auto passes = doc["passes"].to<JsonArray>();
+        for (uint32_t i = std::max(static_cast<uint32_t>(since), oldest); i < rhLatest; ++i) {
+            const RhRecord &pass = rhRing[i % RingCapacity];
+            auto entry = passes.add<JsonObject>();
+            entry["seq"] = i + 1;
+            entry["node"] = pass.node;
+            entry["us"] = pass.us;
+            entry["peak"] = pass.peak;
+            if (pass.rawPeak >= 0) entry["rawPeak"] = pass.rawPeak;
+            if (pass.levelUs >= 0) entry["levelUs"] = pass.levelUs;
+        }
+        if (doc.overflowed()) {
+            r->send(503);
+            return;
+        }
         r->send(200, "application/json", encode(doc));
     });
     server.on("/api/v1/passes", HTTP_GET, [](AsyncWebServerRequest *r) {

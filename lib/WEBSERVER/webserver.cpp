@@ -475,7 +475,9 @@ void Webserver::queueRhPass(uint8_t slot, uint32_t crossingMs, uint8_t peak) {
     portEXIT_CRITICAL(&rhPassMux_);
 }
 
-void Webserver::sendRhPass(uint32_t seq, uint8_t slot, int64_t us, uint8_t peak, int rawPeak, int64_t levelUs) {
+void Webserver::sendRhPass(bool linked, uint8_t slot, int64_t us, uint8_t peak, int rawPeak, int64_t levelUs) {
+    const uint32_t seq = ApiV1::recordRhPass(slot, us, peak, rawPeak, levelUs);
+    if (!linked) return;
     char body[128];
     int n = snprintf(body, sizeof(body), "{\"seq\":%lu,\"node\":%u,\"us\":%lld,\"peak\":%u", (unsigned long)seq, slot,
                      (long long)us, peak);
@@ -505,18 +507,15 @@ void Webserver::sendRhUpdates(uint32_t currentTimeMs) {
     if (c5 && (linked || timing)) {
         C5Pass pass;
         while (c5MultiPilot->takePass(pass)) {
-            const uint32_t seq = ApiV1::pass(pass);
-            if (!linked) continue;
+            ApiV1::pass(pass);
             const int64_t now = esp_timer_get_time();
-            sendRhPass(seq, pass.pilot, now - (int64_t)(uint32_t)((uint32_t)now - pass.crossingUs), pass.peak / 4,
+            sendRhPass(linked, pass.pilot, now - (int64_t)(uint32_t)((uint32_t)now - pass.crossingUs), pass.peak / 4,
                        pass.peak, now - (int64_t)(uint32_t)((uint32_t)now - pass.levelUs));
         }
     }
     if (!linked && rhWasLinked_) rhPassCounts_.linkLost = rhPassCounts_.linkLost + 1;
     rhWasLinked_ = linked;
-    // RX5808 crossings and test passes. Each goes into API v1's pass ring
-    // even while no plugin is linked, so one that was cut off (a Wi-Fi drop,
-    // a gate reboot) can fetch it with /api/v1/passes?since=.
+    // Record lap timer crossings and RH test passes for replay.
     RhPass pass;
     while (servicesStarted) {
         portENTER_CRITICAL(&rhPassMux_);
@@ -528,13 +527,9 @@ void Webserver::sendRhUpdates(uint32_t currentTimeMs) {
         }
         portEXIT_CRITICAL(&rhPassMux_);
         if (!got) break;
-        const uint32_t stamp = (uint32_t)pass.us;
-        const bool c5Slot = conf->getReceiverRadio() == 2;
-        const uint16_t frequency = c5Slot ? conf->getC5Frequency(pass.slot) : conf->getFrequency();
-        const uint16_t peak = c5Slot ? pass.peak * 4 : pass.peak;
-        const uint32_t seq = ApiV1::pass({pass.slot, stamp, stamp, peak, stamp, stamp, frequency, UINT16_MAX});
-        if (linked) sendRhPass(seq, pass.slot, pass.us, pass.peak);
-        else rhPassCounts_.unlinked = rhPassCounts_.unlinked + 1;
+        const int rawPeak = c5 ? pass.peak * 4 : -1;
+        sendRhPass(linked, pass.slot, pass.us, pass.peak, rawPeak);
+        if (!linked) rhPassCounts_.unlinked = rhPassCounts_.unlinked + 1;
     }
     if (!linked) return;
     if ((currentTimeMs - rhRssiSentMs_) < WEB_RH_RSSI_SEND_MS) return;
@@ -1314,7 +1309,7 @@ void Webserver::startServices() {
     server.on("/check_network_status.txt", handleRoot);
     server.on("/ncsi.txt", handleRoot);
     server.on("/fwlink", handleRoot);
-    // Android captive portal probe paths – handle before serveStatic to avoid LittleFS open() errors
+    // Android captive portal probe paths â€“ handle before serveStatic to avoid LittleFS open() errors
     server.on("/connecttest.txt", handleRoot);
     server.on("/connecttest.txt.gz", handleRoot);
     server.on("/connecttest.txt/index.htm", handleRoot);
@@ -2518,9 +2513,7 @@ EEPROM:\n";
         JsonDocument doc(&webJsonAllocator);
         const bool c5 = conf->getReceiverRadio() == 2;
         doc["api"] = 2;   // 2: passes and RSSI on /api/rh/events
-        // rhPass carries "seq", API v1's pass sequence number: after a
-        // reconnect, /api/v1/passes?since= returns the passes missed.
-        doc["passSeq"] = true;
+        doc["passSeq"] = ApiV1::rhReplayAvailable();
         doc["version"] = FPVGATE_VERSION_STRING();
         doc["board"] = FPVGATE_BOARD_ID;
         doc["radio"] = conf->getReceiverRadio();
@@ -2746,8 +2739,7 @@ EEPROM:\n";
 
     // ?node=n (0-based): a pass on node n now, sent to RotorHazard exactly as
     // a real one, for checking a setup (a split gate, say) without flying.
-    // It doesn't touch the gate's own race. Only while the plugin is linked;
-    // API v1 clients see it as a pass too, as the plugin's replay reads it there.
+    // It doesn't touch the gate's own race. Only while the plugin is linked.
     server.on("/api/rh/testPass", HTTP_POST, [this](AsyncWebServerRequest *request) {
         const bool c5 = conf->getReceiverRadio() == 2;
         const long node = request->hasParam("node") ? request->getParam("node")->value().toInt() : -1;

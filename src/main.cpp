@@ -469,7 +469,7 @@ void setup() {
     if (g_lcdUi) {
         if (g_lcdUi->begin()) {
             if (!g_qmi8658.begin()) {
-                DEBUG("QMI8658 IMU not found — continuing without it\n");
+                DEBUG("QMI8658 IMU not found â€” continuing without it\n");
             }
             g_lcdUi->setImu(&g_qmi8658);
             BaseType_t result = xTaskCreatePinnedToCore(
@@ -709,7 +709,7 @@ static void shutdownForDeepSleep() {
     }
     if (config.getReceiverRadio() != 2) rx.setFrequency(POWER_DOWN_FREQ_MHZ);
 #if defined(PIN_RX5808_POWER_CTRL)
-    // PNP high-side: HIGH turns transistor off — remove VCC from RX5808 (lower deep-sleep drain).
+    // PNP high-side: HIGH turns transistor off â€” remove VCC from RX5808 (lower deep-sleep drain).
     if (config.getReceiverRadio() != 2) {
         pinMode(PIN_RX5808_POWER_CTRL, OUTPUT);
         digitalWrite(PIN_RX5808_POWER_CTRL, HIGH);
@@ -1039,9 +1039,8 @@ void loop() {
         }
 #endif
 
-        // Every crossing is recorded for API v1 and its replay, so a
-        // RotorHazard plugin that was cut off can fetch what it missed (the
-        // C5's passes go straight from C5MultiPilot).
+        // Keep single-receiver passes available to RotorHazard after a reconnect.
+        // C5 passes come directly from C5MultiPilot.
         if (config.getReceiverRadio() != 2)
             ws.queueRhPass(0, timer.getLastCrossingAbsoluteMs(), 0);
         

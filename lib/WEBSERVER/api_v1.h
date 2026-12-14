@@ -14,7 +14,8 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *timer, C5MultiPilot
            Storage *storage, EffectHandler effects);
 void update();
 bool linked();
-// Returns the pass's sequence number, for /api/v1/passes?since=.
-uint32_t pass(const C5Pass &event);
+void pass(const C5Pass &event);
+bool rhReplayAvailable();
+uint32_t recordRhPass(uint8_t node, int64_t us, uint8_t peak, int rawPeak, int64_t levelUs);
 void race(const char *state);
 } // namespace ApiV1

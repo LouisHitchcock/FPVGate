@@ -178,7 +178,7 @@ class Webserver : public TransportInterface {
     bool rhWasLinked_ = false;
     // seq: the pass's API v1 sequence number. rawPeak: the C5's 0..1023
     // peak, or -1 for RX5808 passes (no raw scale).
-    void sendRhPass(uint32_t seq, uint8_t slot, int64_t us, uint8_t peak, int rawPeak = -1, int64_t levelUs = -1);
+    void sendRhPass(bool linked, uint8_t slot, int64_t us, uint8_t peak, int rawPeak = -1, int64_t levelUs = -1);
     void sendRhUpdates(uint32_t currentTimeMs);
 
     // Race director event (/api/event): written to EventDirector::UPLOAD as it
