@@ -854,7 +854,7 @@
       "obs_step1": "1. Click \"Open\" to preview the OSD in a new tab",
       "obs_step2": "2. Click \"Copy URL\" to copy the link",
       "obs_step3": "3. In OBS, add a Browser Source and paste the URL",
-      "obs_step4": "4. Set width to 1920 and height to 1080 (or 1080x1920 for vertical)"
+      "obs_step4": "4. Set width to 1920 and height to 1080 (or 1080x1440 for vertical)"
     },
     "c5fw": {
       "title": "C5 Receiver Firmware",

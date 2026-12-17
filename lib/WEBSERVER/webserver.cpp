@@ -1373,12 +1373,6 @@ EEPROM:\n";
     };
     
     // OPTIONS handler for CORS preflight
-    // Route v1 race controls through the same audio, LCD and race controller.
-    server.rewrite("/api/v1/race/countdown", "/timer/countdown");
-    server.rewrite("/api/v1/race/start", "/timer/start");
-    server.rewrite("/api/v1/race/stop", "/timer/stop");
-    server.rewrite("/api/v1/race/clear", "/timer/clearLaps");
-
     server.on("/timer/start", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
         AsyncWebServerResponse *response = request->beginResponse(204);
         response->addHeader("Access-Control-Allow-Origin", "*");
@@ -1396,23 +1390,35 @@ EEPROM:\n";
         request->send(response);
     });
     
-    // Countdown: only set pending LCD event; audio starts when LCD countdown actually starts (keeps them in sync)
-    server.on("/timer/countdown", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
+    // Shared race-control handlers: /timer/* keeps legacy {"status":"OK"} responses
+    // while /api/v1/race/* returns the consistent Timing API v1 {"ok":true,...} envelope.
+    auto handleCountdown = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
         setPendingLcdEvent(PendingLcdEvent::Countdown);
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
-    });
-    
-    server.on("/timer/start", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+    auto handleStart = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
         if (sdRetry_.load() == SdRetry::Mounting) {
-            request->send(409, "application/json", "{\"error\":\"SD mount in progress\"}");
+            request->send(409, "application/json", v1
+                ? "{\"ok\":false,\"error\":\"SD mount in progress\"}"
+                : "{\"error\":\"SD mount in progress\"}");
             return;
         }
         if (conf->getReceiverRadio() == 2 && c5RaceControl) {
             const uint32_t timestamp = request->hasParam("timestamp") ? request->getParam("timestamp")->value().toInt() : 0;
             const bool accepted = c5RaceControl->requestStart(timestamp);
-            request->send(accepted ? 202 : 409, "application/json", accepted
-                ? "{\"status\":\"OK\",\"gateManaged\":true}"
-                : "{\"status\":\"ERROR\",\"message\":\"Race busy, unsaved, no racers, or lap limit exceeds 63\"}");
+            if (v1) {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"ok\":true,\"queued\":true,\"gateManaged\":true}"
+                    : "{\"ok\":false,\"error\":\"Race busy, unsaved, no racers, or lap limit exceeds 63\"}");
+            } else {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"status\":\"OK\",\"gateManaged\":true}"
+                    : "{\"status\":\"ERROR\",\"message\":\"Race busy, unsaved, no racers, or lap limit exceeds 63\"}");
+            }
             return;
         }
         // Send sync to slaves first (if master)
@@ -1427,21 +1433,18 @@ EEPROM:\n";
             g_audioAnnouncer->announceRaceStart();
         }
 #endif
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
-    });
-    
-    server.on("/timer/stop", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
-        AsyncWebServerResponse *response = request->beginResponse(204);
-        response->addHeader("Access-Control-Allow-Origin", "*");
-        response->addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        response->addHeader("Access-Control-Allow-Headers", "Content-Type");
-        request->send(response);
-    });
-
-    server.on("/timer/stop", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+    auto handleStop = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
         if (conf->getReceiverRadio() == 2 && c5RaceControl) {
             c5RaceControl->requestStop();
-            request->send(202, "application/json", "{\"status\":\"OK\",\"gateManaged\":true}");
+            request->send(202, "application/json", v1
+                ? "{\"ok\":true,\"queued\":true,\"gateManaged\":true}"
+                : "{\"status\":\"OK\",\"gateManaged\":true}");
             return;
         }
         // Send sync to slaves first (if master)
@@ -1457,7 +1460,74 @@ EEPROM:\n";
             g_audioAnnouncer->announceRaceStop();
         }
 #endif
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+    auto handleClear = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
+        if (conf->getReceiverRadio() == 2 && c5RaceControl) {
+            const bool accepted = c5RaceControl->requestClear();
+            if (v1) {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"ok\":true,\"queued\":true,\"gateManaged\":true}"
+                    : "{\"ok\":false,\"error\":\"Stop and save the race before clearing laps\"}");
+            } else {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"status\":\"OK\"}"
+                    : "{\"status\":\"ERROR\",\"message\":\"Stop and save the race before clearing laps\"}");
+            }
+            return;
+        }
+        // Send sync to slaves first (if master)
+        sendSyncCommand(conf, "/timer/clearLaps");
+        // Broadcast clearLaps event to all connected clients (including OSD)
+        if (transportMgr) {
+            transportMgr->broadcastRaceStateEvent("cleared");
+        }
+        // Forward to LCD
+        _pendingLcdClear = true;
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+
+    // Timing API v1 race-control routes (exact URL filters prevent prefix collisions).
+    server.on("/api/v1/race/countdown", HTTP_POST, [handleCountdown](AsyncWebServerRequest *request) {
+        handleCountdown(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/countdown"; });
+    server.on("/api/v1/race/start", HTTP_POST, [handleStart](AsyncWebServerRequest *request) {
+        handleStart(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/start"; });
+    server.on("/api/v1/race/stop", HTTP_POST, [handleStop](AsyncWebServerRequest *request) {
+        handleStop(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/stop"; });
+    server.on("/api/v1/race/clear", HTTP_POST, [handleClear](AsyncWebServerRequest *request) {
+        handleClear(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/clear"; });
+
+    // Countdown: only set pending LCD event; audio starts when LCD countdown actually starts (keeps them in sync)
+    server.on("/timer/countdown", HTTP_POST, [handleCountdown](AsyncWebServerRequest *request) {
+        handleCountdown(request, false);
+    });
+    
+    server.on("/timer/start", HTTP_POST, [handleStart](AsyncWebServerRequest *request) {
+        handleStart(request, false);
+    });
+    
+    server.on("/timer/stop", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
+        AsyncWebServerResponse *response = request->beginResponse(204);
+        response->addHeader("Access-Control-Allow-Origin", "*");
+        response->addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        response->addHeader("Access-Control-Allow-Headers", "Content-Type");
+        request->send(response);
+    });
+
+    server.on("/timer/stop", HTTP_POST, [handleStop](AsyncWebServerRequest *request) {
+        handleStop(request, false);
     });
 
     server.on("/timer/lap", HTTP_POST, [this](AsyncWebServerRequest *request) {
@@ -1578,22 +1648,8 @@ EEPROM:\n";
             ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"No unsaved practice session\"}");
     });
 
-    server.on("/timer/clearLaps", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
-        if (conf->getReceiverRadio() == 2 && c5RaceControl) {
-            const bool accepted = c5RaceControl->requestClear();
-            request->send(accepted ? 202 : 409, "application/json", accepted
-                ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"Stop and save the race before clearing laps\"}");
-            return;
-        }
-        // Send sync to slaves first (if master)
-        sendSyncCommand(conf, "/timer/clearLaps");
-        // Broadcast clearLaps event to all connected clients (including OSD)
-        if (transportMgr) {
-            transportMgr->broadcastRaceStateEvent("cleared");
-        }
-        // Forward to LCD
-        _pendingLcdClear = true;
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
+    server.on("/timer/clearLaps", HTTP_POST, [handleClear](AsyncWebServerRequest *request) {
+        handleClear(request, false);
     });
 
     // Race sync endpoints
@@ -4076,7 +4132,8 @@ EEPROM:\n";
             if (i > 0) json += ",";
             json += "{\"name\":\""    + jsonEscape(t.name)    + "\"";
             json += ",\"status\":\""  + String(t.statusString()) + "\"";
-            json += ",\"passed\":"    + String(t.passed() ? "true" : "false");
+            json += ",\"passed\":"    + String(t.skipped() ? "null" : (t.passed() ? "true" : "false"));
+            json += ",\"skipped\":"   + String(t.skipped() ? "true" : "false");
             json += ",\"details\":\"" + jsonEscape(t.details) + "\"";
             json += ",\"duration\":"  + String(t.duration_ms);
             json += "}";

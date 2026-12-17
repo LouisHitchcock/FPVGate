@@ -612,7 +612,7 @@
       "obs_step1": "1. Haz clic en \"Abrir\" para ver el OSD en una nueva pestaña",
       "obs_step2": "2. Haz clic en \"Copiar URL\" para copiar el enlace",
       "obs_step3": "3. En OBS, añade una Fuente de Navegador y pega la URL",
-      "obs_step4": "4. Establece ancho en 1920 y alto en 1080 (o 1080x1920 para vertical)"
+      "obs_step4": "4. Establece ancho en 1920 y alto en 1080 (o 1080x1440 para vertical)"
     },
     "firmware": {
       "title": "Firmware",

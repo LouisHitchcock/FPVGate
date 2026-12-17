@@ -1895,14 +1895,20 @@ async function initializeApp(e) {
       updateMaxHeatTime(maxHeatTimeInput, maxHeatTimeInput.value);
     }
 
-    // Load beep volume from localStorage (browser audio volume)
+    // Load beep volume from device config (falling back to localStorage for older firmware)
     const beepVolumeInput = document.getElementById("beepVolume");
     const savedBeepVolume = localStorage.getItem('beepVolume');
+    const deviceBeepVolume = configData.beepVolume !== undefined && Number.isFinite(Number(configData.beepVolume))
+      ? Math.max(0, Math.min(100, parseInt(configData.beepVolume, 10)))
+      : null;
     if (beepVolumeInput) {
-      const vol = savedBeepVolume !== null ? parseInt(savedBeepVolume) : 100;
+      const vol = deviceBeepVolume !== null
+        ? deviceBeepVolume
+        : (savedBeepVolume !== null ? parseInt(savedBeepVolume, 10) : 100);
       beepVolumeInput.value = vol;
       $(beepVolumeInput).parent().find("span").text(vol + "%");
       setBeepVolume(vol / 100);
+      localStorage.setItem('beepVolume', String(vol));
     }
 
     // Load pilot callsign, phonetic name, and color from device config
@@ -1977,26 +1983,33 @@ async function initializeApp(e) {
       
       if (themeSelect) themeSelect.value = savedTheme;
       
-      // Load custom theme colors if available
-      if (configData.customBgColor) {
+      // Load custom theme colors from browser localStorage (with legacy config fallback)
+      let storedCustom = {};
+      try { storedCustom = JSON.parse(localStorage.getItem("themeCustomColors") || "{}"); } catch (_) {}
+      const customBg = storedCustom["--custom-background"] || configData.customBgColor;
+      const customPrimary = storedCustom["--custom-primary"] || configData.customPrimaryColor;
+      const customText = storedCustom["--custom-text"] || configData.customTextColor;
+      const customMenu = storedCustom["--custom-menu"] || configData.customMenuColor;
+      const customSecondary = storedCustom["--custom-secondary"] || configData.customSecondaryColor;
+      if (customBg) {
         const bgInput = document.getElementById("customBgColor");
-        if (bgInput) bgInput.value = configData.customBgColor;
+        if (bgInput) bgInput.value = customBg;
       }
-      if (configData.customPrimaryColor) {
+      if (customPrimary) {
         const primaryInput = document.getElementById("customPrimaryColor");
-        if (primaryInput) primaryInput.value = configData.customPrimaryColor;
+        if (primaryInput) primaryInput.value = customPrimary;
       }
-      if (configData.customTextColor) {
+      if (customText) {
         const textInput = document.getElementById("customTextColor");
-        if (textInput) textInput.value = configData.customTextColor;
+        if (textInput) textInput.value = customText;
       }
-      if (configData.customMenuColor) {
+      if (customMenu) {
         const menuInput = document.getElementById("customMenuColor");
-        if (menuInput) menuInput.value = configData.customMenuColor;
+        if (menuInput) menuInput.value = customMenu;
       }
-      if (configData.customSecondaryColor) {
+      if (customSecondary) {
         const secondaryInput = document.getElementById("customSecondaryColor");
-        if (secondaryInput) secondaryInput.value = configData.customSecondaryColor;
+        if (secondaryInput) secondaryInput.value = customSecondary;
       }
       
       // Show/hide custom section and apply theme
@@ -2975,13 +2988,6 @@ async function saveConfig() {
   const batteryMonitorToggle = document.getElementById("batteryMonitorToggle");
   const batteryVoltageDividerInput = document.getElementById("batteryVoltageDivider");
   
-  // Get custom theme colors
-  const customBgColor = document.getElementById("customBgColor");
-  const customPrimaryColor = document.getElementById("customPrimaryColor");
-  const customTextColor = document.getElementById("customTextColor");
-  const customMenuColor = document.getElementById("customMenuColor");
-  const customSecondaryColor = document.getElementById("customSecondaryColor");
-  
   const configData = {
     freq: frequency,
     bandIndex: selectedBandIndex,
@@ -2990,6 +2996,11 @@ async function saveConfig() {
     alarm: 0,  // Legacy alarm field (no longer used)
     anType: announcerSelect.selectedIndex,
     anRate: parseInt(announcerRate * 10),
+    beepVolume: (function() {
+      const el = document.getElementById("beepVolume");
+      const v = el ? parseInt(el.value, 10) : Math.round(beepVolume * 100);
+      return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 100;
+    })(),
     enterRssi: enterRssi,
     exitRssi: exitRssi,
     maxLaps: maxLaps,
@@ -3019,11 +3030,6 @@ async function saveConfig() {
     pilotPhonetic: phoneticInput ? phoneticInput.value : "",
     pilotColor: pilotColorInt,
     theme: themeSelect ? themeSelect.value : "oceanic",
-    customBgColor: customBgColor ? customBgColor.value : "#263238",
-    customPrimaryColor: customPrimaryColor ? customPrimaryColor.value : "#009688",
-    customTextColor: customTextColor ? customTextColor.value : "#B0BEC5",
-    customMenuColor: customMenuColor ? customMenuColor.value : "#37474F",
-    customSecondaryColor: customSecondaryColor ? customSecondaryColor.value : "#607D8B",
     selectedVoice: normalizedSelectedVoice,
     lapFormat: lapFormatSelect ? lapFormatSelect.value : (lapFormat === "timeonly" ? "timeonly" : "laptime"),
     lapPrefix: (function() {
@@ -3398,12 +3404,13 @@ function updateMinLap(obj, value) {
 }
 
 function updateBeepVolume(obj, value) {
-  const vol = parseInt(value);
+  const vol = Math.max(0, Math.min(100, parseInt(value, 10) || 0));
   $(obj).parent().find("span").text(vol + "%");
   // Set browser audio volume (0-100 -> 0.0-1.0)
   setBeepVolume(vol / 100);
-  // Save to localStorage for persistence
-  localStorage.setItem('beepVolume', vol);
+  // Persist both locally (fast startup) and on device EEPROM
+  localStorage.setItem('beepVolume', String(vol));
+  autoSaveConfig();
 }
 
 function updateAlarmThreshold(obj, value) {
@@ -5212,8 +5219,11 @@ function updateCustomTheme() {
   root.style.setProperty("--custom-menu", menuColor);
   root.style.setProperty("--custom-secondary", secondaryColor);
   root.style.setProperty("--custom-border", borderColor);
-  
-  autoSaveConfig(); // Save to device
+
+  // Custom colours are browser-local; persist them in localStorage and refresh logos
+  updateThemeLogos("custom");
+  cacheThemeForPreload("custom");
+  autoSaveConfig(); // Keep device theme selection synced
 }
 
 function loadCustomThemeColors() {
@@ -9570,35 +9580,97 @@ function openOSD() {
   copyHorizontalOSDUrl();
 }
 
+function normalizeRgbColorInt(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return (value >>> 0) & 0xFFFFFF;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+      return parseInt(trimmed.slice(1), 16);
+    }
+    if (/^\d+$/.test(trimmed)) {
+      return (parseInt(trimmed, 10) >>> 0) & 0xFFFFFF;
+    }
+  }
+  return undefined;
+}
+
+function buildConfigImportPayload(config) {
+  const payload = {};
+  const copyKeys = [
+    // Radio, timing & race rules
+    "freq", "bandIndex", "channelIndex", "minLap", "alarm",
+    "anType", "anRate", "enterRssi", "exitRssi",
+    "maxLaps", "maxHeatTime30s", "raceCountdownMode",
+    "autoThresholdEnabled", "autoThresholdOffset",
+    // Receiver & filters (RX5808 / Novacore / C5)
+    "receiverRadio", "c5Pilots", "c5Gain",
+    "novaFilterKalman", "novaFilterMedian", "novaFilterMA",
+    "novaFilterEMA", "novaFilterStepLimiter",
+    "novaKalmanQ", "novaEmaAlpha", "novaStepMax",
+    // Modes
+    "opMode", "eventMode", "practiceMode",
+    // Pilot, theme & audio (EEPROM-backed)
+    "name", "pilotCallsign", "pilotPhonetic",
+    "theme", "selectedVoice", "lapFormat", "lapPrefix",
+    "beepVolume", "speakerEnabled",
+    // Network, identity & wired Ethernet
+    "ssid", "pwd", "gateName",
+    "ethStaticEnabled", "ethIp", "ethSubnet", "ethGateway", "ethDns", "ethDhcpTimeoutSec",
+    // Battery monitor
+    "batteryType", "batteryCells", "lowBatteryAlarmPerCell",
+    "batteryAlarmEnabled", "batteryVoltageDivider",
+    // Multi-timer race sync
+    "timerNumber", "raceSyncMode", "syncedTimers", "masterHostname",
+    // RGB LEDs
+    "ledMode", "ledBrightness", "ledPreset", "ledSpeed", "ledCount", "ledManualOverride",
+    // Tracks
+    "tracksEnabled", "selectedTrackId",
+    // Gate LED controllers / webhooks
+    "webhooksEnabled", "webhookCount", "webhookIPs", "gateLEDsEnabled",
+    "webhookRaceStart", "webhookRaceStop", "webhookLap",
+    "webhookEvents", "webhookNames",
+  ];
+  for (const key of copyKeys) {
+    if (config[key] !== undefined) {
+      payload[key] = config[key];
+    }
+  }
+  // Color fields are uint32_t in Config::fromJson(); accept both numbers and legacy "#RRGGBB" strings
+  for (const colorKey of ["pilotColor", "ledColor", "ledFadeColor", "ledStrobeColor"]) {
+    if (config[colorKey] !== undefined) {
+      const rgb = normalizeRgbColorInt(config[colorKey]);
+      if (rgb !== undefined) payload[colorKey] = rgb;
+    }
+  }
+  return payload;
+}
+
 // Config Download/Import Functions
 function downloadConfig() {
   fetch("/config")
     .then((response) => response.json())
     .then((config) => {
-      // Add all client-side settings
+      let customThemeColors = null;
+      try {
+        const parsed = JSON.parse(localStorage.getItem("themeCustomColors") || "null");
+        if (parsed && typeof parsed === "object" && Object.keys(parsed).length) {
+          customThemeColors = parsed;
+        }
+      } catch (_) {}
+
+      // Preserve the full /config payload verbatim and add browser-local extras
       const fullConfig = {
         ...config,
-        // Theme
-        theme: localStorage.getItem("theme") || "oceanic",
-        // Audio settings
+        theme: config.theme || localStorage.getItem("theme") || "oceanic",
+        ...(customThemeColors ? { customThemeColors } : {}),
         audioEnabled: audioEnabled,
-        lapFormat: document.getElementById("lapFormatSelect")?.value || lapFormat || "laptime",
-        lapPrefix: parseInt(document.getElementById("lapPrefixSelect")?.value ?? lapPrefix ?? 1, 10),
-        selectedVoice: normalizeVoiceSelectionValue(document.getElementById("voiceSelect")?.value || selectedVoice || "default"),
+        lapFormat: config.lapFormat || document.getElementById("lapFormatSelect")?.value || lapFormat || "laptime",
+        lapPrefix: config.lapPrefix !== undefined ? config.lapPrefix : parseInt(document.getElementById("lapPrefixSelect")?.value ?? lapPrefix ?? 1, 10),
+        selectedVoice: normalizeVoiceSelectionValue(config.selectedVoice || document.getElementById("voiceSelect")?.value || selectedVoice || "default"),
         ttsEngine: localStorage.getItem("ttsEngine") || "webspeech",
-        // Pilot frontend settings
-        pilotCallsign: localStorage.getItem("pilotCallsign") || "",
-        pilotPhonetic: localStorage.getItem("pilotPhonetic") || "",
-        pilotColor: localStorage.getItem("pilotColor") || "#0080FF",
-        // LED settings (get from current UI state)
-        ledPreset: parseInt(document.getElementById("ledPreset")?.value || 2),
         ledSolidColor: document.getElementById("ledSolidColor")?.value || "#FF00FF",
-        ledFadeColor: document.getElementById("ledFadeColor")?.value || "#0080FF",
-        ledStrobeColor: document.getElementById("ledStrobeColor")?.value || "#FFFFFF",
-        ledSpeed: parseInt(document.getElementById("ledSpeed")?.value || 5),
-        ledCount: parseInt(document.getElementById("ledCount")?.value || 3),
-        ledManualOverride: document.getElementById("ledManualOverride")?.checked || false,
-        // Battery monitoring
         batteryMonitoring: document.getElementById("batteryMonitorToggle")?.checked !== false,
         timestamp: new Date().toISOString(),
       };
@@ -9628,6 +9700,11 @@ function importConfig(input) {
   reader.onload = function (e) {
     try {
       const config = JSON.parse(e.target.result);
+      if (!config || typeof config !== "object" || Array.isArray(config)) {
+        throw new Error("Config root must be a JSON object");
+      }
+
+      const backendPayload = buildConfigImportPayload(config);
 
       // Apply backend config
       fetch("/config", {
@@ -9636,55 +9713,40 @@ function importConfig(input) {
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          freq: config.freq,
-          minLap: config.minLap,
-          alarm: config.alarm,
-          anType: config.anType,
-          anRate: config.anRate,
-          enterRssi: config.enterRssi,
-          exitRssi: config.exitRssi,
-          maxLaps: config.maxLaps,
-          name: config.name || "",
-          ssid: config.ssid || "",
-          pwd: config.pwd || "",
-          // LED settings
-          ledMode: config.ledMode,
-          ledBrightness: config.ledBrightness,
-          ledColor: config.ledColor,
-          ledPreset: config.ledPreset,
-          ledSpeed: config.ledSpeed,
-          ledCount: config.ledCount,
-          ledFadeColor: config.ledFadeColor,
-          ledStrobeColor: config.ledStrobeColor,
-          ledManualOverride: config.ledManualOverride,
-          // Track settings
-          tracksEnabled: config.tracksEnabled,
-          selectedTrackId: config.selectedTrackId,
-          // Webhook settings
-          webhooksEnabled: config.webhooksEnabled,
-          webhookCount: config.webhookCount,
-          webhookIPs: config.webhookIPs,
-          gateLEDsEnabled: config.gateLEDsEnabled,
-          webhookRaceStart: config.webhookRaceStart,
-          webhookRaceStop: config.webhookRaceStop,
-          webhookLap: config.webhookLap,
-          webhookEvents: config.webhookEvents,
-          webhookNames: config.webhookNames,
-          // Operation mode
-          opMode: config.opMode,
-        }),
+        body: JSON.stringify(backendPayload),
       })
-        .then((response) => response.json())
+        .then((response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.json();
+        })
         .then((data) => {
           console.log("Config imported:", data);
 
-          // Apply all client-side settings
-          // Theme
+          // Sync browser-local caches with imported settings
           if (config.theme) {
             localStorage.setItem("theme", config.theme);
           }
-          // Audio settings
+          if (config.customThemeColors && typeof config.customThemeColors === "object") {
+            localStorage.setItem("themeCustomColors", JSON.stringify(config.customThemeColors));
+          } else if (config.customBgColor || config.customPrimaryColor || config.customTextColor || config.customMenuColor || config.customSecondaryColor) {
+            const bg = config.customBgColor || "#263238";
+            const primary = config.customPrimaryColor || "#009688";
+            const text = config.customTextColor || "#B0BEC5";
+            const menu = config.customMenuColor || "#37474F";
+            const secondary = config.customSecondaryColor || "#607D8B";
+            localStorage.setItem("themeCustomColors", JSON.stringify({
+              "--custom-background": bg,
+              "--custom-primary": primary,
+              "--custom-primary-dark": adjustBrightness(primary, -20),
+              "--custom-text": text,
+              "--custom-menu": menu,
+              "--custom-secondary": secondary,
+              "--custom-border": menu,
+            }));
+          }
+          if (config.beepVolume !== undefined && Number.isFinite(Number(config.beepVolume))) {
+            localStorage.setItem("beepVolume", String(Math.max(0, Math.min(100, parseInt(config.beepVolume, 10)))));
+          }
           if (config.lapFormat) {
             localStorage.setItem("lapFormat", config.lapFormat);
           }
@@ -9697,15 +9759,17 @@ function importConfig(input) {
           if (config.ttsEngine) {
             localStorage.setItem("ttsEngine", config.ttsEngine);
           }
-          // Pilot frontend settings
           if (config.pilotCallsign !== undefined) {
             localStorage.setItem("pilotCallsign", config.pilotCallsign);
           }
           if (config.pilotPhonetic !== undefined) {
             localStorage.setItem("pilotPhonetic", config.pilotPhonetic);
           }
-          if (config.pilotColor) {
-            localStorage.setItem("pilotColor", config.pilotColor);
+          if (config.pilotColor !== undefined) {
+            const rgb = normalizeRgbColorInt(config.pilotColor);
+            if (rgb !== undefined) {
+              localStorage.setItem("pilotColor", "#" + ("000000" + rgb.toString(16)).slice(-6).toUpperCase());
+            }
           }
           // LED settings
           if (config.ledPreset !== undefined) {
@@ -9716,13 +9780,15 @@ function importConfig(input) {
             const ledSolidColor = document.getElementById("ledSolidColor");
             if (ledSolidColor) ledSolidColor.value = config.ledSolidColor;
           }
-          if (config.ledFadeColor) {
+          if (config.ledFadeColor !== undefined) {
             const ledFadeColor = document.getElementById("ledFadeColor");
-            if (ledFadeColor) ledFadeColor.value = config.ledFadeColor;
+            const rgb = normalizeRgbColorInt(config.ledFadeColor);
+            if (ledFadeColor && rgb !== undefined) ledFadeColor.value = "#" + ("000000" + rgb.toString(16)).slice(-6).toUpperCase();
           }
-          if (config.ledStrobeColor) {
+          if (config.ledStrobeColor !== undefined) {
             const ledStrobeColor = document.getElementById("ledStrobeColor");
-            if (ledStrobeColor) ledStrobeColor.value = config.ledStrobeColor;
+            const rgb = normalizeRgbColorInt(config.ledStrobeColor);
+            if (ledStrobeColor && rgb !== undefined) ledStrobeColor.value = "#" + ("000000" + rgb.toString(16)).slice(-6).toUpperCase();
           }
           if (config.ledSpeed !== undefined) {
             const ledSpeed = document.getElementById("ledSpeed");
@@ -9734,12 +9800,12 @@ function importConfig(input) {
           }
           if (config.ledManualOverride !== undefined) {
             const ledManualOverride = document.getElementById("ledManualOverride");
-            if (ledManualOverride) ledManualOverride.checked = config.ledManualOverride;
+            if (ledManualOverride) ledManualOverride.checked = !!config.ledManualOverride;
           }
           // Battery monitoring
           if (config.batteryMonitoring !== undefined) {
             const batteryToggle = document.getElementById("batteryMonitorToggle");
-            if (batteryToggle) batteryToggle.checked = config.batteryMonitoring;
+            if (batteryToggle) batteryToggle.checked = !!config.batteryMonitoring;
           }
 
           alert(i18n.t("messages.config_imported"));

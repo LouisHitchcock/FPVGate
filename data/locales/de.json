@@ -611,7 +611,7 @@
       "obs_step1": "1. Klicken Sie \"Öffnen\" um das OSD in einem neuen Tab zu sehen",
       "obs_step2": "2. Klicken Sie \"URL Kopieren\" um den Link zu kopieren",
       "obs_step3": "3. Fügen Sie in OBS eine Browser-Quelle hinzu und fügen Sie die URL ein",
-      "obs_step4": "4. Setzen Sie Breite auf 1920 und Höhe auf 1080 (oder 1080x1920 für vertikal)"
+      "obs_step4": "4. Setzen Sie Breite auf 1920 und Höhe auf 1080 (oder 1080x1440 für vertikal)"
     },
     "firmware": {
       "title": "Firmware",

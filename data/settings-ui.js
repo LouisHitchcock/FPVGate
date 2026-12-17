@@ -199,14 +199,6 @@ const SettingsUI = (() => {
           <select id="c5bBand" class="c5b-sel-sm" aria-label="Fill band"></select>
           <button type="button" class="c5b-chip" id="c5bFill">Fill 1–8</button>
         </div>
-        <div class="c5b-tb-group">
-          <span class="c5b-lbl">Gain</span>
-          <span class="c5b-stepper">
-            <button type="button" class="c5b-step-btn" data-c5b-gain="-1" aria-label="Decrease gain">−</button>
-            <input type="number" id="c5bGain" class="c5b-gain-val" min="0" max="89" value="30" aria-label="C5 receiver gain" />
-            <button type="button" class="c5b-step-btn" data-c5b-gain="1" aria-label="Increase gain">+</button>
-          </span>
-        </div>
         <button type="button" class="c5b-chip c5b-cal-jump" id="c5bCalJump">Calibrate RSSI →</button>
       </div>
       <div class="c5b-tbl">
@@ -222,7 +214,6 @@ const SettingsUI = (() => {
     `;
     const rowsEl = host.querySelector('#c5bRows');
     const bandSel = host.querySelector('#c5bBand');
-    const gainInp = host.querySelector('#c5bGain');
     const pillEl = host.querySelector('#c5bModePill');
     const saveEl = host.querySelector('#c5bSaveNote');
     const evBanner = host.querySelector('#c5bEventBanner');
@@ -260,10 +251,8 @@ const SettingsUI = (() => {
       const tuned = st.pilots.filter(p => p.freq).length;
       pillEl.textContent = `ESP32-C5 Multi-Pilot · ${racing} racing / ${tuned} tuned`;
       saveEl.textContent = st.live.race ? 'Race active — channels locked' : ({ pending: 'Unsaved…', saving: 'Saving…', saved: 'Synced ✓', error: 'Save failed' }[st.saveState] || '');
-      if (document.activeElement !== gainInp) gainInp.value = String(st.gain);
       const locked = !!st.live.race;
-      gainInp.disabled = locked;
-      host.querySelectorAll('[data-c5b-gain],[data-c5b-preset],#c5bFill,#c5bBand').forEach(el => { el.disabled = locked; });
+      host.querySelectorAll('[data-c5b-preset],#c5bFill,#c5bBand').forEach(el => { el.disabled = locked; });
 
       // Highlight matching preset chip
       const curFreqs = st.pilots.map(p => p.freq);
@@ -306,8 +295,6 @@ const SettingsUI = (() => {
     host.addEventListener('click', e => {
       const preset = e.target.closest('[data-c5b-preset]');
       if (preset) { C5UI.applyPreset(preset.dataset.c5bPreset); return; }
-      const gBtn = e.target.closest('[data-c5b-gain]');
-      if (gBtn) { C5UI.setGain(C5UI.getGain() + +gBtn.dataset.c5bGain); return; }
       if (e.target.closest('#c5bFill')) { C5UI.applyBand(+bandSel.value); return; }
       const calSlot = e.target.closest('[data-c5b-cal-slot]');
       if (calSlot) {
@@ -329,7 +316,6 @@ const SettingsUI = (() => {
 
     host.addEventListener('change', e => {
       const t = e.target;
-      if (t === gainInp) { C5UI.setGain(+t.value); return; }
       const i = +t.dataset.i;
       if (!Number.isInteger(i)) return;
       if (t.classList.contains('c5b-freq')) {

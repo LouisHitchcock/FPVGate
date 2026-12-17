@@ -612,7 +612,7 @@
       "obs_step1": "1. Cliquez \"Ouvrir\" pour prévisualiser l'OSD dans un nouvel onglet",
       "obs_step2": "2. Cliquez \"Copier URL\" pour copier le lien",
       "obs_step3": "3. Dans OBS, ajoutez une Source Navigateur et collez l'URL",
-      "obs_step4": "4. Définissez largeur à 1920 et hauteur à 1080 (ou 1080x1920 pour vertical)"
+      "obs_step4": "4. Définissez largeur à 1920 et hauteur à 1080 (ou 1080x1440 pour vertical)"
     },
     "firmware": {
       "title": "Firmware",

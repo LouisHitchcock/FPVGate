@@ -139,7 +139,6 @@ const C5UI = (() => {
           <div class="c5p-headctl">
             <select id="c5pBand" class="c5p-mini" title="Band">${bandOpts}</select>
             <button class="c5p-btn c5p-small" id="c5pFill" title="Put the band's channels in pilots 1-8">Fill</button>
-            <span class="c5p-step" title="Receiver gain"><span class="c5p-ctl-l">Gain</span><button class="c5p-btn c5p-small c5p-sq" data-gain="-1">−</button><input type="number" id="c5pGain" class="c5p-mini" min="0" max="89" value="${gain}"><button class="c5p-btn c5p-small c5p-sq" data-gain="1">+</button></span>
             <button class="calib-wizard-btn" id="c5pCalStart" title="Measure the empty gate and practice passes to suggest thresholds">Auto-calibrate</button>
           </div>
         </div>
@@ -275,8 +274,6 @@ const C5UI = (() => {
 
   function wire() {
     $("#c5pFill").onclick = fillFromBand;
-    $("#c5pGain").onchange = e => setGain(+e.target.value);
-    document.querySelectorAll("[data-gain]").forEach(b => { b.onclick = () => setGain(gain + +b.dataset.gain); });
     $("#c5pWindow").onchange = e => { windowS = +e.target.value; };
     $("#c5pAllTh").onchange = e => { showAllThresholds = e.target.checked; };
     $("#c5pPause").onclick = () => {
@@ -599,7 +596,7 @@ const C5UI = (() => {
     recordCalibrationSample(rssi, d);
     if (live.race !== lastRaceState) { lastRaceState = live.race; emitChange(); }
     if (built) {
-      document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pGain, [data-gain], #c5pFill, #c5pBand").forEach(el => { el.disabled = false; });
+      document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pFill, #c5pBand").forEach(el => { el.disabled = false; });
       $("#c5pCalStart").disabled = live.race || calib.phase === "ambient" || calib.phase === "recording";
       const liveBar = $("#c5pLiveBar");
       if (liveBar) {
@@ -715,7 +712,6 @@ const C5UI = (() => {
         ? `C5 online · scanning ${plural} continuously`
         : `C5 online · ${live.st || "?"}${live.mhz ? " · tuning " + live.mhz + " MHz (" + channelName(live.mhz) + ")" : ""}` +
           ` · ${plural}, one ${SLOT_MS} ms slot each every ${enabled * SLOT_MS} ms (older C5 firmware)`;
-      msg += ` · gain ${live.gain ?? gain}`;
       const racers = pilots.map((_, i) => i).filter(isRacer);
       if (racers.length === 1) {
         msg += ` · single-pilot race: ${pilotLabel(racers[0])}`;
@@ -1198,8 +1194,6 @@ const C5UI = (() => {
       });
       refreshCardStates();
     }
-    const inp = $("#c5pGain");
-    if (inp && document.activeElement !== inp) inp.value = gain;
     emitChange();
   }
 

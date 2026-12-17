@@ -1122,12 +1122,12 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
     server.on("/api/v1/event", HTTP_GET, [storage](AsyncWebServerRequest *request) {
         const auto lease = director ? director->readLease() : nullptr;
         if (!lease) {
-            request->send(503);
+            request->send(503, "application/json", "{\"error\":\"event storage busy or recovery required\"}");
             return;
         }
         size_t length = 0;
         if (!storage->fileSize(EventDirector::PATH, length) || !length) {
-            request->send(404);
+            request->send(404, "application/json", "{\"error\":\"no event\"}");
             return;
         }
         const String prefix = String("{\"schemaVersion\":1,\"gateId\":\"") + gate + "\",\"event\":";
@@ -1157,7 +1157,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
                 doc["schemaVersion"] = 1;
                 doc["gateId"] = gate;
                 if (!history->writeTraceIndex(doc["traces"].to<JsonArray>()) || doc.overflowed()) {
-                    request->send(503);
+                    request->send(503, "application/json", "{\"error\":\"trace index unavailable\"}");
                     return;
                 }
                 request->send(200, "application/json", encode(doc));
@@ -1175,12 +1175,12 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         String param = r->hasParam("since") ? r->getParam("since")->value() : String("0");
         uint64_t since = strtoull(param.c_str(), nullptr, 10);
         if (!param.length() || strspn(param.c_str(), "0123456789") != param.length() || since > UINT32_MAX) {
-            r->send(400);
+            r->send(400, "application/json", "{\"error\":\"invalid since parameter\"}");
             return;
         }
         Lock lock(mutex);
         if (!rhRing) {
-            r->send(503);
+            r->send(503, "application/json", "{\"error\":\"pass replay unavailable\"}");
             return;
         }
         const uint32_t oldest = rhLatest - std::min(rhLatest, RingCapacity);
@@ -1200,7 +1200,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
             if (pass.levelUs >= 0) entry["levelUs"] = pass.levelUs;
         }
         if (doc.overflowed()) {
-            r->send(503);
+            r->send(503, "application/json", "{\"error\":\"pass replay response too large\"}");
             return;
         }
         r->send(200, "application/json", encode(doc));
@@ -1210,7 +1210,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         String param = r->hasParam("since") ? r->getParam("since")->value() : String("0");
         uint64_t seq = strtoull(param.c_str(), nullptr, 10);
         if (!param.length() || strspn(param.c_str(), "0123456789") != param.length() || seq > UINT32_MAX) {
-            r->send(400);
+            r->send(400, "application/json", "{\"error\":\"invalid since parameter\"}");
             return;
         }
         JsonDocument doc(&jsonAllocator);
@@ -1220,7 +1220,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
         auto arr = doc["passes"].to<JsonArray>();
         replay(seq, [&](const Record &rec) { fields(arr.add<JsonObject>(), rec); });
         if (doc.overflowed()) {
-            r->send(503);
+            r->send(503, "application/json", "{\"error\":\"pass replay response too large\"}");
             return;
         }
         r->send(200, "application/json", encode(doc));
@@ -1246,7 +1246,7 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
                                                                           JsonVariant &json) {
         Lock lock(mutex);
         if (!json["slot"].is<uint8_t>() || json["slot"].as<int>() >= nodes() || !json["peak"].is<uint8_t>()) {
-            r->send(400);
+            r->send(400, "application/json", "{\"error\":\"invalid slot or peak\"}");
             return;
         }
         uint8_t i = json["slot"], level = json["peak"];

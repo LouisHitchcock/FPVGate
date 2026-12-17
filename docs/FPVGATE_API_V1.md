@@ -51,7 +51,7 @@ The HTTP equivalent, `GET /api/v1/passes?since=40`, returns `bootId`, `latestSeq
 
 ## Tuning slots
 
-POST JSON to `/api/v1/slots`. A batch accepts 1-8 distinct slots on C5 or slot 0 on a single-pilot receiver. Validate against `radio.minMhz`, `radio.maxMhz` and the C5 gain range from `/info`. Frequency 0 parks the receiver slot. Thresholds are 0-255 with enter strictly greater than exit.
+POST JSON to `/api/v1/slots`. A batch accepts 1-8 distinct slots on C5 or slot 0 on a single-pilot receiver. Validate against `radio.minMhz`, `radio.maxMhz` and the C5 gain range from `/info`. Frequency 0 parks the receiver slot. Thresholds are 0-255 with enter strictly greater than exit. `gain` (and `radio.gain` in `/api/v1/info`) is an advanced/internal C5 receiver parameter (default `30`, not exposed in the web UI).
 
 ```json
 {"slots":[{"slot":0,"frequencyMhz":5658,"enter":72,"exit":68},{"slot":1,"frequencyMhz":0}],"gain":42}
@@ -72,16 +72,16 @@ Saved race results continue to use the existing paginated endpoint. [Race result
 | Endpoint | Response |
 | --- | --- |
 | `GET /api/v1/race` | Race state, elapsed time in milliseconds, lap and time limits, heat step, group name and per-slot laps, best lap and last lap in milliseconds. |
-| `POST /api/v1/race/countdown` | Request the gate countdown cue. |
-| `POST /api/v1/race/start` | Start the gate race. On C5, HTTP 202 acknowledges the queued request. Watch the race stream for the resulting state. |
-| `POST /api/v1/race/stop` | Stop the race using the gate's normal result-saving path. |
-| `POST /api/v1/race/clear` | Clear the live lap table. A C5 race must be stopped and saved first. |
-| `GET /api/v1/event` | A JSON envelope with `schemaVersion`, `gateId` and the Event Director document in `event`. HTTP 404 indicates that no event is stored. |
+| `POST /api/v1/race/countdown` | Request the gate countdown cue. Returns HTTP 200 `{"ok":true}`. |
+| `POST /api/v1/race/start` | Start the gate race. Returns HTTP 200 `{"ok":true}` on single-pilot receivers, HTTP 202 `{"ok":true,"queued":true,"gateManaged":true}` on C5, or HTTP 409 `{"ok":false,"error":"..."}` if busy/blocked. Watch the race stream for the resulting state. |
+| `POST /api/v1/race/stop` | Stop the race using the gate's normal result-saving path. Returns HTTP 200 `{"ok":true}` (or HTTP 202 `{"ok":true,"queued":true,"gateManaged":true}` on C5). |
+| `POST /api/v1/race/clear` | Clear the live lap table. A C5 race must be stopped and saved first. Returns HTTP 200 `{"ok":true}`, HTTP 202 `{"ok":true,"queued":true,"gateManaged":true}` on C5, or HTTP 409 `{"ok":false,"error":"..."}`. |
+| `GET /api/v1/event` | A JSON envelope with `schemaVersion`, `gateId` and the Event Director document in `event`. HTTP 404 returns `{"error":"no event"}`; HTTP 503 returns `{"error":"..."}`. |
 | `GET /api/v1/diagnostics` | C5 link status, scan rate in records per second, UART errors, pass counters, battery voltage, free heap, uptime and active stream counts. |
 | `GET /api/v1/traces` | Index of saved races with RSSI traces, keyed by race timestamp. |
 | `GET /api/v1/traces/{timestamp}` | Saved Marshal RSSI trace. The response uses the receiver capture format, binary for v2 and JSON for legacy traces. Check Content-Type before decoding. |
 
-The trace endpoint exports saved RSSI samples at the recorder's interval and resolution. The live WebSocket remains the source for 10-bit C5 peaks and threshold edges.
+The trace endpoint exports saved RSSI samples at the recorder's interval and resolution. The live WebSocket remains the source for 10-bit C5 peaks and threshold edges. All HTTP error responses on `/api/v1/*` and `/api/rh/passes` return structured JSON (`{"error":"..."}`).
 
 ## SlapRF WebSocket extensions
 

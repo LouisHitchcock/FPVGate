@@ -27,12 +27,23 @@ if (process.argv.includes('--phase2')) {
   assert.equal(index.gateId, info.gateId);
   const eventResponse = await fetch(new URL('/api/v1/event', base), {signal:AbortSignal.timeout(5000)});
   assert.ok([200,404].includes(eventResponse.status));
+  const eventBody = await eventResponse.json();
   if (eventResponse.ok) {
-    const event = await eventResponse.json();
-    assert.equal(event.gateId, info.gateId);
-    assert.equal(event.schemaVersion, 1);
-    assert.ok(event.event);
+    assert.equal(eventBody.gateId, info.gateId);
+    assert.equal(eventBody.schemaVersion, 1);
+    assert.ok(eventBody.event);
+  } else {
+    assert.equal(typeof eventBody.error, 'string');
   }
+  const badSince = await fetch(new URL('/api/v1/passes?since=abc', base), {signal:AbortSignal.timeout(5000)});
+  assert.equal(badSince.status, 400);
+  assert.equal(typeof (await badSince.json()).error, 'string');
+  const badRhSince = await fetch(new URL('/api/rh/passes?since=abc', base), {signal:AbortSignal.timeout(5000)});
+  assert.equal(badRhSince.status, 400);
+  assert.equal(typeof (await badRhSince.json()).error, 'string');
+  const countdownRes = await fetch(new URL('/api/v1/race/countdown', base), {method:'POST', signal:AbortSignal.timeout(5000)});
+  assert.equal(countdownRes.status, 200);
+  assert.equal((await countdownRes.json()).ok, true);
 }
 if (process.argv.includes('--slaprf')) {
   const udp = createSocket('udp4');

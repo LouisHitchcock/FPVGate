@@ -113,14 +113,6 @@ export function mountReceiverTuning(host) {
           <span class="rt-dot" id="rtLiveDot"></span>
           <span id="rtLiveText">Waiting for receiver data…</span>
         </div>
-        <div class="rt-gain-ctl" id="rtGainWrap">
-          <span class="rt-ctl-lbl">Gain</span>
-          <span class="c5b-stepper">
-            <button type="button" class="c5b-step-btn" data-rt-gain="-1" aria-label="Decrease gain">−</button>
-            <input type="number" id="rtGainInput" class="c5b-gain-val" min="0" max="89" value="30" aria-label="C5 receiver gain" />
-            <button type="button" class="c5b-step-btn" data-rt-gain="1" aria-label="Increase gain">+</button>
-          </span>
-        </div>
       </div>
 
       <section class="rt-card">
@@ -186,25 +178,12 @@ export function mountReceiverTuning(host) {
   const wfCanvas = $("rtWfCanvas");
   const liveDot = $("rtLiveDot");
   const liveText = $("rtLiveText");
-  const gainWrap = $("rtGainWrap");
-  const gainInput = $("rtGainInput");
   const specMeta = $("rtSpecMeta");
   const strongestEl = $("rtStrongest");
   const inspectEl = $("rtInspect");
   const pauseBtn = $("rtPauseBtn");
 
   const isC5 = () => document.getElementById("receiverRadio")?.value === "2" && typeof C5UI !== "undefined";
-
-  function syncGainUi() {
-    const c5 = isC5();
-    gainWrap.hidden = !c5;
-    if (!c5) return;
-    const st = C5UI.getState();
-    if (document.activeElement !== gainInput) gainInput.value = String(st.gain);
-    const dis = !!st.live.race;
-    gainInput.disabled = dis;
-    host.querySelectorAll("[data-rt-gain]").forEach(b => { b.disabled = dis; });
-  }
 
   // Event wiring
   $("rtViewMode").addEventListener("change", e => { viewMode = e.target.value; });
@@ -221,14 +200,6 @@ export function mountReceiverTuning(host) {
   $("rtClearWf").addEventListener("click", () => {
     clearedAfter = performance.now() / 1000;
     peaks.clear();
-  });
-  gainInput.addEventListener("change", () => {
-    if (isC5()) C5UI.setGain(+gainInput.value);
-  });
-  host.querySelectorAll("[data-rt-gain]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      if (isC5()) C5UI.setGain(C5UI.getGain() + +btn.dataset.rtGain);
-    });
   });
 
   function selectSlot(slot) {
@@ -714,19 +685,15 @@ export function mountReceiverTuning(host) {
     const state = getChannels(nowS);
     const modal = host.closest("#settingsModal") || document.documentElement;
     const tok = themeTokens(modal);
-    syncGainUi();
     drawSpectrum(state, tok);
     drawWaterfall(state, nowS, tok);
     updateReadouts(state);
   }
 
-  const unsubC5 = typeof C5UI !== "undefined" && C5UI.subscribe ? C5UI.subscribe(() => { if (active) syncGainUi(); }) : () => {};
-
   function setActive(on) {
     active = !!on;
     if (active) {
       if (!singleTimer) singleTimer = setInterval(sampleSinglePilot, 100);
-      syncGainUi();
       if (!rafId) rafId = requestAnimationFrame(tick);
     } else {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
@@ -736,7 +703,6 @@ export function mountReceiverTuning(host) {
 
   function destroy() {
     setActive(false);
-    unsubC5();
     host.innerHTML = "";
   }
 
