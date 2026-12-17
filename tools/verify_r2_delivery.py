@@ -1,4 +1,4 @@
-"""Check an already published stable FPVGate release without publishing or flashing."""
+"""Check an already published FPVGate release without publishing or flashing."""
 import argparse
 import hashlib
 import json
@@ -7,6 +7,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from package_release import BOARDS, OFFSETS, OTADATA_OFFSET, PARTS, filesystem_offset
+from publish_r2_release import TAG, is_prerelease
 
 API = "https://api.fpvgate.xyz"
 R2 = "https://downloads.fpvgate.xyz"
@@ -15,12 +16,16 @@ R2 = "https://downloads.fpvgate.xyz"
 def validate_catalogues(version, commit, manifest, index):
     if manifest.get("schema") != 1 or manifest.get("version") != version or manifest.get("commit") != commit:
         raise ValueError(f"R2 manifest does not identify {version} at {commit}")
-    if index.get("schema") != 1 or version not in index.get("versions", {}):
-        raise ValueError(f"Firmware API does not list {version} in schema 1")
+    # Pre-releases are listed apart, so tools reading `versions` never get one.
+    group = "prereleases" if is_prerelease(version) else "versions"
+    if manifest.get("prerelease", False) != is_prerelease(version):
+        raise ValueError(f"R2 manifest marks {version} as the wrong release type")
+    if index.get("schema") != 1 or version not in (index.get(group) or {}):
+        raise ValueError(f"Firmware API does not list {version} under {group} in schema 1")
 
     expected = {environment.lower(): environment for environment, _, _ in BOARDS}
     manifest_boards = manifest.get("boards", {})
-    index_boards = index["versions"][version].get("boards", {})
+    index_boards = index[group][version].get("boards", {})
     for name, boards in (("R2 manifest", manifest_boards), ("Firmware API", index_boards)):
         if set(boards) != set(expected):
             raise ValueError(
@@ -86,8 +91,8 @@ def main():
     parser.add_argument("--commit", required=True, help="Full SHA of the approved S3 source commit")
     parser.add_argument("--verify-bytes", action="store_true", help="Download and hash every part directly from R2")
     args = parser.parse_args()
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.version):
-        parser.error("Use a stable vMAJOR.MINOR.PATCH version")
+    if not TAG.fullmatch(args.version):
+        parser.error("Use a release tag such as v1.9.1 or v1.9.1-rc.1")
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         parser.error("Use the full lowercase Git commit SHA")
     try:

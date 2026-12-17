@@ -1,4 +1,8 @@
-"""Publish verified stable FPVGate releases with an immutable R2 manifest."""
+"""Publish verified FPVGate releases with an immutable R2 manifest.
+
+Stable tags (v1.9.1) and pre-release tags (v1.9.1-rc.1) both go to R2. The
+manifest marks pre-releases, and the firmware API lists them apart from
+stable releases."""
 
 import argparse
 import hashlib
@@ -12,7 +16,27 @@ import tempfile
 from package_release import BOARDS, OFFSETS, OTADATA_OFFSET, PARTS, filesystem_offset
 
 
-def collect(root, version, commit):
+TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?")
+
+
+def is_prerelease(version):
+    return "-" in version
+
+
+def summary(notes):
+    """The first paragraph of release notes, as one line."""
+    paragraph = []
+    for line in notes.splitlines():
+        line = line.strip()
+        if line.startswith("#") or (not line and not paragraph):
+            continue
+        if not line:
+            break
+        paragraph.append(line)
+    return " ".join(paragraph)
+
+
+def collect(root, version, commit, date=None):
     sums = {}
     for line in (root / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split("  ", 1)
@@ -46,13 +70,19 @@ def collect(root, version, commit):
                   if name in sums), None)
     if notes:
         add(notes, f"{prefix}/{notes}")
-    return files, {
+    manifest = {
         "schema": 1,
         "version": version,
         "commit": commit,
+        "prerelease": is_prerelease(version),
         "boards": boards,
         "release_notes": f"https://downloads.fpvgate.xyz/{prefix}/{notes}" if notes else None,
     }
+    if date:
+        manifest["date"] = date
+    if notes:
+        manifest["summary"] = summary((root / notes).read_text(encoding="utf-8"))
+    return files, manifest
 
 
 def immutable_upload(endpoint, key, path, digest, content_type):
@@ -77,10 +107,12 @@ def main():
     parser.add_argument("version")
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.version):
-        parser.error("Use a stable vMAJOR.MINOR.PATCH release tag")
+    if not TAG.fullmatch(args.version):
+        parser.error("Use a release tag such as v1.9.1 or v1.9.1-rc.1")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    files, manifest = collect(Path("release") / args.version, args.version, commit)
+    # The commit's date, so a re-run writes the same manifest bytes.
+    date = subprocess.check_output(["git", "show", "-s", "--format=%cs", "HEAD"], text=True).strip()
+    files, manifest = collect(Path("release") / args.version, args.version, commit, date)
     if args.verify_only:
         print(f"Verified {len(files)} release files for {len(manifest['boards'])} boards")
         return
