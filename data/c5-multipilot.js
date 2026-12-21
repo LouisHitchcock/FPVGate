@@ -159,7 +159,6 @@ const C5UI = (() => {
             <span class="c5p-lv-rule"><i class="c5p-lv-dot f"></i>Saved to flash on Stop</span>
           </div>
           <div class="c5p-lv-acts">
-            <button type="button" class="c5p-btn c5p-small c5p-lv-recalc" id="c5pRecalcBtn" title="Re-run lap detection on the live race RSSI trace with current thresholds &amp; Min Lap">↻ Recalculate laps</button>
             <span id="c5pLiveStatus" class="c5p-lv-status" role="status" aria-live="polite"></span>
           </div>
         </section>
@@ -319,32 +318,6 @@ const C5UI = (() => {
     const decBtn = $("#c5pLiveMinLapDec"), incBtn = $("#c5pLiveMinLapInc");
     if (decBtn) decBtn.onclick = () => stepMinLap(-0.5);
     if (incBtn) incBtn.onclick = () => stepMinLap(0.5);
-    const recalcBtn = $("#c5pRecalcBtn");
-    if (recalcBtn) {
-      recalcBtn.onclick = async () => {
-        const st = $("#c5pLiveStatus");
-        recalcBtn.disabled = true;
-        if (st) st.textContent = "Recalculating from live RSSI…";
-        try {
-          if (saveTimer) {
-            clearTimeout(saveTimer);
-            saveTimer = null;
-            await saveConfig();
-            setSaveState("saved");
-          }
-          const r = await fetch("/api/c5/race/recalculate", { method: "POST" });
-          const body = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
-          if (st) st.textContent = "Laps recalculated ✓";
-          if (typeof c5RaceResync === "function") c5RaceResync();
-        } catch (err) {
-          if (st) st.textContent = "Recalculate failed: " + (err.message || err);
-        } finally {
-          recalcBtn.disabled = false;
-        }
-      };
-    }
-
     // The pilot rows and the selected-pilot editor share these handlers;
     // every pilot control carries its slot in data-i.
     const cards = document.getElementById("c5Panel");

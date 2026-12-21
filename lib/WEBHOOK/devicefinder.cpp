@@ -2,8 +2,12 @@
 
 #include <WiFi.h>
 #include <esp_heap_caps.h>
-#include <esp_netif_sta_list.h>
 #include <esp_wifi.h>
+#if __has_include(<esp_wifi_ap_get_sta_list.h>)
+#include <esp_wifi_ap_get_sta_list.h>
+#else
+#include <esp_netif_sta_list.h>
+#endif
 #include <mdns.h>
 
 #include "debug.h"
@@ -37,14 +41,17 @@ static bool isOwnAddress(const char* ip) {
 
 static void collectHotspotClients() {
     if (!(WiFi.getMode() & WIFI_MODE_AP)) return;
-    wifi_sta_list_t wifiList;
-    esp_netif_sta_list_t ipList;
-    memset(&wifiList, 0, sizeof(wifiList));
-    memset(&ipList, 0, sizeof(ipList));
+    wifi_sta_list_t wifiList{};
     if (esp_wifi_ap_get_sta_list(&wifiList) != ESP_OK) return;
+#if __has_include(<esp_wifi_ap_get_sta_list.h>)
+    wifi_sta_mac_ip_list_t ipList{};
+    if (esp_wifi_ap_get_sta_list_with_ip(&wifiList, &ipList) != ESP_OK) return;
+#else
+    esp_netif_sta_list_t ipList{};
     if (esp_netif_get_sta_list(&wifiList, &ipList) != ESP_OK) return;
+#endif
     for (int i = 0; i < ipList.num; i++) {
-        const esp_netif_sta_info_t& s = ipList.sta[i];
+        const auto& s = ipList.sta[i];
         if (s.ip.addr == 0) continue;  // associated but no DHCP lease yet
         char ip[16];
         snprintf(ip, sizeof(ip), IPSTR, IP2STR(&s.ip));

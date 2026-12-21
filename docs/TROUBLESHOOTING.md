@@ -30,7 +30,8 @@ it FAT32 (on Windows, cards up to 32 GB can be formatted FAT32 directly).
 | *SD absent* in Diagnostics / self-test *SD card* fails | Card seated? FAT32? ≤ 32 GB? On a DIY build check the board's SD pins, 3.3 V at the card and common ground. Then **Diagnostics > Retry SD mount** (works while the gate is idle). |
 | No voice announcements, beeps only | Copy the `voice_*` folders to the card **root** (not inside an extra `SD_Card` folder). See [SD setup](SD_CARD_MIGRATION_GUIDE.md). |
 | Card works on a PC but not in the gate | Reformat FAT32 (not exFAT/NTFS); try a smaller or different-brand card. |
-| Recalculate Laps says *no live RSSI capture available* | The race's RSSI trace is written to SD; no SD card, no recalculation or Visual Marshal trace. |
+| Race History says it is busy after power-on | The gate is still listing the card's races, which takes about 3 minutes per 1,000 races. Wait, or export and clear old races to shorten it. Timing is not affected. |
+| An older Calibration page still offers live recalculation | Reload the page. To recalculate from a capture, stop and save the race and open it in Visual Marshal. |
 
 ### A race could not be saved: Retry Save or Discard & Reset
 
@@ -90,6 +91,7 @@ More: [C5 multi-pilot guide](C5_MULTI_PILOT.md#troubleshooting).
 | --- | --- |
 | Upgrading from 1.7.x | Flash once over USB with the [web flasher](https://fpvgate.xyz/flasher.html); 1.8 changed the partition table, so OTA from 1.7.x cannot work. Later updates can go over the air. |
 | OTA failed or the page is blank after an update | App and filesystem must match: re-run **Firmware & backup > Install Update** (it installs both), or upload both files with **Use my own files**. |
+| "Web interface files are incomplete" page | The firmware runs, but the web interface files failed their check at startup, usually because a filesystem update was interrupted. Choose **Open the built-in updater**, select **LittleFS / SPIFFS**, upload the `littlefs.bin` that matches the firmware, then restart. `/api/system/info` reports `filesystem.assets` as `verified`, `failed` or `unverified` (an image built before v1.9.1). |
 | Gate won't boot after an update | Recover over USB: open the web flasher, hold **BOOT** while plugging in (or while pressing reset), select the exact board and flash. A full wired flash includes `boot_app0.bin` at `0xe000`, which selects the freshly flashed app. |
 | Old version still running after a wired flash | `boot_app0.bin` missing: the board kept booting the previous OTA slot. Use the release's flash instructions. |
 | Wrong filesystem offset | 8 MB boards `0x410000`, 16 MB boards (S3-ETH, XIAO S3 Plus) `0x610000`, Super Mini `0x290000`. The LCD-2 uses the 8 MB layout (`0x410000`). |

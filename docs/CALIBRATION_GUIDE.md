@@ -173,21 +173,19 @@ thresholds are wrong.
   **Min Lap (s)** (0.5-60 s). Changes apply **immediately** in RAM and on the
   C5 receiver. Saving to flash/NVS is **deferred until Stop**, so storage
   never stalls the race.
-- Press **Recalculate Laps** to re-run lap detection for the race so far,
-  using the new thresholds and Min Lap Time (`POST /api/c5/race/recalculate`,
-  optionally `?pilot=0..7`). The gate streams the race's RSSI trace back from
-  the SD card in 512-byte chunks, so it is safe on low-RAM boards, and every
-  connected browser updates through the `c5RaceSync` event.
+- To recalculate from the RSSI trace, stop and save the race, then open it in
+  Visual Marshal. Older clients calling `POST /api/c5/race/recalculate` receive
+  a conflict response.
 - **Discard** a false or short lap with the **✕** next to it in the live race
   table (see [Discarding a lap](#discarding-a-lap)).
 - **Double-click** a pilot's name or lap column on the Race screen to open
   Visual Marshal on the race so far. Move, add or discard crossings, adjust
   Min Lap, refresh the trace, and **Save Changes** to replace that race's
-  live laps (`POST /api/c5/race/setLaps`).
+  live laps (`POST /api/c5/race/setLaps`). The editor saves against the lap
+  revision from `GET /api/c5/race`. If a crossing or another edit supersedes
+  that revision, reopen the editor or edit the saved race. Once practice
+  rolls its buffer, edit the saved session instead.
 - Channels, gain and which pilots race stay **locked** during a race.
-
-Recalculation needs the live RSSI capture on the SD card; without an SD card
-the gate answers *no live RSSI capture available to recalculate*.
 
 ### Discarding a lap
 

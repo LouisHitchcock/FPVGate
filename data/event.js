@@ -53,7 +53,7 @@ const RaceEvent = (() => {
       version: 3, name: "", nextId: 2, pilots: [], groups: [], races: [], active: null,
       seed: "roster", groupSize: 4, band: "R",
       formats: [{ id: 1, name: "3 laps", maxLaps: 3, timeLimitS: 0, minLapS: 3, countdown: 1, win: "first_to" }],
-      schedule: { blocks: [], pos: 0, auto: true, requireReview: true, autoChannels: true },
+      schedule: { blocks: [], pos: 0, auto: true, requireReview: false, autoChannels: true },
     };
   }
 
@@ -637,6 +637,8 @@ const RaceEvent = (() => {
   function applyFormat(f) {
     setRange("maxLaps", f.maxLaps, updateMaxLaps);
     setRange("maxHeatTime", Math.round(f.timeLimitS / 30), updateMaxHeatTime);
+    // Formats saved before the grace setting use the 30 s default.
+    if (typeof updateFinishGrace === "function") setRange("finishGrace", f.finishGraceS ?? 30, updateFinishGrace);
     setRange("minLap", f.minLapS, updateMinLap);
     const cd = document.getElementById("raceCountdownMode");
     if (cd) {
@@ -782,9 +784,15 @@ const RaceEvent = (() => {
       save();
       await flush();
       if (typeof EventDirectorUI !== "undefined") EventDirectorUI.select(null);
-      if (doc.schedule.auto && doc.schedule.pos < sequence().length) loadStep(doc.schedule.pos);
+      // Confirmation is saved; loading the next heat is a separate step that
+      // can fail (race started elsewhere, no C5 receiver). Never report the
+      // next heat as ready unless it loaded. Next Heat retries the load.
+      let loaded = true;
+      if (doc.schedule.auto && doc.schedule.pos < sequence().length) loaded = loadStep(doc.schedule.pos);
       else if (doc.schedule.auto) { doc.active = null; save(); }
-      note = "Results confirmed. Start the next race when the pilots are ready.";
+      note = loaded
+        ? "Results confirmed. Start the next race when the pilots are ready."
+        : `Results confirmed, but Heat ${doc.schedule.pos + 1} could not be loaded. Press Next Heat to retry.`;
     } catch (error) {
       doc.schedule.reviewRaceId = reviewId;
       note = `${error.message} Results remain pending. Retry, or export your edits and reload from gate.`;
@@ -818,9 +826,24 @@ const RaceEvent = (() => {
     save();
   }
 
-  // Race tab "Next Heat": skip to the following heat even if this one wasn't raced.
-  function nextHeat() {
-    if (!doc || raceRunning) return;
+  // Race tab "Next Heat": skip to the following heat even if this one wasn't
+  // raced. With a result awaiting review it becomes "Confirm & Next Heat", so
+  // racers never need the Event tab just to move on.
+  async function nextHeat() {
+    if (!doc || raceRunning || confirmingResults) return;
+    if (pendingReview()) {
+      const race = byId(doc.races, doc.schedule.reviewRaceId);
+      if (!race) { confirmResults(); return; }
+      const seq = sequence(), n = nextStep();
+      const lines = raceStandings(race).map((r, i) =>
+        `${i + 1}. ${pilotName(r.pilotId)}: ${r.lapCount} lap${r.lapCount === 1 ? "" : "s"}${r.lapCount ? ", " + fmtMs(r.total) : ""}`);
+      const then = n < seq.length ? `\n\nThen load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name}).` : "";
+      if (!confirm(`Confirm these results?\n\n${lines.join("\n")}${then}`)) return;
+      await confirmResults();
+      // A Marshal correction or a failed save keeps the review open with a note.
+      if (pendingReview()) return;
+      if (doc.schedule.auto) return;   // confirmResults already loaded it
+    }
     loadStep(nextStep());
   }
 
@@ -897,7 +920,7 @@ const RaceEvent = (() => {
   }
 
   function statusLine() {
-    if (doc.schedule.reviewRaceId) return { cls: "c5p-warn", text: "Race saved. Review and confirm results in Event before preparing another race." };
+    if (doc.schedule.reviewRaceId) return { cls: "c5p-warn", text: "Race saved. Check the results, then press Confirm & Next Heat (or confirm them in Event)." };
     const group = activeGroup();
     const seq = sequence();
     if (!group) {
@@ -998,9 +1021,12 @@ const RaceEvent = (() => {
     if (nextBtn) {
       const seq = doc && enabled ? sequence() : [];
       const n = doc && enabled ? nextStep() : 0;
+      const review = pendingReview();
       nextBtn.style.display = seq.length ? "" : "none";
-      nextBtn.disabled = raceRunning || pendingReview() || n >= seq.length;
-      nextBtn.title = n < seq.length ? `Load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name})` : "Every heat has been raced";
+      nextBtn.textContent = review ? "Confirm & Next Heat" : "Next Heat";
+      nextBtn.disabled = raceRunning || confirmingResults || (!review && n >= seq.length);
+      nextBtn.title = review ? "Confirm the saved results, then load the next heat"
+        : n < seq.length ? `Load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name})` : "Every heat has been raced";
     }
     if (!el) return;
     if (!group) {
@@ -1176,6 +1202,7 @@ const RaceEvent = (() => {
         <label>Rank results by<select class="c5p-mini" data-f="win">${winOpts(f.win)}</select></label>
         <label>Lap target<input type="number" class="c5p-mini" data-f="maxLaps" min="0" max="50" value="${f.maxLaps}" title="0 = no lap limit"></label>
         <label>Heat duration (seconds)<input type="number" class="c5p-mini" data-f="timeLimitS" min="0" max="1800" step="30" value="${f.timeLimitS}" title="Steps of 30 s; 0 = no time limit"></label>
+        <label>Finish lap grace (seconds)<input type="number" class="c5p-mini" data-f="finishGraceS" min="0" max="120" step="5" value="${f.finishGraceS ?? 30}" title="After the heat time, each pilot's next lap counts and ends their race. 0 = stop at the horn"></label>
         <label>Ignore laps shorter than (seconds)<input type="number" class="c5p-mini" data-f="minLapS" min="1" max="20" step="0.5" value="${f.minLapS}"></label>
         <label>Start countdown<select class="c5p-mini" data-f="countdown"><option value="1"${f.countdown == 1 ? " selected" : ""}>10 s countdown</option><option value="0"${f.countdown == 0 ? " selected" : ""}>Random 1–5 s</option></select></label>
         <span class="c5p-hint ev-frow-used">${used(f.id).length ? "Groups " + esc(used(f.id).join(", ")) : "Not used"}</span>
@@ -1960,7 +1987,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
 
   // ---- editing ---------------------------------------------------------------------------------
 
-  const NUMERIC = new Set(["maxLaps", "timeLimitS", "minLapS", "countdown", "formatId", "freq", "groupSize"]);
+  const NUMERIC = new Set(["maxLaps", "timeLimitS", "finishGraceS", "minLapS", "countdown", "formatId", "freq", "groupSize"]);
 
   // Which field has focus, by what it edits, so it survives a re-render.
   function focusKey(el) {
@@ -2025,6 +2052,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
     } else if (t.dataset.f) {
       item[t.dataset.f] = NUMERIC.has(t.dataset.f) ? Number(t.value) || 0 : t.value.trim();
       if (t.dataset.f === "timeLimitS") item.timeLimitS = Math.round(item.timeLimitS / 30) * 30;
+      if (t.dataset.f === "finishGraceS") item.finishGraceS = Math.min(Math.max(Math.round(item.finishGraceS), 0), 120);
     }
     save();
     renderKeepingFocus();

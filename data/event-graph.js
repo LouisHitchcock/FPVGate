@@ -1127,6 +1127,7 @@ export function mountEventGraph(root, api) {
         ${field("Start mode", `<select data-ng-field="countdown"><option value="1"${f.countdown !== 0 ? " selected" : ""}>Heads-up countdown</option><option value="0"${f.countdown === 0 ? " selected" : ""}>Staggered start</option></select>`) }
         ${field("Lap limit (0 = unlimited)", `<input type="number" min="0" max="63" data-ng-field="maxLaps" value="${esc(f.maxLaps)}">`) }
         ${field("Time limit (s, 0 = none)", `<input type="number" min="0" max="1800" step="30" data-ng-field="timeLimitS" value="${esc(f.timeLimitS || 0)}">`) }
+        ${field("Finish lap grace (s, 0 = stop at the horn)", `<input type="number" min="0" max="120" step="5" data-ng-field="finishGraceS" value="${esc(f.finishGraceS ?? 30)}">`) }
         ${field("Minimum lap (s)", `<input type="number" min="0.5" max="20" step="0.5" data-ng-field="minLapS" value="${esc(f.minLapS ?? 3)}">`) }
         <div class="ng-acts">${button("remove-node", "Delete format", draft.groups.some(g => g.formatId === f.id) || draft.formats.length < 2 ? " disabled" : "")}</div>`;
     }
@@ -1951,6 +1952,7 @@ export function mountEventGraph(root, api) {
       else if (k === "format" && g) g.formatId = num;
       else if (k === "maxLaps" && f) f.maxLaps = int(0, 63);
       else if (k === "timeLimitS" && f) f.timeLimitS = int(0, 1800);
+      else if (k === "finishGraceS" && f) f.finishGraceS = int(0, 120);
       else if (k === "minLapS" && f) f.minLapS = Math.round(flt(0.5, 20) * 10) / 10;
       else if (k === "win" && f && WIN_MODES[value]) f.win = value;
       else if (k === "countdown" && f) f.countdown = num === 0 ? 0 : 1;

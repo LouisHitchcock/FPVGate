@@ -1,6 +1,7 @@
 #ifndef STORAGE_H
 #define STORAGE_H
 
+#include <functional>
 #include <Arduino.h>
 #include <FS.h>
 #include <freertos/FreeRTOS.h>
@@ -49,6 +50,11 @@ class Storage {
     bool exists(const String& path);
     bool mkdir(const String& path);
     bool listDir(const String& path, std::vector<String>& files);
+    // Calls fn(name) for each regular file in `path` without building a list
+    // of every name (a large /races holds thousands). The SD lock is taken
+    // per directory step, so fn may call other Storage methods. Return false
+    // from fn to stop early. Returns false if the directory cannot be read.
+    bool forEachFile(const String& path, const std::function<bool(const String&)>& fn);
     
     // Storage info
     uint64_t getTotalBytes();
@@ -65,10 +71,6 @@ class Storage {
     bool streamAppendWrite(File& file, const uint8_t* data, size_t len, bool flushNow);
     bool streamAppendFlush(File& file);
     void streamAppendClose(File& file);
-
-    // Zero-heap sequential chunked reader (used for mid-race RSSI recalculation).
-    bool readBinaryStream(const String& path, size_t startOffset, uint8_t* chunkBuf, size_t chunkSize,
-                          bool (*onChunk)(const uint8_t* data, size_t len, void* ctx), void* ctx);
 
     // Universal recursive SD mutex (active on all boards, independent of LCD_UI).
     static bool lockSdGlobal(TickType_t timeout = pdMS_TO_TICKS(2000));

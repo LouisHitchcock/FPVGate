@@ -31,8 +31,11 @@ a page. Conventional receiver race completion is unchanged.
 - The editor serializes writes and flushes pending edits before browser Start.
   On conflict, export your draft if needed, then use **Reload from gate**;
   automatic refresh does not discard an unsaved draft.
-- Event reads, uploads and commits share a lease. Editing is rejected during
-  an Event race. A busy reader/upload may require retrying Start or Stop.
+- Event reads, uploads and commits share a lease. The gate rejects Event
+  uploads during an Event race. The browser holds eligible edits and saves
+  them, rebased on the recorded result, after Stop (see
+  [Editing during a race](EVENT_DIRECTOR_UI.md#editing-during-a-race)). A busy
+  reader/upload may require retrying Start or Stop.
 - Before the timer starts, `/event-session.json` records the frozen heat.
   If that write fails, the timer does not start. After a result save, it is
   removed. A reboot can reconcile a saved history record against this journal

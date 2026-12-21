@@ -207,6 +207,7 @@
             <span id="raceNotesIndicator" class="race-notes-indicator" style="display: none" data-i18n="race.notes_saved">Notes saved</span>
           </div>
         </div>
+        <div id="c5LapCapacityBanner" class="settings-callout settings-callout-warn" style="display: none;" role="status" data-i18n="race.c5_lap_capacity">Race ended at the recording limit of 64 crossings per pilot, including Gate 1.</div>
         <div id="c5SaveFailedBanner" class="settings-callout settings-callout-warn" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #f59e0b; background: rgba(245,158,11,0.14);" role="alert">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
             <span id="c5SaveFailedMessage" style="font-weight: 600;">Race history could not be saved.</span>
@@ -875,6 +876,15 @@
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.race_setup.max_heat_time_tip">Tip: Set to 0 for unlimited heat time. Otherwise the race auto-stops after the selected duration.</div>
 
               <div class="config-item">
+                <label for="finishGrace" data-i18n="settings.race_setup.finish_grace">Finish Lap Grace:</label>
+                <div class="input-with-value">
+                  <span class="val">30s</span>
+                  <input type="range" id="finishGrace" step="5" min="0" max="120" value="30" oninput="updateFinishGrace(this,value)" />
+                </div>
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.race_setup.finish_grace_tip">When the heat time runs out, each pilot's next lap still counts and ends their race. The race stops once everyone has finished or this time runs out. 0 stops the race at the horn.</div>
+
+              <div class="config-item">
                 <label for="minLap" data-i18n="settings.race_setup.min_lap">Minimum Lap Time:</label>
                 <div class="input-with-value">
                   <span class="val">10.0s</span>
@@ -1249,6 +1259,40 @@
                 <input type="password" id="pwd" maxlength="32" placeholder="Enter WiFi password" data-i18n-placeholder="settings.wifi.placeholder_pwd" />
               </div>
 
+              <h3 data-i18n="settings.wifi.region_title">Wi-Fi Region</h3>
+              <div class="config-item">
+                <label for="wifiRegion" data-i18n="settings.wifi.region">Region</label>
+                <select id="wifiRegion" onchange="showWifiRegion(); autoSaveConfig()"></select>
+              </div>
+              <p id="wifiRegionPower"></p>
+              <p><strong data-i18n="settings.wifi.region_notice">It is your responsibility to select the region where the gate is used. The region sets the Wi-Fi transmit power.</strong></p>
+
+              <h3 data-i18n="settings.wifi.performance">Wi-Fi Performance</h3>
+              <div class="config-item">
+                <label for="wifiProfile">Profile</label>
+                <select id="wifiProfile" onchange="showWifiProfile()">
+                  <option value="0">Compatibility</option>
+                  <option value="1">Extended Range</option>
+                  <option value="2">Custom</option>
+                </select>
+              </div>
+              <div id="wifiCustom" hidden>
+                <div class="config-item">
+                  <label for="wifiChannel">Hotspot channel</label>
+                  <select id="wifiChannel"><option value="0">Automatic</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option></select>
+                </div>
+                <div class="config-item">
+                  <label for="wifiSleep">Station power</label>
+                  <select id="wifiSleep"><option value="0">Minimum modem sleep</option><option value="1">Always awake</option></select>
+                </div>
+                <div class="config-item">
+                  <label for="wifiAdaptive">Live telemetry</label>
+                  <select id="wifiAdaptive"><option value="0">Standard</option><option value="1">Adaptive</option></select>
+                </div>
+              </div>
+              <p id="wifiHint"></p>
+              <p>ELRS fixes the hotspot to channel 1. Restart to apply changes. Leave the SSID blank for hotspot mode.</p>
+
               <!-- Timer Address removed - hostname is now always fpvgate.local
               <h3 data-i18n="settings.sync.timer_address">Timer Address</h3>
               <div class="config-item">
@@ -1361,7 +1405,7 @@
               <h2 data-i18n="settings.elrs.title">ELRS Backpack</h2>
               <form id="elrsForm" onsubmit="saveElrsSettings(event)">
                 <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
-                  <p style="margin: 0" data-i18n="settings.elrs.description">Start and stop a race from a switch on your ExpressLRS radio, through its backpack. No extra hardware. Needs the C5 receiver, and FPVGate in hotspot mode, which moves to Wi-Fi channel 1. USB networking and Ethernet keep working.</p>
+                  <p style="margin: 0" data-i18n="settings.elrs.description">Talk to ExpressLRS backpacks on your binding phrase: start and stop a race from a switch on your radio (C5 receiver only), and show one pilot's lap times in their goggles. No extra hardware. Needs FPVGate in hotspot mode, which moves to Wi-Fi channel 1. USB networking and Ethernet keep working.</p>
                 </div>
                 <div class="config-item">
                   <label><input type="checkbox" id="elrsEnabled" /> <span data-i18n="settings.elrs.enable">Enable ELRS backpack</span></label>
@@ -1383,6 +1427,45 @@
                 </div>
                 <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color)">
                   <p style="margin: 0" data-i18n="settings.elrs.race_hint">On the radio, open the ExpressLRS Lua script, go to Backpack, and set DVR Rec to the switch you want. Never use your arm switch. Switch on starts the race, switch off stops it. The gate beeps when a race starts; no beep means it was refused, and the status below says why.</p>
+                </div>
+
+                <h3 data-i18n="settings.elrs.osd_title">Goggle lap times (OSD, experimental)</h3>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsOsd" /> <span data-i18n="settings.elrs.osd_enable">Show lap times in the pilot's goggles</span></label>
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdPilot" data-i18n="settings.elrs.osd_pilot">Pilot slot (C5 receiver):</label>
+                  <select id="elrsOsdPilot">
+                    <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+                    <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+                  </select>
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdLayout" data-i18n="settings.elrs.osd_layout">Layout:</label>
+                  <select id="elrsOsdLayout" onchange="clampElrsOsdPosition()">
+                    <option value="0" data-i18n="settings.elrs.osd_layout_rows">Two rows</option>
+                    <option value="1" data-i18n="settings.elrs.osd_layout_column">Narrow column</option>
+                  </select>
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdRow" data-i18n="settings.elrs.osd_row">Top row (0 is the top):</label>
+                  <input type="number" id="elrsOsdRow" min="0" max="13" step="1" value="3" onchange="clampElrsOsdPosition()" />
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdCol" data-i18n="settings.elrs.osd_col">Left column (0 is the left edge):</label>
+                  <input type="number" id="elrsOsdCol" min="0" max="18" step="1" value="1" onchange="clampElrsOsdPosition()" />
+                </div>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsOsdIdle" checked /> <span data-i18n="settings.elrs.osd_idle">Show gate status and RSSI between races</span></label>
+                </div>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsOsdClearOnStop" /> <span data-i18n="settings.elrs.osd_clear_on_stop">Hide lap times when the race stops</span></label>
+                </div>
+                <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color)">
+                  <p style="margin: 0" data-i18n="settings.elrs.osd_hint">Experimental and not yet tested on hardware. Needs an ExpressLRS backpack in the goggles on the same binding phrase; written for HDZero goggles. Shows the last lap and the best three consecutive laps. With the C5 receiver, choose the pilot's slot; with the built-in receiver the gate's own laps are shown.</p>
+                </div>
+                <div class="config-item">
+                  <button type="button" id="elrsOsdTest" onclick="testElrsOsd()" style="background-color: var(--secondary-color)" data-i18n="settings.elrs.osd_test">Send a display test</button>
                 </div>
 
                 <div style="display: flex; gap: 12px; margin-top: 16px">

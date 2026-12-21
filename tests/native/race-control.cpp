@@ -1,21 +1,22 @@
 #include "c5racecontrol.h"
 #include <cassert>
 #include <iostream>
+#include <map>
 
 uint64_t g_nowUs = 1000000;
 bool failSave = false;
 int writes = 0;
-RaceHistory::RaceHistory() : storage(nullptr), rssiRecorder(nullptr) {}
-const std::vector<RaceSession>& RaceHistory::getRaces() { return races; }
+static std::map<const RaceHistory*, std::vector<RaceSession>> savedRaces;
+RaceHistory::RaceHistory() : storage(nullptr), rssiRecorder(nullptr) { savedRaces[this].clear(); }
 uint32_t RaceHistory::latestTimestamp() const {
     uint32_t latest = 0;
-    for (const auto& race : races) if (race.timestamp > latest) latest = race.timestamp;
+    for (const auto& race : savedRaces[this]) if (race.timestamp > latest) latest = race.timestamp;
     return latest;
 }
 bool RaceHistory::saveRace(const RaceSession& race) {
     ++writes;
     if (failSave) return false;
-    races.insert(races.begin(), race);
+    savedRaces[this].insert(savedRaces[this].begin(), race);
     return true;
 }
 
@@ -101,7 +102,7 @@ int main() {
         assert(!s.running && !s.busy && s.savedTimestamp && !s.saveFailed);
         assert(std::string(s.reason) == "maxLaps");
         assert(f.timer.stops == 1 && writes == 1);
-        const auto& saved = f.history.getRaces().front();
+        const auto& saved = savedRaces[&f.history].front();
         assert(saved.pilots.size() == 2 && saved.pilots[0].lapTimes.size() == 3);
         assert(saved.pilots[1].lapTimes.size() == 3);
         assert(saved.lapTimes == saved.pilots[0].lapTimes);
@@ -128,9 +129,90 @@ int main() {
         f.control.update(); assert(f.control.status().running);
         g_nowUs += 1000;
         f.control.update();
+        assert(f.control.status().running); // Wait for pending in-window peaks to close.
+        g_nowUs += 500000;
+        f.control.update();
         assert(!f.control.status().running && writes == 1);
         assert(std::string(f.control.status().reason) == "heatTime");
-        assert(f.history.getRaces().front().pilots[1].lapTimes.empty());
+        assert(savedRaces[&f.history].front().pilots[1].lapTimes.empty());
+    }
+    {
+        // Finish lap grace: each pilot's first lap after the horn counts and
+        // ends their race; the race stops once both have finished.
+        Fixture f(0, 1);
+        f.config.grace = 20;
+        f.start();
+        f.pass(0, 1000);
+        f.pass(1, 1000);
+        g_nowUs = (uint64_t)(f.timer.startMs + 30500) * 1000;
+        // The controller has not observed the horn. The detector already
+        // knows that this sample-time crossing finishes pilot 0.
+        assert(f.detector.requestManualLap(0));
+        f.detector.update(millis());
+        assert(f.control.status().running && f.detector.finishedMask() == 1);
+        g_nowUs += 2000000;
+        f.detector.requestManualLap(0);
+        f.detector.update(millis());
+        f.control.update();
+        assert(f.detector.finishedMask() == 1); // later crossings are ignored
+        f.pass(1, 3000);                       // pilot 1 finishes, race ends
+        assert(!f.control.status().running && writes == 1);
+        assert(std::string(f.control.status().reason) == "heatTime");
+        const auto& race = savedRaces[&f.history].front();
+        assert(race.pilots[0].lapTimes.size() == 2 && race.pilots[1].lapTimes.size() == 2);
+    }
+    {
+        // A pilot who never crosses again: the grace limit ends the race.
+        Fixture f(0, 1);
+        f.config.grace = 20;
+        f.start();
+        f.pass(0, 1000);
+        g_nowUs = (uint64_t)(f.timer.startMs + 31000) * 1000;
+        f.control.update();
+        f.pass(0, 1000);
+        assert(f.control.status().running);
+        g_nowUs = (uint64_t)(f.timer.startMs + 49999) * 1000;
+        f.control.update(); assert(f.control.status().running);
+        g_nowUs = (uint64_t)(f.timer.startMs + 50000) * 1000;
+        assert(!f.detector.requestManualLap(1));
+        f.rfPass(1, 0);
+        assert(f.detector.totalLaps(1) == 0); // Cutoff is exclusive.
+        g_nowUs += 500000;
+        f.control.update();
+        assert(!f.control.status().running && std::string(f.control.status().reason) == "heatTime");
+    }
+    {
+        // A high RSSI peak just before the cutoff can close after it.
+        Fixture f(0, 1);
+        f.config.grace = 20;
+        f.start();
+        f.pass(0, 1000);
+        g_nowUs = (uint64_t)(f.timer.startMs + 49950) * 1000;
+        for (int i = 0; i < 350; ++i) {
+            g_nowUs += 1000;
+            f.link.samples[0].push_back({(uint16_t)(i < 20 ? 1023 : 0), micros()});
+            f.detector.update(millis());
+            f.control.update();
+        }
+        assert(f.control.status().running);
+        g_nowUs += 500000;
+        f.control.update();
+        assert(!f.control.status().running);
+        assert(savedRaces[&f.history].front().pilots[0].lapTimes.size() == 2);
+    }
+    {
+        // A lap just before the horn does not end the pilot's race; their
+        // next crossing after it does.
+        Fixture f(0, 1, 1);
+        f.config.grace = 20;
+        f.start();
+        g_nowUs = (uint64_t)(f.timer.startMs + 29000) * 1000;
+        f.pass(0, 0);
+        g_nowUs = (uint64_t)(f.timer.startMs + 30100) * 1000;
+        f.control.update();
+        assert(f.control.status().running && f.detector.finishedMask() == 0);
+        f.pass(0, 8000);
+        assert(!f.control.status().running);
     }
     {
         Fixture f;
@@ -147,7 +229,7 @@ int main() {
         failSave = false;
         f.control.requestStop(); f.control.update();
         assert(!f.control.status().saveFailed && writes == 2 && f.timer.stops == 1);
-        assert(f.history.getRaces().front().pilots[0].name == "Ann");
+        assert(savedRaces[&f.history].front().pilots[0].name == "Ann");
         const auto previous = f.control.status().savedTimestamp;
         f.start();
         assert(f.control.status().timestamp > previous); // same supplied second
@@ -186,7 +268,7 @@ int main() {
         }
         f.pass(7);
         assert(!f.control.status().running && writes == 1);
-        assert(f.history.getRaces().front().pilots.size() == 8);
+        assert(savedRaces[&f.history].front().pilots.size() == 8);
     }
     {
         Fixture f(1);
@@ -207,17 +289,41 @@ int main() {
         f.rfPass(1, 3000);
         f.rfPass(1, 3000);
         assert(!f.control.status().running && writes == 1);
-        assert(f.history.getRaces().front().pilots.size() == 2);
+        assert(savedRaces[&f.history].front().pilots.size() == 2);
     }
     {
         g_nowUs = ((uint64_t)UINT32_MAX - 15000) * 1000;
         Fixture f(0, 1);
         f.start();
         f.pass(0, 1000);
-        g_nowUs += 29000000;
+        g_nowUs += 29500000;
         f.control.update();
         assert(!f.control.status().running && writes == 1); // millis rollover
         g_nowUs = 1000000;
+    }
+    {
+        Fixture f(0, 0, 1);
+        f.config.practiceMode = 1;
+        f.start();
+        f.pass(0, 1000);
+        f.pass(0, 2150000); // Beyond 2^31 microseconds from the start.
+        f.pass(0, 2200000); // Beyond the 32-bit micros rollover.
+        uint32_t laps[64];
+        assert(f.detector.copyLaps(0, laps, 64) == 3);
+        assert(laps[0] == 1000 && laps[1] == 2150000 && laps[2] == 2200000);
+    }
+    {
+        Fixture f;
+        assert(f.control.requestStartAfterCountdown(1792840000));
+        assert(std::string(f.control.takeStateEvent()) == "starting");
+        assert(f.control.consumeCountdownRequest());
+        f.control.update();
+        assert(!f.control.status().running);
+        assert(f.control.completeCountdownStart());
+        f.control.update();
+        assert(f.control.status().running && f.timer.starts == 1);
+        assert(!f.control.completeCountdownStart());
+        assert(std::string(f.control.takeStateEvent()) == "started");
     }
     {
         Fixture f(1, 0, 1);
@@ -303,7 +409,7 @@ int main() {
         assert(!f.detector.deleteLap(0, 0, false));
     }
     {
-        // Mid-race roster join + minLap change + streaming RSSI recalculation.
+        // Mid-race roster join and minimum lap change.
         Fixture f(0, 0, 1);
         f.config.minLap = 2000;
         f.start();
@@ -318,33 +424,27 @@ int main() {
         assert(f.control.consumeSyncNotice());
         assert(f.control.status().roster[1].frequency == 5695);
 
-        // Stream synthetic 20ms RSSI frames for slot 0:
-        // Pass 1 peak @ 1000ms, Pass 2 peak @ 4000ms (delta 3s < 5s minLap -> filtered!),
-        // Pass 3 peak @ 9000ms (delta 8s > 5s minLap -> kept!).
-        struct SyntheticStream {
-            static bool stream(bool (*onFrame)(uint32_t, const uint8_t[8], void*), void* ctx, void*) {
-                for (uint32_t ms = 20; ms <= 10000; ms += 20) {
-                    uint8_t vals[8] = {30, 30, 30, 30, 30, 30, 30, 30};
-                    if (ms >= 940 && ms <= 1060) vals[0] = (ms == 1000) ? 140 : 100;
-                    else if (ms >= 3940 && ms <= 4060) vals[0] = (ms == 4000) ? 140 : 100;
-                    else if (ms >= 8940 && ms <= 9060) vals[0] = (ms == 9000) ? 140 : 100;
-                    if (!onFrame(ms, vals, ctx)) return false;
-                }
-                return true;
-            }
-        };
-        assert(f.detector.applyRecalculatedFrames(SyntheticStream::stream, nullptr, 0));
-        uint32_t laps[64];
-        const uint8_t n = f.detector.copyLaps(0, laps, 64);
-        assert(n == 2);
-        assert(laps[0] == 1000);
-        assert(laps[1] == 8000);
-
-        // Lower minLap to 2000ms and recalculate again -> now all 3 passes count!
-        f.detector.setMinLapMs(2000);
-        assert(f.detector.applyRecalculatedFrames(SyntheticStream::stream, nullptr, 0));
-        assert(f.detector.copyLaps(0, laps, 64) == 3);
-        assert(laps[0] == 1000 && laps[1] == 3000 && laps[2] == 5000);
+    }
+    {
+        // The detector can keep running ahead of the race controller. It
+        // must never count a 65th crossing it cannot include in history.
+        Fixture f(0, 0, 3);
+        f.start();
+        f.pass(1, 1000);
+        for (unsigned i = 0; i < 63; ++i) f.pass(0, 1000);
+        assert(f.control.status().running && f.detector.totalLaps(0) == 63);
+        g_nowUs += 1000000;
+        assert(f.detector.requestManualLap(0));
+        f.detector.update(millis());
+        assert(!f.detector.requestManualLap(0));
+        assert(f.detector.totalLaps(0) == 64);
+        f.control.update();
+        const auto status = f.control.status();
+        assert(!status.running && std::string(status.reason) == "lapCapacity");
+        assert(writes == 1 && savedRaces[&f.history].size() == 1);
+        const auto& saved = savedRaces[&f.history].front();
+        assert(saved.pilots[0].lapTimes.size() == 64);
+        assert(saved.pilots[1].lapTimes.size() == 1);
     }
     {
         // Practice Mode: skips countdown, ignores maxLaps/heat limit, rolls past 64 laps
@@ -383,7 +483,7 @@ int main() {
         assert(f.control.requestSavePractice());
         f.control.update();
         assert(!f.control.status().busy && !f.control.status().saveFailed && !f.control.status().practiceUnsaved);
-        assert(writes == 1 && f.history.getRaces()[0].fastestLap == 4500);
+        assert(writes == 1 && savedRaces[&f.history][0].fastestLap == 4500);
     }
     std::cout << "PASS: C5 gate completion, heat limits, history, retries, idempotency and continued RH passes\n";
 }

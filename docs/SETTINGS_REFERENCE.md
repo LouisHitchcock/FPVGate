@@ -42,7 +42,8 @@ groups (Race setup, Device, Interface, Maintenance) are only sidebar headings.
 | Setting | Default | Range / options | Applies to | What it does / when to change it |
 | --- | --- | --- | --- | --- |
 | **Number of Laps** | 0 (Infinite) | 0-50 real laps | Gate | The race (or, on a C5, each racer) finishes after this many laps. Gate 1 does not count. 0 = no limit. Ignored in Practice Mode. On a C5 the controller accepts at most 63 real laps. |
-| **Maximum Heat Time** | 0 (Unlimited) | 0-1800 s in 30 s steps (stored as 30-second blocks, 0-60) | Gate | Auto-stops the race after this duration. Set one for C5 heats so a pilot who never reaches the lap limit (DNF) cannot hold the race open. Ignored in Practice Mode. |
+| **Maximum Heat Time** | 0 (Unlimited) | 0-1800 s in 30 s steps (stored as 30-second blocks, 0-60) | Gate | Auto-stops the race after this duration, plus the finish lap grace. Set one for C5 heats so a pilot who never reaches the lap limit (DNF) cannot hold the race open. Ignored in Practice Mode. |
+| **Finish Lap Grace** | 30 s | 0-120 s in 5 s steps | Gate | When the heat time runs out, each pilot's next lap still counts and ends their race. The race stops once every pilot has finished or the grace runs out. 0 stops the race at the horn. Event formats carry their own value (`finishGraceS`). |
 | **Minimum Lap Time** | 2.0 s | UI: 1-20 s in 0.5 s steps (firmware accepts 0.1-20.0 s) | Gate | Crossings sooner than this after the previous one are ignored. Set below your fastest real lap but long enough to reject double triggers. On a C5 it can also be changed **during a race** from the Calibration tab's Live Edit bar (0.5-60 s). |
 
 ### Race start
@@ -184,6 +185,14 @@ See [Battery monitoring](BATTERY_MONITORING.md).
 | **WiFi SSID** / **WiFi Password** | Empty (hotspot mode) | up to 32 characters each | Joins your network (station mode). If it cannot connect, the gate falls back to its own `FPVGate_XXXX` access point. |
 | **Apply WiFi Settings** / **Reset** | - | - | Applies and **restarts** the gate. |
 
+### Wi-Fi Region
+
+> **It is your responsibility to select the region where the gate is used.** The region sets the Wi-Fi transmit power.
+
+| Setting | Default | Range / options | What it does |
+| --- | --- | --- | --- |
+| **Region** | Worldwide | Worldwide (16 dBm), UK / EU (18 dBm), US (20 dBm), AU / NZ (20 dBm) | Sets the transmit power, capped by the board's tested limit: 20 dBm on the C5MK AIO, 11 dBm on every other board. Saves immediately and applies between races without a restart. See [Wi-Fi Performance](WIFI_PERFORMANCE.md#wi-fi-region). |
+
 ### Gate identity
 
 | Setting | Default | Range | Applies to | What it does |
@@ -218,7 +227,8 @@ shows link, address and whether it is DHCP or fixed. See
 ## Radio control (ELRS)
 
 Start and stop races from a switch on an ExpressLRS radio through its
-backpack. Needs the **ESP32-C5 receiver** and the gate in **hotspot mode**,
+backpack, and show lap times in the goggles. Switch control needs the
+**ESP32-C5 receiver**. Both need the gate in **hotspot mode**,
 which moves to Wi-Fi channel 1. USB networking and Ethernet keep working.
 See [ELRS race control](ELRS_RACE_CONTROL.md).
 
@@ -229,6 +239,13 @@ See [ELRS race control](ELRS_RACE_CONTROL.md).
 | **Forget pairing** | Off | Clears the pairing (turn the backpack off first). |
 | **Start and stop races from the radio** | On | Switch on = start, switch off = stop. The gate beeps when a race starts; no beep means refused (the status explains why). |
 | **Swap the Start and Stop positions** | Off | Inverts the switch. |
+| **Show lap times in the pilot's goggles** (experimental) | Off | Sends one pilot's lap times to the goggle backpack on the same phrase. Works with either receiver. See [ELRS goggle lap times](ELRS_BACKPACK_OSD.md). |
+| **Pilot slot** | 1 | 1-8. C5 receiver only; the built-in receiver shows the gate's own laps. |
+| **Layout** | Two rows | Two rows, or a narrow four-line column. |
+| **Top row** / **Left column** | 3 / 1 | Two rows: row 0-13, column 0-18. Narrow column: row 0-11, column 0-36. |
+| **Show gate status and RSSI between races** | On | Ready, no pilot or no receiver, plus RSSI against the enter threshold. |
+| **Hide lap times when the race stops** | Off | Otherwise the result stays until the next race. |
+| **Send a display test** | - | Shows a test message in the goggles for 3 seconds. |
 | **Save and restart** / **Refresh status** | - | Applies (restarts) / reads the backpack status. |
 
 On the radio: ExpressLRS Lua script > Backpack > **DVR Rec** = your chosen
@@ -382,7 +399,7 @@ default 72, **Exit RSSI** default 68) and **Save Thresholds**.
 *All thresholds*, *Pause*), the selected pilot's editor (Channel, Name, colour,
 Spoken as, **Enter RSSI** 1-255, **Exit RSSI** 0-254, Race), a card per pilot
 and **Receiver diagnostics**. During a race a **Live Edit (saves on stop)** bar
-adds **Min Lap (s)** and **Recalculate Laps**.
+adds **Min Lap (s)**.
 
 Full procedures: [Calibration guide](CALIBRATION_GUIDE.md).
 

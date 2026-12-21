@@ -67,8 +67,10 @@ The Race workflow controls on Pilots & setup are saved in the Event document:
 - `schedule.autoChannels`: assign channels when generating groups. Turning
   it off keeps the pilots' channels for manual review.
 
-New events enable review and automatic channel assignment. Existing events
-retain their previous progression behavior until explicitly changed. Browser
+New events enable automatic channel assignment and leave review off, so the
+Race tab's Next Heat moves straight on to the next group (for example A, B,
+A, B). Existing events retain their previous progression behavior until
+explicitly changed. Browser
 display presets never rewrite shared workflow settings.
 
 With review enabled, the gate saves the race, records its result, advances
@@ -77,6 +79,10 @@ group and refuses another Start until confirmation clears that marker. The
 marker survives reopening the browser and rebooting the gate. It also applies
 to races loaded outside the schedule. Compatible gate firmware is required
 for this protection when browsers are closed.
+
+While a result is waiting, the Race tab button reads **Confirm & Next Heat**.
+It lists the result, and on confirmation it runs the same checks as the Event
+tab, then loads the next heat. Declining leaves the result pending.
 
 Use Race History / Marshal for lap corrections. Refresh corrected results
 copies saved laps into the Event by physical slot while retaining its frozen

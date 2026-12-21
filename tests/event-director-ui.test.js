@@ -123,9 +123,31 @@ test('pending results stay visible when schedule, guidance and standings are hid
   const p = await page(withReview());
   change('[data-ev-pref="schedule"]', false); change('[data-ev-pref="prompts"]', false); change('[data-ev-pref="standings"]', false);
   expect(document.querySelector('.ev-review')).not.toBeNull();
-  expect(document.querySelector('#nextHeatButton').disabled).toBe(true);
-  p.event.nextHeat(); expect(p.C5UI.applyHeat).not.toHaveBeenCalled();
+  const next = document.querySelector('#nextHeatButton');
+  expect(next.disabled).toBe(false);
+  expect(next.textContent).toBe('Confirm & Next Heat');
+  // Declining the confirmation leaves the result pending and the heat alone.
+  p.confirm.mockReturnValueOnce(false);
+  await p.event.nextHeat(); expect(p.C5UI.applyHeat).not.toHaveBeenCalled();
   expect(p.event.pendingReview()).toBe(true);
+});
+
+test('Confirm & Next Heat on the Race tab confirms results and loads the next group', async () => {
+  const p = await page(withReview());
+  p.setHistory({ races: [{ timestamp: 42, pilots: [{ slot: 0, lapTimes: [1000,5000] }] }] });
+  await p.event.nextHeat(); await p.event.flush();
+  expect(p.confirm).toHaveBeenCalledWith(expect.stringContaining('1. Ann: 1 lap'));
+  expect(p.confirm.mock.calls[0][0]).toContain('Then load Heat 2 (Group B)');
+  expect(p.getServer().schedule.reviewRaceId).toBeNull();
+  expect(p.getServer().active).toMatchObject({ groupId: 4, step: 1 });
+  expect(p.C5UI.applyHeat).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('#nextHeatButton').textContent).toBe('Next Heat');
+});
+
+test('new events advance without result review by default', async () => {
+  const p = await page();
+  expect(p.event.pendingReview()).toBe(false);
+  expect(eventSource).toMatch(/requireReview: false/);
 });
 
 test('confirmation checks saved laps, acknowledges once and prepares the next group', async () => {
@@ -136,6 +158,20 @@ test('confirmation checks saved laps, acknowledges once and prepares the next gr
   expect(p.getServer().active).toMatchObject({ groupId: 4, step: 1 });
   expect(p.getServer().races).toHaveLength(1);
   expect(p.C5UI.applyHeat).toHaveBeenCalledTimes(1);
+});
+
+test('a next heat that fails to load after confirmation is reported and retried by Next Heat', async () => {
+  const p = await page(withReview());
+  p.setHistory({ races: [{ timestamp: 42, pilots: [{ slot: 0, lapTimes: [1000,5000] }] }] });
+  p.C5UI.applyHeat.mockReturnValueOnce(null);   // e.g. a race started from another tab
+  await p.event.confirmResults(); await p.event.flush();
+  expect(p.getServer().schedule.reviewRaceId).toBeNull();
+  expect(p.alert).toHaveBeenCalledWith('Stop the race before loading another heat.');
+  expect(document.body.textContent).toContain('Heat 2 could not be loaded. Press Next Heat to retry.');
+  expect(document.body.textContent).not.toContain('Start the next race when the pilots are ready');
+  await p.event.nextHeat(); await p.event.flush();
+  expect(p.C5UI.applyHeat).toHaveBeenCalledTimes(2);
+  expect(p.getServer().active).toMatchObject({ groupId: 4, step: 1 });
 });
 
 test('Marshal corrections are shown for review before confirmation is accepted', async () => {

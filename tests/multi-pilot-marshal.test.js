@@ -106,3 +106,33 @@ test('saving graph edits posts all eight pilots and leaves other results intact'
   expect(saved.pilots[0].lapTimes).toEqual([1000, 2000]);
   expect(saved).not.toHaveProperty('lapTimes');
 });
+
+test('live Marshal sends its lap revision and preserves discard marks on conflict', async () => {
+  document.body.innerHTML = '<button id="marshalSaveBtn"></button><span id="marshalMeta"></span>';
+  const state = {
+    isLive: true, lapRevision: 17, pilotIndex: 0, hasHistory: true,
+    absPasses: [1000, 3000, 6000], discarded: new Set([3000]), enter: 80, exit: 60,
+    pilots: [{ slot: 2, lapTimes: [1000, 2000, 3000] }],
+  };
+  const close = jest.fn();
+  const fetch = jest.fn().mockResolvedValue({
+    ok: false, status: 409, json: async () => ({ error: 'Live laps changed' }),
+  });
+  const functions = ['saveRaceChanges', 'marshalStorePilot', 'absPassesToSegments', 'segmentsToAbsPasses'];
+  const save = new Function('document', 'marshalState', 'fetch', 'closeMarshalModal', `
+    const console = {error() {}};
+    ${functions.map(extract).join('\n')}
+    return saveRaceChanges;
+  `)(document, state, fetch, close);
+
+  await save();
+  const [route, request] = fetch.mock.calls[0];
+  expect(route).toBe('/api/c5/race/setLaps');
+  expect(JSON.parse(request.body)).toEqual({
+    lapRevision: 17,
+    pilots: [{ slot: 2, lapTimes: [1000, 2000, 3000], discarded: [1] }],
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(document.getElementById('marshalSaveBtn').disabled).toBe(false);
+  expect(document.getElementById('marshalMeta').textContent).toContain('Live laps changed');
+});

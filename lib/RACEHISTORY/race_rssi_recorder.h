@@ -116,7 +116,6 @@ class RaceRssiRecorder {
     uint32_t droppedSamples() const { return dropped; }
     bool timedOutOnEnd() const { return endTimedOut; }
     bool flushActive(TickType_t timeout = pdMS_TO_TICKS(1500));
-    bool streamActiveFrames(bool (*onFrame)(uint32_t elapsedMs, const uint8_t values[8], void* ctx), void* ctx);
 
    private:
     enum class WriteCmd : uint8_t { Data = 0, Flush = 1, Close = 2 };

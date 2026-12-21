@@ -54,6 +54,7 @@ function race({ mode, maxLaps = 0, pilot = "Ann", sync = 0, format = "full", pho
     stopRaceButton: { disabled: false },
     setTimeout: (fn, delay) => { expect(delay).toBe(500); pending.push(fn); },
     maxLaps,
+    heatGraceActive: false,
     raceSyncMode: sync,
     lapFormat: format,
   };

@@ -16,7 +16,6 @@
 #include "eventdirector.h"
 #include "rhlink.h"
 
-#define WIFI_CONNECTION_TIMEOUT_MS 30000
 #define WIFI_RECONNECT_TIMEOUT_MS 500
 #define WEB_C5_SEND_TIMEOUT_MS 100   // ESP32-C5 multi-pilot view, 10 per second
 #define WEB_RSSI_SEND_TIMEOUT_MS 200
@@ -124,7 +123,7 @@ class Webserver : public TransportInterface {
     volatile wifi_mode_t changeMode = WIFI_OFF;
     volatile uint32_t changeTimeMs = 0;
     bool servicesStarted = false;
-    bool wifiConnected = false;
+    bool networkLocked() const;
 
     bool sendRssi = false;
     uint32_t rssiSentMs = 0;
@@ -136,6 +135,9 @@ class Webserver : public TransportInterface {
     // Pending config update SSE notification (set on core 1, consumed on core 0)
     volatile bool pendingConfigUpdate = false;
     volatile bool pendingC5RaceSync = false;
+    // Ethernet settings saved during a race. Reconfiguring the W5500 drops
+    // the link, so the change is applied by handleWebUpdate once timing stops.
+    std::atomic<bool> pendingEthConfigure_{false};
     
     // Pending lap/clear for LCD (set by HTTP handlers, consumed by main loop)
     volatile uint32_t _pendingLcdLap = 0;

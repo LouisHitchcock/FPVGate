@@ -1,3 +1,8 @@
+#include <sys/stat.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
 #include "storage.h"
 #include "debug.h"
 #include "config.h"
@@ -14,6 +19,31 @@ static void ensureSdMutex() {
     if (!g_sdMutex) { g_sdMutex = created; created = nullptr; }
     portEXIT_CRITICAL(&g_sdMutexInitMux);
     if (created) vSemaphoreDelete(created);
+}
+
+// Arduino's FS::exists/open/remove/rename each stat a path and then act on
+// it, and FatFs resolves every path by scanning its directory. With hundreds
+// of race files in /races each lookup costs tens of milliseconds, so the hot
+// paths use one POSIX call per operation. Both filesystems are mounted at
+// their Arduino defaults (SD.begin and LittleFS.begin without a base path).
+static String vfsPath(fs::FS& fs, const String& path) {
+#ifdef HAS_SD_CARD_SUPPORT
+    if (&fs == &SD) return String("/sd") + path;
+#endif
+    return String("/littlefs") + path;
+}
+
+static bool fastExists(fs::FS& fs, const String& path) {
+    struct stat st;
+    return ::stat(vfsPath(fs, path).c_str(), &st) == 0;
+}
+
+static bool fastRemove(fs::FS& fs, const String& path) {
+    return ::unlink(vfsPath(fs, path).c_str()) == 0;
+}
+
+static bool fastRename(fs::FS& fs, const String& from, const String& to) {
+    return ::rename(vfsPath(fs, from).c_str(), vfsPath(fs, to).c_str()) == 0;
 }
 
 bool Storage::lockSdGlobal(TickType_t timeout) {
@@ -236,15 +266,17 @@ bool Storage::writeBinaryFile(const String& path, const uint8_t* data, size_t le
         if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
-        File file = SD.open(path, FILE_WRITE);
+        FILE* file = fopen(vfsPath(SD, path).c_str(), "wb");
         if (!file) {
             unlockSdGlobal();
             return false;
         }
-        size_t written = (len == 0) ? 0 : file.write(data, len);
-        file.close();
+        size_t written = (len == 0) ? 0 : fwrite(data, 1, len, file);
+        // fclose flushes the buffered tail; a failure there is a short write.
+        const bool closed = fclose(file) == 0;
+        markUsedBytesDirty();
         unlockSdGlobal();
-        return written == len;
+        return written == len && closed;
     }
 #endif
     File file = LittleFS.open(path, "w");
@@ -395,15 +427,11 @@ bool Storage::fileSize(const String& path, size_t& out) {
         if (!lockSdGlobal(pdMS_TO_TICKS(500))) {
             return false;
         }
-        File file = SD.open(path, FILE_READ);
-        if (!file) {
-            unlockSdGlobal();
-            return false;
-        }
-        out = file.size();
-        file.close();
+        struct stat st;
+        const bool ok = ::stat(vfsPath(SD, path).c_str(), &st) == 0 && S_ISREG(st.st_mode);
+        if (ok) out = (size_t)st.st_size;
         unlockSdGlobal();
-        return true;
+        return ok;
     }
 #endif
     File file = LittleFS.open(path, "r");
@@ -437,6 +465,8 @@ bool Storage::renameFile(const String& fromPath, const String& toPath) {
 }
 
 bool Storage::recoverFile(const String& path) {
+    const String backup = path + ".bak";
+    if (!path.length() || backup.length() != path.length() + 4) return false;
     fs::FS* fs = &LittleFS;
     bool locked = false;
 #ifdef HAS_SD_CARD_SUPPORT
@@ -446,14 +476,15 @@ bool Storage::recoverFile(const String& path) {
         fs = &SD;
     }
 #endif
-    const String backup = path + ".bak";
-    const bool ok = fs->exists(path) ? (!fs->exists(backup) || fs->remove(backup)) :
-        (!fs->exists(backup) || fs->rename(backup, path));
+    const bool ok = fastExists(*fs, path) ? (!fastExists(*fs, backup) || fastRemove(*fs, backup)) :
+        (!fastExists(*fs, backup) || fastRename(*fs, backup, path));
     if (locked) unlockSdGlobal();
     return ok;
 }
 
 bool Storage::replaceFileSafely(const String& fromPath, const String& toPath) {
+    const String backup = toPath + ".bak";
+    if (!fromPath.length() || !toPath.length() || backup.length() != toPath.length() + 4) return false;
     fs::FS* fs = &LittleFS;
     bool locked = false;
 #ifdef HAS_SD_CARD_SUPPORT
@@ -463,17 +494,24 @@ bool Storage::replaceFileSafely(const String& fromPath, const String& toPath) {
         fs = &SD;
     }
 #endif
-    const String backup = toPath + ".bak";
+    // Same steps as before, tracking what exists instead of re-checking:
+    // restore an interrupted backup, move the target aside, install, clean up.
     bool ok = true;
-    if (!fs->exists(toPath) && fs->exists(backup)) ok = fs->rename(backup, toPath);
-    if (ok && fs->exists(toPath)) {
-        if (fs->exists(backup)) ok = fs->remove(backup);
-        if (ok) ok = fs->rename(toPath, backup);
+    bool target = fastExists(*fs, toPath);
+    bool hasBackup = fastExists(*fs, backup);
+    if (!target && hasBackup) {
+        ok = fastRename(*fs, backup, toPath);
+        if (ok) { target = true; hasBackup = false; }
     }
-    if (ok) ok = fs->rename(fromPath, toPath);
-    if (!ok && !fs->exists(toPath) && fs->exists(backup)) fs->rename(backup, toPath);
+    if (ok && target) {
+        if (hasBackup) ok = fastRemove(*fs, backup);
+        if (ok) ok = fastRename(*fs, toPath, backup);
+        if (ok) hasBackup = true;
+    }
+    if (ok) ok = fastRename(*fs, fromPath, toPath);
+    if (!ok && !fastExists(*fs, toPath) && fastExists(*fs, backup)) fastRename(*fs, backup, toPath);
     // Failure to remove an obsolete backup is harmless: the destination won.
-    if (ok && fs->exists(backup)) fs->remove(backup);
+    if (ok && hasBackup) fastRemove(*fs, backup);
     if (locked) unlockSdGlobal();
     return ok;
 }
@@ -482,25 +520,26 @@ bool Storage::readFile(const String& path, String& data) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
         if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
-        if (!SD.exists(path)) {
-            DEBUG("[SPI] readFile: File not found, releasing mutex\n");
-            unlockSdGlobal();
-            return false;
-        }
-        File file = SD.open(path, FILE_READ);
+        // One path lookup: fopen fails for a missing file.
+        FILE* file = fopen(vfsPath(SD, path).c_str(), "rb");
         if (!file) {
-            DEBUG("[SPI] readFile: Failed to open, releasing mutex\n");
             unlockSdGlobal();
-            DEBUG("Failed to open file on SD: %s\n", path.c_str());
             return false;
         }
-        // Files are synchronous: EOF cannot become more data after a timeout.
-        // Stream::readString otherwise spins for one second per loaded file.
-        file.setTimeout(0);
-        data = file.readString();
-        file.close();
+        data = String();
+        struct stat st;
+        if (fstat(fileno(file), &st) == 0 && st.st_size > 0) data.reserve((unsigned)st.st_size);
+        char chunk[512];
+        bool ok = true;
+        size_t n;
+        while ((n = fread(chunk, 1, sizeof(chunk), file)) > 0) {
+            if (!data.concat(chunk, (unsigned)n)) { ok = false; break; }
+        }
+        if (ferror(file)) ok = false;
+        fclose(file);
         unlockSdGlobal();
-        return true;
+        if (!ok) data = String();
+        return ok;
     }
 #endif
     
@@ -523,7 +562,7 @@ bool Storage::deleteFile(const String& path) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
         if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
-        bool ok = SD.remove(path);
+        bool ok = fastRemove(SD, path);
         if (ok) markUsedBytesDirty();
         unlockSdGlobal();
         return ok;
@@ -536,7 +575,7 @@ bool Storage::exists(const String& path) {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
         if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
-        bool ok = SD.exists(path);
+        bool ok = fastExists(SD, path);
         unlockSdGlobal();
         return ok;
     }
@@ -554,6 +593,43 @@ bool Storage::mkdir(const String& path) {
     }
 #endif
     return LittleFS.mkdir(path);
+}
+
+bool Storage::forEachFile(const String& path, const std::function<bool(const String&)>& fn) {
+#ifdef HAS_SD_CARD_SUPPORT
+    const bool sd = sdAvailable;
+    fs::FS& fs = sd ? static_cast<fs::FS&>(SD) : static_cast<fs::FS&>(LittleFS);
+#else
+    const bool sd = false;
+    fs::FS& fs = LittleFS;
+#endif
+    if (sd && !lockSdGlobal()) return false;
+    DIR* dir = opendir(vfsPath(fs, path).c_str());
+    if (sd) unlockSdGlobal();
+    if (!dir) return false;
+    bool ok = true;
+    for (;;) {
+        if (sd && !lockSdGlobal()) { ok = false; break; }
+#ifdef HAS_SD_CARD_SUPPORT
+        if (sd && !sdAvailable) { unlockSdGlobal(); ok = false; break; }  // card removed
+#endif
+        errno = 0;
+        struct dirent* entry = readdir(dir);
+        String name;
+        bool regular = false;
+        if (entry) {
+            name = entry->d_name;
+            regular = entry->d_type != DT_DIR;
+        } else if (errno) {
+            ok = false;
+        }
+        if (sd) unlockSdGlobal();
+        if (!entry) break;
+        if (regular && name.length() && !fn(name)) break;
+    }
+    if (sd && lockSdGlobal()) { closedir(dir); unlockSdGlobal(); }
+    else closedir(dir);
+    return ok;
 }
 
 bool Storage::listDir(const String& path, std::vector<String>& files) {
@@ -631,123 +707,147 @@ uint64_t Storage::getFreeBytes() {
     return getTotalBytes() - getUsedBytes();
 }
 
+// Written after every LittleFS sound is present on the card. Its absence
+// means the migration never ran, or a previous attempt stopped part-way.
+static const char* const SOUND_MIGRATION_MARKER = "/sounds/.migrated";
+
 bool Storage::migrateSoundsToSD() {
 #ifdef HAS_SD_CARD_SUPPORT
     if (!sdAvailable) {
         DEBUG("SD card not available, cannot migrate sounds\n");
         return false;
     }
-    
-    // Check if sounds already exist on SD
+
+    // A /sounds directory alone does not prove completion: firmware before
+    // v1.9.1 created it first and could stop after a partial copy.
     if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
-    bool soundsExist = SD.exists("/sounds");
+    const bool migrated = SD.exists(SOUND_MIGRATION_MARKER);
+    const bool soundsExist = migrated || SD.exists("/sounds");
     unlockSdGlobal();
-    
-    if (soundsExist) {
-        DEBUG("Sounds directory already exists on SD card\n");
+    if (migrated) {
+        DEBUG("Sounds already migrated to SD card\n");
         return true;
     }
-    
-    // Check if sounds exist in LittleFS
+
     if (!LittleFS.exists("/sounds")) {
         DEBUG("No sounds directory in LittleFS to migrate\n");
         return false;
     }
-    
+
     DEBUG("\n=== Migrating sounds to SD card ===\n");
-    
-    // Create sounds directory on SD
-    if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
-    bool mkdirOk = SD.mkdir("/sounds");
-    unlockSdGlobal();
-    
-    if (!mkdirOk) {
-        DEBUG("Failed to create /sounds directory on SD\n");
+    if (!soundsExist) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
+        const bool mkdirOk = SD.mkdir("/sounds");
+        unlockSdGlobal();
+        if (!mkdirOk) {
+            DEBUG("Failed to create /sounds directory on SD\n");
+            return false;
+        }
+    }
+
+    // Copies only files missing from the card, so custom sounds survive and
+    // an interrupted migration resumes on the next mount.
+    if (!copyDirectory("/sounds", "/sounds", false)) {
+        DEBUG("Sound migration incomplete; it will resume on the next SD mount\n");
         return false;
     }
-    
-    // Copy all files from LittleFS /sounds to SD /sounds
-    bool success = copyDirectory("/sounds", "/sounds", false);
-    
-    if (success) {
-        DEBUG("✅ Migration complete!\n");
-        DEBUG("You can now delete /sounds from LittleFS to free space\n");
-    } else {
-        DEBUG("❌ Migration failed\n");
+
+    if (!lockSdGlobal(pdMS_TO_TICKS(500))) return false;
+    File marker = SD.open(SOUND_MIGRATION_MARKER, FILE_WRITE);
+    const bool marked = marker && marker.print("1") == 1;
+    if (marker) marker.close();
+    unlockSdGlobal();
+    if (!marked) {
+        DEBUG("Sounds copied, but the migration marker could not be written\n");
+        return false;
     }
-    
-    return success;
+    markUsedBytesDirty();
+    DEBUG("Migration complete\n");
+    return true;
 #else
     return false;
 #endif
 }
 
+// Copies each regular file that is not already present at the destination.
+// A file is written to "<name>.tmp", checked for a complete byte count, and
+// then renamed, so the destination never holds a truncated sound.
 bool Storage::copyDirectory(const String& srcPath, const String& dstPath, bool deleteSource) {
+#ifdef HAS_SD_CARD_SUPPORT
     DEBUG("Copying %s to SD card...\n", srcPath.c_str());
-    
+
     File srcDir = LittleFS.open(srcPath);
     if (!srcDir || !srcDir.isDirectory()) {
         DEBUG("Failed to open source directory: %s\n", srcPath.c_str());
         return false;
     }
-    
-    int fileCount = 0;
+
+    int copied = 0;
+    int present = 0;
     int errorCount = 0;
     uint32_t totalBytes = 0;
-    
-    File file = srcDir.openNextFile();
-    while (file) {
-        if (!file.isDirectory()) {
-            String fileName = String(file.name());
-            String dstFilePath = dstPath + "/" + fileName.substring(fileName.lastIndexOf('/') + 1);
-            
-            DEBUG("  Copying: %s -> %s", fileName.c_str(), dstFilePath.c_str());
-            
-            // Open destination file on SD
-#ifdef HAS_SD_CARD_SUPPORT
-            if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
-            File dstFile = SD.open(dstFilePath, FILE_WRITE);
-            if (!dstFile) {
-                unlockSdGlobal();
-                DEBUG(" [FAIL - can't open dest]\n");
-                errorCount++;
-                file = srcDir.openNextFile();
-                continue;
-            }
-            
-            // Copy data in chunks
-            uint8_t buffer[512];
-            size_t fileSize = file.size();
-            size_t bytesRead;
-            
-            while ((bytesRead = file.read(buffer, sizeof(buffer))) > 0) {
-                dstFile.write(buffer, bytesRead);
-            }
-            
-            dstFile.close();
-            unlockSdGlobal();
-            
-            totalBytes += fileSize;
-            fileCount++;
-            
-            DEBUG(" [OK - %d bytes]\n", fileSize);
-            
-            // Delete source file if requested
-            if (deleteSource) {
-                LittleFS.remove(fileName);
-                DEBUG("  Deleted source file\n");
-            }
-#endif
+
+    for (File file = srcDir.openNextFile(); file; file = srcDir.openNextFile()) {
+        if (file.isDirectory()) continue;
+        const String fileName = String(file.name());
+        const String sourcePath = srcPath + "/" + fileName.substring(fileName.lastIndexOf('/') + 1);
+        const String dstFilePath = dstPath + "/" + fileName.substring(fileName.lastIndexOf('/') + 1);
+        const String staged = dstFilePath + ".tmp";
+        const size_t fileSize = file.size();
+
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) {
+            ++errorCount;
+            break;
         }
-        file = srcDir.openNextFile();
+        if (SD.exists(dstFilePath)) {
+            unlockSdGlobal();
+            ++present;
+            continue;
+        }
+        if (SD.exists(staged)) SD.remove(staged);
+        File dstFile = SD.open(staged, FILE_WRITE);
+        bool ok = (bool)dstFile;
+        size_t total = 0;
+        uint8_t buffer[512];
+        while (ok) {
+            const size_t bytesRead = file.read(buffer, sizeof(buffer));
+            if (bytesRead == 0) break;
+            ok = dstFile.write(buffer, bytesRead) == bytesRead;
+            total += bytesRead;
+        }
+        if (dstFile) {
+            dstFile.flush();
+            ok = ok && total == fileSize && dstFile.size() == fileSize;
+            dstFile.close();
+        }
+        ok = ok && SD.rename(staged, dstFilePath);
+        if (!ok) SD.remove(staged);
+        markUsedBytesDirty();
+        unlockSdGlobal();
+
+        if (!ok) {
+            DEBUG("  Copy failed: %s (%u of %u bytes)\n", fileName.c_str(),
+                  (unsigned)total, (unsigned)fileSize);
+            ++errorCount;
+            continue;
+        }
+        totalBytes += fileSize;
+        ++copied;
+        DEBUG("  Copied: %s -> %s [%u bytes]\n", fileName.c_str(), dstFilePath.c_str(), (unsigned)fileSize);
+
+        if (deleteSource) {
+            file.close();
+            LittleFS.remove(sourcePath);
+        }
     }
-    
     srcDir.close();
-    
-    DEBUG("\nCopied %d files (%d KB) with %d errors\n", 
-          fileCount, totalBytes / 1024, errorCount);
-    
+
+    DEBUG("\nCopied %d files (%u KB), %d already present, %d errors\n",
+          copied, (unsigned)(totalBytes / 1024), present, errorCount);
     return errorCount == 0;
+#else
+    return false;
+#endif
 }
 
 bool Storage::streamAppendOpen(File& file, const String& path) {
@@ -816,42 +916,4 @@ void Storage::streamAppendClose(File& file) {
 #endif
     file.flush();
     file.close();
-}
-
-bool Storage::readBinaryStream(const String& path, size_t startOffset, uint8_t* chunkBuf, size_t chunkSize,
-                               bool (*onChunk)(const uint8_t* data, size_t len, void* ctx), void* ctx) {
-    if (!chunkBuf || chunkSize == 0 || !onChunk) return false;
-#ifdef HAS_SD_CARD_SUPPORT
-    if (sdAvailable) {
-        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
-        File file = SD.open(path, FILE_READ);
-        if (!file || (startOffset > 0 && !file.seek(startOffset))) {
-            if (file) file.close();
-            unlockSdGlobal();
-            return false;
-        }
-        bool ok = true;
-        while (ok) {
-            size_t got = file.read(chunkBuf, chunkSize);
-            if (got == 0) break;
-            ok = onChunk(chunkBuf, got, ctx);
-        }
-        file.close();
-        unlockSdGlobal();
-        return ok;
-    }
-#endif
-    File file = LittleFS.open(path, "r");
-    if (!file || (startOffset > 0 && !file.seek(startOffset))) {
-        if (file) file.close();
-        return false;
-    }
-    bool ok = true;
-    while (ok) {
-        size_t got = file.read(chunkBuf, chunkSize);
-        if (got == 0) break;
-        ok = onChunk(chunkBuf, got, ctx);
-    }
-    file.close();
-    return ok;
 }

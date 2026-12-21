@@ -77,8 +77,6 @@ struct C5Peak {
     uint32_t levelMiddleUs() const { return levelFirstUs + (levelLastUs - levelFirstUs) / 2; }
 };
 
-class RaceRssiRecorder;
-
 class C5MultiPilot {
 public:
     static constexpr uint8_t MAX_RACE_LAPS = 64;
@@ -89,13 +87,15 @@ public:
 
     void begin(Config *config, C5Link *link);
     // raceStartMs: millis() when the race started (LapTimer::getRaceStartMs).
-    void start(uint32_t raceStartMs);
+    void start(uint32_t raceStartMs, uint32_t heatMs = 0, uint32_t graceMs = 0);
     void stop();
     void clear();
     void update(uint32_t nowMs);
     bool running() const { return running_; }
     bool allFinished();
+    bool lapCapacityReached();
     uint8_t finishedMask();
+    bool finishedInGrace();
     uint16_t rssi(uint8_t pilot) const { return pilot < C5Link::C5_MAX_PILOTS ? filtered_[pilot] : 0; }
     uint32_t sampleTimeUs(uint8_t pilot) const { return pilot < C5Link::C5_MAX_PILOTS ? lastSampleUs_[pilot] : 0; }
 #if defined(C5_SHARED_MEDIAN_MS) && C5_SHARED_MEDIAN_MS > 0
@@ -172,15 +172,14 @@ public:
     void setMinLapMs(uint32_t ms);
     void updateLiveRoster();
     bool deleteLap(uint8_t pilot, uint8_t index, bool merge = false);
-    bool setPilotLaps(uint8_t pilot, const uint32_t* lapMs, uint8_t count);
-    // Stream RSSI frames (elapsedMs, 8x 0..255 samples) and recalculate laps
-    // under the current enter/exit thresholds and minLapMs. Zero static RAM.
-    bool applyRecalculatedFrames(bool (*streamFn)(bool (*onFrame)(uint32_t, const uint8_t[8], void*), void* ctx, void* user),
-                                 void* user, int8_t pilotFilter = -1);
-#ifdef ARDUINO_ARCH_ESP32
-    bool recalculateFromRecorder(RaceRssiRecorder* recorder, int8_t pilotFilter = -1);
-#endif
-
+    struct LapEdit {
+        uint32_t lapMs[MAX_RACE_LAPS];
+        uint64_t discarded;
+        uint8_t pilot;
+        uint8_t count;
+    };
+    uint32_t lapRevision();
+    bool replaceLapEdits(uint32_t expectedRevision, const LapEdit* edits, uint8_t count);
 private:
 #if defined(C5_SHARED_MEDIAN_MS) && C5_SHARED_MEDIAN_MS > 0
     rhusb::RssiFilter levelFilter_[C5Link::C5_MAX_PILOTS];
@@ -198,10 +197,16 @@ private:
     Config *config_ = nullptr;
     C5Link *link_ = nullptr;
     volatile bool running_ = false;
-    uint32_t raceStartUs_ = 0;
+    int64_t raceStartUs_ = 0;
+    uint32_t lapRevision_ = 0;
     uint8_t maxLaps_ = 0;
     uint32_t minLapMs_ = 0;
     uint8_t finishedMask_ = 0;
+    // Separate from finishedMask_ so a lap discard cannot reopen a pilot who
+    // has already finished in the grace period.
+    uint8_t graceMask_ = 0;
+    uint32_t heatUs_ = 0;
+    uint32_t cutoffUs_ = 0;
     // Lifecycle changes wait for the current sample batch, never for SD IO.
     SemaphoreHandle_t updateMutex_ = nullptr;
     bool inside_[C5Link::C5_MAX_PILOTS] = {};
@@ -221,7 +226,7 @@ private:
     C5Peak peak_[C5Link::C5_MAX_PILOTS] = {};
     // While a pass waits to end: when the RSSI went below Exit (0 = above it).
     uint32_t belowUs_[C5Link::C5_MAX_PILOTS] = {};
-    uint32_t lastCrossingUs_[C5Link::C5_MAX_PILOTS] = {};
+    int64_t lastCrossingElapsedUs_[C5Link::C5_MAX_PILOTS] = {};
     uint32_t laps_[C5Link::C5_MAX_PILOTS][MAX_RACE_LAPS] = {};
     uint8_t lapCount_[C5Link::C5_MAX_PILOTS] = {};
     uint64_t discarded_[C5Link::C5_MAX_PILOTS] = {};   // bit k: laps_[p][k] is discarded

@@ -3,16 +3,19 @@
 #include <ArduinoJson.h>
 #include <cassert>
 #include <iostream>
+#include <map>
 
 uint64_t g_nowUs = 1000000;
 int historyWrites = 0;
-RaceHistory::RaceHistory() : storage(nullptr), rssiRecorder(nullptr) {}
-const std::vector<RaceSession>& RaceHistory::getRaces() { return races; }
-uint32_t RaceHistory::latestTimestamp() const { return races.empty() ? 0 : races.front().timestamp; }
-bool RaceHistory::saveRace(const RaceSession& race) { ++historyWrites; races.insert(races.begin(), race); return true; }
-bool RaceHistory::getRaceByTimestamp(uint32_t timestamp, RaceSession& out) const {
-    for (const auto& race : races) if (race.timestamp == timestamp) { out = race; return true; }
-    return false;
+bool historyUnavailable = false;
+static std::map<const RaceHistory*, std::vector<RaceSession>> savedRaces;
+RaceHistory::RaceHistory() : storage(nullptr), rssiRecorder(nullptr) { savedRaces[this].clear(); }
+uint32_t RaceHistory::latestTimestamp() const { const auto& races = savedRaces[this]; return races.empty() ? 0 : races.front().timestamp; }
+bool RaceHistory::saveRace(const RaceSession& race) { ++historyWrites; savedRaces[this].insert(savedRaces[this].begin(), race); return true; }
+RaceHistory::Lookup RaceHistory::getRaceByTimestamp(uint32_t timestamp, RaceSession& out) const {
+    if (historyUnavailable) return Lookup::Unavailable;
+    for (const auto& race : savedRaces[this]) if (race.timestamp == timestamp) { out = race; return Lookup::Found; }
+    return Lookup::Missing;
 }
 
 const char* example = R"JSON({"version":3,"name":"Club","nextId":100,"pilots":[
@@ -92,7 +95,7 @@ int main() {
         assert(f.config.frequencies[2] == 0 && f.config.raceMask == 3);
         assert(!f.control.status().eventFailed && f.control.status().eventManaged);
         assert(!f.storage.exists("/event-session.json"));
-        assert(historyWrites == 1 && f.history.getRaces()[0].tag == "Club");
+        assert(historyWrites == 1 && savedRaces[&f.history][0].tag == "Club");
         f.control.requestStop(); f.control.update();
         assert(f.json()["races"].size() == 1 && historyWrites == 1);
         // A second race binds the newly loaded pilots, not the old slot owner.

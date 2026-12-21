@@ -264,9 +264,10 @@ bool validHeat(JsonDocument& meta, JsonObject active) {
     const double minLap = format["minLapS"] | 0.0;
     const double heat = format["timeLimitS"] | 0.0;
     const int laps = format["maxLaps"] | -1;
+    const int grace = format["finishGraceS"] | (int)Config::FINISH_GRACE_DEFAULT_S;
     if (group.isNull() || format.isNull() || seats.isNull() || !seats.size() || seats.size() > 8 ||
         !std::isfinite(minLap) || minLap < .1 || minLap > 20 || !std::isfinite(heat) || heat < 0 || heat > 1800 ||
-        laps < 0 || laps > 63 || (format["countdown"] | 1) < 0 || (format["countdown"] | 1) > 1) return false;
+        laps < 0 || laps > 63 || grace < 0 || grace > Config::FINISH_GRACE_MAX_S || (format["countdown"] | 1) < 0 || (format["countdown"] | 1) > 1) return false;
     bool tuned = false;
     for (size_t i = 0; i < seats.size(); ++i) {
         if (seats[i].isNull()) continue;
@@ -292,6 +293,7 @@ void applyHeat(Config& config, JsonDocument& meta, JsonObject active) {
     config.setRaceLimits(format["maxLaps"], (uint16_t)std::lround(format["minLapS"].as<double>() * 10),
                          (uint8_t)std::lround(format["timeLimitS"].as<double>() / 30));
     config.setRaceCountdownMode(format["countdown"] | 1);
+    config.setFinishGraceS((uint8_t)(format["finishGraceS"] | (int)Config::FINISH_GRACE_DEFAULT_S));
     config.setC5PilotCount(static_cast<uint8_t>(seats.size()));
     for (uint8_t slot = 0; slot < 8; ++slot) {
         JsonObject pilot = seats[slot].isNull() ? JsonObject() : find(meta["pilots"], seats[slot].as<uint32_t>());
@@ -426,7 +428,7 @@ bool EventDirector::finish(const RaceSession& race) {
             return fail("Event changed during the race; result retained for recovery", 409);
         JsonDocument result;
         if (event.largestId >= UINT32_MAX - 1) return fail("Event result ID exhausted");
-        uint32_t id = std::max(event.meta["nextId"] | 1u, event.largestId + 1);
+        uint32_t id = std::max<uint32_t>(event.meta["nextId"] | 1u, event.largestId + 1);
         if (!id || id == UINT32_MAX) return fail("Event result ID exhausted");
         result["id"] = id; event.meta["nextId"] = id + 1;
         result["groupId"] = snapshot["groupId"];
@@ -499,7 +501,9 @@ bool EventDirector::recover() {
     JsonDocument snapshot;
     if (deserializeJson(snapshot, input) || !input.ok || !snapshot["timestamp"].is<uint32_t>()) return fail("Cannot read event recovery snapshot");
     RaceSession race;
-    if (!history_->getRaceByTimestamp(snapshot["timestamp"], race)) {
+    const auto lookup = history_->getRaceByTimestamp(snapshot["timestamp"], race);
+    if (lookup == RaceHistory::Lookup::Unavailable) return fail("Race history unavailable; retrying Event recovery");
+    if (lookup == RaceHistory::Lookup::Missing) {
         // A reboot during racing loses the unsaved race, as before. Never
         // fabricate an event result from the old detector/config state.
         if (!storage_->deleteFile(SESSION)) return fail("Cannot clear interrupted event session");

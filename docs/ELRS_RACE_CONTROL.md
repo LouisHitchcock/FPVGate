@@ -5,6 +5,9 @@ open and no extra hardware. The gate listens to the radio's own backpack over
 ESP-NOW, the same way the ExpressLRS race timer backpack and RotorHazard's
 VRxC_ELRS plugin do. Off by default.
 
+The same binding phrase and link can also show lap times in the goggles; see
+[ELRS goggle lap times](ELRS_BACKPACK_OSD.md).
+
 Not yet tested on hardware. The parser, debounce and race rules have native
 tests; the radio link has not been checked against a real backpack.
 
@@ -61,7 +64,7 @@ gate's local race, and RotorHazard receives passes either way.
 switch messages, the last switch position, the last command and its result,
 and how many frames came from other devices and were ignored. `POST /api/elrs`
 takes `enabled`, `raceControl`, `invert` (each `0` or `1`), `phrase`, and
-`forget=1`. Both are unauthenticated, like the rest of the local API.
+`forget=1`, plus the goggle OSD fields. Both are unauthenticated, like the rest of the local API.
 
 ## Implementation
 

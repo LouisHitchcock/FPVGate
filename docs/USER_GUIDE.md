@@ -121,8 +121,8 @@ saved by the gate even with every browser closed. Reopening the page picks the
 race up from the gate.
 
 **Live editing (C5):** during a race you can adjust a pilot's Enter/Exit, name
-and the Min Lap Time from the Calibration tab, **Recalculate Laps** from the
-SD trace, and double-click a pilot on the Race screen to open Visual Marshal
+and the Min Lap Time from the Calibration tab, and double-click a pilot on
+the Race screen to open Visual Marshal
 on the race so far. Changes apply immediately and are saved to flash at Stop.
 Channels stay locked.
 See [Live mid-race editing](CALIBRATION_GUIDE.md#live-mid-race-editing-c5).
@@ -178,6 +178,15 @@ Consistency and Lap Times chart tabs.
 History stores laps, pilot identities, notes/tags and statistics. An entirely
 empty C5 race is not saved; racers without crossings remain in a non-empty
 multi-pilot result.
+
+After power-on the gate lists the races on the SD card in the background, and
+Race History says it is busy until that is done. It takes a few seconds for a
+few hundred races and grows faster than the count: about 3 minutes for 1,000
+races on a C5MK AIO, because every file lookup reads the whole races folder.
+Timing works throughout. Past a few hundred races, export your history and
+clear it to keep start-up quick. The gate lists the newest 5,000 races (300 on
+boards without PSRAM, such as the ESP32-S3 DevKit build); older files stay on
+the card but are not shown.
 
 ### Visual Marshal (lap editing)
 

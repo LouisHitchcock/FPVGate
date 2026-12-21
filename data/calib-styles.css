@@ -1119,14 +1119,8 @@ details.ev-section[open] > summary::before { content: "▾ "; }
 .c5p-lv-dot.g{background:#4ade80}
 .c5p-lv-dot.f{background:#fbbf24}
 .c5p-lv-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}
-.c5p-lv-recalc{
-  border:0!important;border-radius:8px!important;padding:7px 14px!important;font-size:13px!important;font-weight:600!important;
-  background:var(--highlight-color,var(--primary-color,#38bdf8))!important;
-  color:var(--background-color,#0b1020)!important;
-}
-.c5p-lv-recalc:hover:not(:disabled){filter:brightness(1.08)}
 .c5p-lv-status{font-size:12px;color:var(--secondary-color,#94a3b8)}
-@media(max-width:640px){.c5p-lv-acts{width:100%;margin-left:0}.c5p-lv-recalc{flex:1 1 auto}}
+@media(max-width:640px){.c5p-lv-acts{width:100%;margin-left:0}}
 /* === Mid-race Live Marshal Indicator === */
 .marshal-live-badge{
   display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;

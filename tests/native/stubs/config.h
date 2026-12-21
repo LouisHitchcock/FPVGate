@@ -39,6 +39,11 @@ public:
     uint8_t getC5RaceMask() { return raceMask; }
     uint32_t getMinLapMs() { return minLap; }
     uint8_t getMaxHeatTime30s() { return heat; }
+    // 0 here keeps the older stop-at-the-horn tests exact; grace tests set it.
+    static constexpr uint8_t FINISH_GRACE_DEFAULT_S = 30, FINISH_GRACE_MAX_S = 120;
+    uint8_t grace = 0;
+    uint8_t getFinishGraceS() const { return grace; }
+    void setFinishGraceS(uint8_t seconds) { grace = seconds; }
     uint16_t getC5Frequency(uint8_t i) { return i < 8 ? frequencies[i] : 0; }
     uint8_t getC5EnterRssi(uint8_t) { return enter; }
     uint8_t getC5ExitRssi(uint8_t) { return exit; }

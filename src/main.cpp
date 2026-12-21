@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <atomic>
 #include "freertos/task.h"
 #include "debug.h"
 #include "led.h"
@@ -317,6 +318,40 @@ static void startC5Task() {
     xTaskCreatePinnedToCore(c5Task, "c5Task", 6144, NULL, C5_TASK_PRIORITY, &c5TaskHandle, 1);
 }
 
+static TaskHandle_t historyIndexTask = nullptr;
+static std::atomic<bool> historyIndexAgain{false};
+
+static void historyIndexLoop(void*) {
+    // Let the web server finish starting first: its asset check runs on
+    // parallelTask, which this task would slow down. Capped, as the server
+    // waits for a network that may never come up.
+    for (uint32_t waited = 0; !ws.isServicesStarted() && waited < 30000; waited += 100) vTaskDelay(pdMS_TO_TICKS(100));
+    do {
+        historyIndexAgain = false;
+        if (raceHistory.loadRaces()) {
+            DEBUG("Race history reloaded from SD card, %d races available\n", raceHistory.getRaceCount());
+        } else {
+            DEBUG("Race history reload from SD card incomplete\n");
+        }
+    } while (historyIndexAgain);
+    historyIndexTask = nullptr;
+    vTaskDelete(nullptr);
+}
+
+static void startHistoryIndexTask() {
+    // A remount while indexing restarts the scan once the current one ends.
+    if (historyIndexTask) { historyIndexAgain = true; return; }
+    // Above parallelTask (priority 0, same core), which spins without
+    // blocking: at equal priority the indexer barely ran. loadRaces() sleeps
+    // as long as each file took, leaving parallelTask (web start-up, LEDs,
+    // buzzer, EEPROM saves) half the core.
+    if (xTaskCreatePinnedToCore(historyIndexLoop, "history_idx", 6144, nullptr, 1,
+                                &historyIndexTask, 0) != pdPASS) {
+        historyIndexTask = nullptr;
+        raceHistory.loadRaces();   // no memory for a task: index inline
+    }
+}
+
 static void onSdCardReady() {
     // Ensure SD has required directories (they were created on LittleFS at boot, before SD mounted)
     DEBUG("Creating SD folders: /races, /tracks, /tracks/images\n");
@@ -326,10 +361,6 @@ static void onSdCardReady() {
     DEBUG("SD folders ready\n");
 
     raceRssiRecorder.cleanupOrphans();
-    // Reload races from SD now that backend is available
-    raceHistory.loadRaces();
-    DEBUG("Race history reloaded after SD mount (%u races)\n", (unsigned)raceHistory.getRaceCount());
-
 #ifdef HAS_I2S_AUDIO
     // Initialize speaker audio (requires SD card)
     audioAnnouncer.init(&config, &storage);
@@ -350,12 +381,11 @@ static void onSdCardReady() {
         DEBUG("Recommend: delete /sounds from LittleFS to reclaim space\n");
     }
     
-    // Reload race history from SD card
-    if (raceHistory.loadRaces()) {
-        DEBUG("Race history reloaded from SD card, %d races available\n", raceHistory.getRaceCount());
-    } else {
-        DEBUG("Race history reload from SD card failed\n");
-    }
+    // Reload race history from SD card. Indexing costs one directory scan
+    // per race file (seconds per hundred races), so it runs in its own
+    // low-priority task: the main loop keeps timing, and history requests
+    // report busy until the index is ready.
+    startHistoryIndexTask();
     
     // Reload tracks from SD card
     if (trackManager.loadTracks()) {
@@ -551,6 +581,7 @@ void setup() {
     // Marshal RSSI capture (SD-backed staging; no large RAM buffer)
     raceRssiRecorder.init(&storage);
     raceHistory.setRssiRecorder(&raceRssiRecorder);
+    raceHistory.setReloadHandler(startHistoryIndexTask);
     timer.setRssiRecorder(&raceRssiRecorder);
     
     // Initialize track manager
@@ -570,6 +601,7 @@ void setup() {
     }
     
     // Initialize webhook manager and load webhooks from config
+    webhookManager.begin();
     webhookManager.setEnabled(config.getWebhooksEnabled());
     for (uint8_t i = 0; i < config.getWebhookCount(); i++) {
         const char* ip = config.getWebhookIP(i);
@@ -580,7 +612,7 @@ void setup() {
     }
 
     // Before the web server: its Wi-Fi setup depends on the backpack settings.
-    elrsBackpack.begin(&config, &timer, &c5RaceControl);
+    elrsBackpack.begin(&config, &timer, &c5Link, &c5MultiPilot, &c5RaceControl);
 #ifdef HAS_BATTERY_MONITOR
     ws.init(&config, &timer, &monitor, &buzzer, &led, &raceHistory, &storage, &selfTest, &rx, &trackManager, &webhookManager);
 #else
@@ -1032,6 +1064,8 @@ void loop() {
     if (timer.isLapAvailable()) {
         uint32_t lapTime = timer.getLapTime();
         transportManager.broadcastLapEvent(lapTime);
+        // C5 laps reach the goggle OSD from the detector's own lap record.
+        if (config.getReceiverRadio() != 2) elrsBackpack.onSoloLap(timer.getRaceStartMs(), lapTime);
 
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
         if (g_lcdUi) {
@@ -1058,9 +1092,6 @@ void loop() {
     audioAnnouncer.handleAudio();
 #endif
     
-    // Process queued webhooks (non-blocking)
-    webhookManager.process();
-
 #ifdef FPVGATE_ETH_W5500
     ethnet_update(currentTimeMs);
 #ifdef FPVGATE_USB_NET
@@ -1108,6 +1139,7 @@ void loop() {
                 DEBUG("Will retry SD card initialization in %u seconds\n", SD_INIT_RETRY_INTERVAL_MS / 1000);
             } else {
                 DEBUG("SD card init retries exhausted - staying on LittleFS\n");
+                startHistoryIndexTask();   // list the races kept on LittleFS
             }
         }
         if (manualSdRetry) ws.finishSdMountRetry(mounted);

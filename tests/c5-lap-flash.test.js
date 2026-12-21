@@ -32,7 +32,7 @@ test('the C5 lap webhook honours the same settings as an RX5808 lap', () => {
   const laptimer = fs.readFileSync(path.join(__dirname, '../lib/LAPTIMER/laptimer.cpp'), 'utf8');
   expect(laptimer).toMatch(/conf->getGateLEDsEnabled\(\)\)\s*{\s*webhooks->triggerLap\(\);/);
   const manager = fs.readFileSync(path.join(__dirname, '../lib/WEBHOOK/webhook.cpp'), 'utf8');
-  expect(manager).toMatch(/queueRequest\("\/Lap", targetsFor\(WEBHOOK_EV_LAP/);
+  expect(manager).toMatch(/queueRequest\("\/Lap", WEBHOOK_EV_LAP/);
 });
 
 test('the lap flash does not depend on a browser stream being free', () => {

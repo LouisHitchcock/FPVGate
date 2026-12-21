@@ -1,10 +1,7 @@
 #include "c5multipilot.h"
 #ifdef ARDUINO_ARCH_ESP32
 #include <esp_timer.h>
-#include <esp_heap_caps.h>
-#include "race_rssi_recorder.h"
 #endif
-#include <cstdlib>
 #ifdef C5_TIMING_TRACE
 #include <esp_heap_caps.h>
 #endif
@@ -16,19 +13,21 @@ void C5MultiPilot::begin(Config *config, C5Link *link) {
     pendingCount_ = 0;
 }
 
-void C5MultiPilot::start(uint32_t raceStartMs) {
+void C5MultiPilot::start(uint32_t raceStartMs, uint32_t heatMs, uint32_t graceMs) {
     xSemaphoreTake(updateMutex_, portMAX_DELAY);
     uint8_t mask = 0;
     for (uint8_t i = 0; i < 8; ++i)
         if (config_->getC5Frequency(i) && ((config_->getC5RaceMask() >> i) & 1)) mask |= 1u << i;
+    const bool practice = config_->getPracticeMode() != 0;
+    maxLaps_ = practice ? 0 : config_->getMaxLaps();
+    minLapMs_ = config_->getMinLapMs();
+    // Keep the race origin in the same extended clock used to unwrap C5 samples.
+    const int64_t nowUs = esp_timer_get_time();
+    raceStartUs_ = nowUs - (uint32_t)((uint32_t)(nowUs / 1000) - raceStartMs) * 1000ll;
+    portENTER_CRITICAL(&lapMux_);
     racerMask_ = mask;
     racerCount_ = __builtin_popcount(mask);
-    practiceMode_ = config_->getPracticeMode() != 0;
-    maxLaps_ = practiceMode_ ? 0 : config_->getMaxLaps();
-    minLapMs_ = config_->getMinLapMs();
-    // The race clock is millis(); samples are stamped in micros().
-    raceStartUs_ = micros() - (millis() - raceStartMs) * 1000u;
-    portENTER_CRITICAL(&lapMux_);
+    practiceMode_ = practice;
     for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
         inside_[i] = false;
         belowUs_[i] = 0;
@@ -44,6 +43,10 @@ void C5MultiPilot::start(uint32_t raceStartMs) {
     pendingCount_ = 0;
     manualMask_ = 0;
     finishedMask_ = 0;
+    graceMask_ = 0;
+    heatUs_ = practice ? 0 : heatMs * 1000u;
+    cutoffUs_ = heatUs_ ? heatUs_ + graceMs * 1000u : 0;
+    ++lapRevision_;
     portEXIT_CRITICAL(&lapMux_);
     running_ = true;
     xSemaphoreGive(updateMutex_);
@@ -64,21 +67,45 @@ void C5MultiPilot::clear() {
     memset(bestLapMs_, 0, sizeof(bestLapMs_));
     memset(best3ConsecMs_, 0, sizeof(best3ConsecMs_));
     practiceMode_ = false;
-    racerMask_ = racerCount_ = finishedMask_ = 0;
+    racerMask_ = racerCount_ = finishedMask_ = graceMask_ = 0;
+    heatUs_ = cutoffUs_ = 0;
     pendingCount_ = crossingCount_ = manualMask_ = 0;
+    ++lapRevision_;
     portEXIT_CRITICAL(&lapMux_);
     xSemaphoreGive(updateMutex_);
 }
 
 uint8_t C5MultiPilot::finishedMask() {
     portENTER_CRITICAL(&lapMux_);
-    const uint8_t mask = finishedMask_;
+    const uint8_t mask = finishedMask_ | graceMask_;
     portEXIT_CRITICAL(&lapMux_);
     return mask;
 }
 
+bool C5MultiPilot::finishedInGrace() {
+    portENTER_CRITICAL(&lapMux_);
+    const bool inGrace = graceMask_ != 0;
+    portEXIT_CRITICAL(&lapMux_);
+    return inGrace;
+}
+
 bool C5MultiPilot::allFinished() {
-    return racerMask_ && (finishedMask() & racerMask_) == racerMask_;
+    portENTER_CRITICAL(&lapMux_);
+    const bool finished = racerMask_ && ((finishedMask_ | graceMask_) & racerMask_) == racerMask_;
+    portEXIT_CRITICAL(&lapMux_);
+    return finished;
+}
+
+bool C5MultiPilot::lapCapacityReached() {
+    portENTER_CRITICAL(&lapMux_);
+    bool full = false;
+    if (!practiceMode_) {
+        for (uint8_t pilot = 0; pilot < C5Link::C5_MAX_PILOTS; ++pilot) {
+            full |= ((racerMask_ >> pilot) & 1u) && lapCount_[pilot] == MAX_RACE_LAPS;
+        }
+    }
+    portEXIT_CRITICAL(&lapMux_);
+    return full;
 }
 
 // A pass is Enter -> Exit (with hysteresis), ending once the RSSI has stayed
@@ -309,26 +336,35 @@ void C5MultiPilot::endPass(uint8_t pilot) {
 // minimum lap time (except a manual lap: the race director meant it).
 void C5MultiPilot::crossing(uint8_t pilot, uint32_t crossingUs, bool manual) {
     const bool racer = (racerMask_ >> pilot) & 1;
-    if (racer && ((finishedMask_ >> pilot) & 1)) return;
-    if ((int32_t)(crossingUs - raceStartUs_) <= 0) return;   // from before the start
+    if (racer && (((finishedMask_ | graceMask_) >> pilot) & 1)) return;
+    const int64_t nowUs = esp_timer_get_time();
+    const int64_t elapsedUs = nowUs - raceStartUs_ + (int32_t)(crossingUs - (uint32_t)nowUs);
+    if (elapsedUs <= 0) return;
+    // The cutoff is in the receiver's mapped sample clock. A delayed
+    // controller or a late-closing peak cannot extend the scoring window.
+    if (cutoffUs_ && elapsedUs >= cutoffUs_) return;
+    const uint8_t n = lapCount_[pilot];
+    // The controller may still be running while it observes capacity.
+    // Keep the counted crossings consistent with the snapshot it can save.
+    if (!practiceMode_ && n == MAX_RACE_LAPS) return;
     if (racer && racerCount_ == 1) {
         portENTER_CRITICAL(&lapMux_);
         if (crossingCount_ < CROSSING_QUEUE) crossings_[crossingCount_++] = crossingUs;
         portEXIT_CRITICAL(&lapMux_);
     }
-    const uint8_t n = lapCount_[pilot];
-    uint32_t lapUs;
+    int64_t lapUs;
     if (n == 0) {
-        lapUs = crossingUs - raceStartUs_;
+        lapUs = elapsedUs;
     } else {
-        lapUs = crossingUs - lastCrossingUs_[pilot];
-        if (!manual && lapUs <= minLapMs_ * 1000u) return;
+        lapUs = elapsedUs - lastCrossingElapsedUs_[pilot];
+        if (lapUs <= 0 || (!manual && lapUs <= minLapMs_ * 1000ll)) return;
     }
-    lastCrossingUs_[pilot] = crossingUs;
-    const uint32_t lapMs = (lapUs + 500u) / 1000u;
+    lastCrossingElapsedUs_[pilot] = elapsedUs;
+    const uint32_t lapMs = (lapUs + 500) / 1000;
     portENTER_CRITICAL(&lapMux_);
     const uint16_t lapIdx = totalLaps_[pilot];
     if (totalLaps_[pilot] < 65535u) totalLaps_[pilot]++;
+    if (racer) ++lapRevision_;
     if (n < MAX_RACE_LAPS) {
         laps_[pilot][n] = lapMs;
         lapCount_[pilot] = (uint8_t)(n + 1);
@@ -361,6 +397,7 @@ void C5MultiPilot::crossing(uint8_t pilot, uint32_t crossingUs, bool manual) {
         }
         if (!practiceMode_ && racer && maxLaps_ > 0 && n >= maxLaps_) finishedMask_ |= 1u << pilot;
     }
+    if (heatUs_ && racer && elapsedUs >= heatUs_) graceMask_ |= (uint8_t)(1u << pilot);
     const C5LapEvent lap = {pilot, lapIdx, lapMs, racer, countedLap, countedMs};
     if (pendingCount_ < LAP_QUEUE) pending_[pendingCount_++] = lap;
     portEXIT_CRITICAL(&lapMux_);
@@ -471,6 +508,7 @@ bool C5MultiPilot::setLapDiscarded(uint8_t pilot, uint8_t index, bool discard) {
             const uint64_t bit = 1ULL << index;
             discarded_[pilot] = discard ? (discarded_[pilot] | bit) : (discarded_[pilot] & ~bit);
             recountLocked(pilot);
+            ++lapRevision_;
             ok = true;
         }
         portEXIT_CRITICAL(&lapMux_);
@@ -533,15 +571,18 @@ uint32_t C5MultiPilot::best3ConsecMs(uint8_t pilot) {
 }
 
 bool C5MultiPilot::requestManualLap(uint8_t pilot) {
-    if (pilot >= C5Link::C5_MAX_PILOTS || !running_ || !((racerMask_ >> pilot) & 1)) return false;
+    if (pilot >= C5Link::C5_MAX_PILOTS || !updateMutex_) return false;
+    xSemaphoreTake(updateMutex_, portMAX_DELAY);
+    const bool timedOut = cutoffUs_ && esp_timer_get_time() - raceStartUs_ >= cutoffUs_;
     portENTER_CRITICAL(&lapMux_);
-    if ((finishedMask_ >> pilot) & 1) {
-        portEXIT_CRITICAL(&lapMux_);
-        return false;
-    }
-    manualMask_ |= (uint8_t)(1u << pilot);
+    const uint8_t bit = 1u << pilot;
+    const bool accepted = running_ && !timedOut && (racerMask_ & bit) &&
+                          !((finishedMask_ | graceMask_) & bit) &&
+                          (practiceMode_ || lapCount_[pilot] < MAX_RACE_LAPS);
+    if (accepted) manualMask_ |= bit;
     portEXIT_CRITICAL(&lapMux_);
-    return true;
+    xSemaphoreGive(updateMutex_);
+    return accepted;
 }
 
 void C5MultiPilot::setMinLapMs(uint32_t ms) {
@@ -561,10 +602,12 @@ void C5MultiPilot::updateLiveRoster() {
         uint8_t mask = 0;
         for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i)
             if (config_->getC5Frequency(i) && ((config_->getC5RaceMask() >> i) & 1)) mask |= (uint8_t)(1u << i);
+        if (racerMask_ != mask) ++lapRevision_;
         racerMask_ = mask;
         racerCount_ = __builtin_popcount(mask);
         portENTER_CRITICAL(&lapMux_);
         finishedMask_ &= mask;
+        graceMask_ &= mask;
         if (maxLaps_ > 0) {
             for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
                 if ((mask >> i) & 1) {
@@ -602,7 +645,8 @@ bool C5MultiPilot::deleteLap(uint8_t pilot, uint8_t index, bool merge) {
             const uint64_t above = index + 1 < 64 ? ((d >> (index + 1)) << index) : 0;
             discarded_[pilot] = below | above;
             if (totalLaps_[pilot] > 0) totalLaps_[pilot]--;
-            uint32_t sumMs = 0, best1 = 0, best3 = 0;
+            int64_t sumMs = 0;
+            uint32_t best1 = 0, best3 = 0;
             for (uint8_t k = 0; k < newCount; ++k) {
                 sumMs += laps_[pilot][k];
                 if (k > 0 && (!best1 || laps_[pilot][k] < best1)) best1 = laps_[pilot][k];
@@ -613,11 +657,12 @@ bool C5MultiPilot::deleteLap(uint8_t pilot, uint8_t index, bool merge) {
             }
             bestLapMs_[pilot] = best1;
             best3ConsecMs_[pilot] = best3;
-            lastCrossingUs_[pilot] = raceStartUs_ + sumMs * 1000u;
+            lastCrossingElapsedUs_[pilot] = sumMs * 1000;
             if (maxLaps_ == 0 || newCount <= maxLaps_) {
                 finishedMask_ &= (uint8_t)~(1u << pilot);
             }
             if (discarded_[pilot]) recountLocked(pilot);
+            ++lapRevision_;
             ok = true;
         }
         portEXIT_CRITICAL(&lapMux_);
@@ -626,207 +671,54 @@ bool C5MultiPilot::deleteLap(uint8_t pilot, uint8_t index, bool merge) {
     return ok;
 }
 
-bool C5MultiPilot::setPilotLaps(uint8_t pilot, const uint32_t* lapMs, uint8_t count) {
-    if (pilot >= C5Link::C5_MAX_PILOTS || !updateMutex_ || count > MAX_RACE_LAPS) return false;
-    if (count > 0 && !lapMs) return false;
-    xSemaphoreTake(updateMutex_, portMAX_DELAY);
-    bool ok = false;
-    if (running_ && ((racerMask_ >> pilot) & 1u)) {
-        portENTER_CRITICAL(&lapMux_);
-        uint32_t sumMs = 0, best1 = 0, best3 = 0;
-        for (uint8_t k = 0; k < count; ++k) {
-            laps_[pilot][k] = lapMs[k];
-            sumMs += lapMs[k];
-            if (k > 0 && (!best1 || lapMs[k] < best1)) best1 = lapMs[k];
-            if (k >= 3) {
-                const uint32_t s3 = lapMs[k - 2] + lapMs[k - 1] + lapMs[k];
-                if (!best3 || s3 < best3) best3 = s3;
-            }
+uint32_t C5MultiPilot::lapRevision() {
+    portENTER_CRITICAL(&lapMux_);
+    const uint32_t revision = lapRevision_;
+    portEXIT_CRITICAL(&lapMux_);
+    return revision;
+}
+
+bool C5MultiPilot::replaceLapEdits(uint32_t expectedRevision, const LapEdit* edits, uint8_t count) {
+    if (!updateMutex_ || !edits || count == 0 || count > C5Link::C5_MAX_PILOTS) return false;
+    uint8_t mask = 0;
+    int64_t elapsed[C5Link::C5_MAX_PILOTS] = {};
+    for (uint8_t i = 0; i < count; ++i) {
+        const auto& edit = edits[i];
+        if (edit.pilot >= C5Link::C5_MAX_PILOTS || edit.count > MAX_RACE_LAPS ||
+            ((mask >> edit.pilot) & 1u)) return false;
+        if (edit.count < MAX_RACE_LAPS && (edit.discarded >> edit.count)) return false;
+        mask |= 1u << edit.pilot;
+        for (uint8_t k = 0; k < edit.count; ++k) {
+            if (!edit.lapMs[k]) return false;
+            elapsed[i] += edit.lapMs[k];
         }
-        for (uint8_t k = count; k < MAX_RACE_LAPS; ++k) laps_[pilot][k] = 0;
-        lapCount_[pilot] = count;
-        discarded_[pilot] = 0;
-        totalLaps_[pilot] = count;
-        bestLapMs_[pilot] = best1;
-        best3ConsecMs_[pilot] = best3;
-        lastCrossingUs_[pilot] = count > 0 ? (raceStartUs_ + (uint64_t)sumMs * 1000ULL) : 0;
-        if (maxLaps_ > 0 && count > maxLaps_) finishedMask_ |= (uint8_t)(1u << pilot);
-        else finishedMask_ &= (uint8_t)~(1u << pilot);
-        ok = true;
+        if (elapsed[i] > UINT32_MAX) return false;
+    }
+    xSemaphoreTake(updateMutex_, portMAX_DELAY);
+    bool current = running_ && expectedRevision == lapRevision_ && (mask & racerMask_) == mask;
+    for (uint8_t i = 0; current && i < count; ++i) {
+        const auto pilot = edits[i].pilot;
+        // A rolled practice window no longer contains all previous laps.
+        current = totalLaps_[pilot] == lapCount_[pilot];
+    }
+    if (current) {
+        portENTER_CRITICAL(&lapMux_);
+        for (uint8_t i = 0; i < count; ++i) {
+            const auto& edit = edits[i];
+            const auto pilot = edit.pilot;
+            memcpy(laps_[pilot], edit.lapMs, edit.count * sizeof(uint32_t));
+            lapCount_[pilot] = edit.count;
+            discarded_[pilot] = edit.discarded;
+            totalLaps_[pilot] = edit.count;
+            lastCrossingElapsedUs_[pilot] = elapsed[i] * 1000;
+            recountLocked(pilot);
+        }
+        ++lapRevision_;
         portEXIT_CRITICAL(&lapMux_);
     }
     xSemaphoreGive(updateMutex_);
-    return ok;
+    return current;
 }
-
-namespace {
-struct RecalcWorkspace {
-    uint8_t enter[C5Link::C5_MAX_PILOTS];
-    uint8_t exit[C5Link::C5_MAX_PILOTS];
-    uint8_t pilotMask;
-    uint32_t minLapMs;
-    bool crossing[C5Link::C5_MAX_PILOTS];
-    uint8_t peak[C5Link::C5_MAX_PILOTS];
-    uint32_t peakFirstMs[C5Link::C5_MAX_PILOTS];
-    uint32_t peakLastMs[C5Link::C5_MAX_PILOTS];
-    uint32_t belowMs[C5Link::C5_MAX_PILOTS];
-    uint32_t lastPassMs[C5Link::C5_MAX_PILOTS];
-    uint32_t laps[C5Link::C5_MAX_PILOTS][C5MultiPilot::MAX_RACE_LAPS];
-    uint8_t lapCount[C5Link::C5_MAX_PILOTS];
-
-    void closePass(uint8_t p) {
-        uint32_t passMs = peakFirstMs[p] + (peakLastMs[p] - peakFirstMs[p]) / 2u;
-        if (passMs == 0) passMs = 1;
-        const uint8_t n = lapCount[p];
-        if (n == 0) {
-            laps[p][0] = passMs;
-            lapCount[p] = 1;
-            lastPassMs[p] = passMs;
-        } else if (passMs > lastPassMs[p] && (passMs - lastPassMs[p]) > minLapMs) {
-            const uint32_t lapMs = passMs - lastPassMs[p];
-            lastPassMs[p] = passMs;
-            if (n < C5MultiPilot::MAX_RACE_LAPS) {
-                laps[p][n] = lapMs;
-                lapCount[p] = (uint8_t)(n + 1);
-            }
-        }
-        crossing[p] = false;
-        peak[p] = 0;
-        belowMs[p] = 0;
-    }
-};
-
-static bool onRecalcFrame(uint32_t elapsedMs, const uint8_t values[8], void* ctx) {
-    auto* ws = static_cast<RecalcWorkspace*>(ctx);
-    for (uint8_t p = 0; p < C5Link::C5_MAX_PILOTS; ++p) {
-        if (!((ws->pilotMask >> p) & 1)) continue;
-        const uint8_t v = values[p];
-        if (!ws->crossing[p]) {
-            if (v >= ws->enter[p]) {
-                ws->crossing[p] = true;
-                ws->peak[p] = v;
-                ws->peakFirstMs[p] = elapsedMs;
-                ws->peakLastMs[p] = elapsedMs;
-                ws->belowMs[p] = 0;
-            }
-        } else {
-            if (v > ws->peak[p]) {
-                ws->peak[p] = v;
-                ws->peakFirstMs[p] = elapsedMs;
-                ws->peakLastMs[p] = elapsedMs;
-            } else if (v == ws->peak[p]) {
-                ws->peakLastMs[p] = elapsedMs;
-            }
-            if (v < ws->exit[p]) {
-                if (ws->belowMs[p] == 0) ws->belowMs[p] = elapsedMs ? elapsedMs : 1u;
-                if (elapsedMs >= ws->belowMs[p] && (elapsedMs - ws->belowMs[p]) >= 50u) {
-                    ws->closePass(p);
-                }
-            } else {
-                ws->belowMs[p] = 0;
-            }
-        }
-    }
-    return true;
-}
-}  // namespace
-
-bool C5MultiPilot::applyRecalculatedFrames(
-    bool (*streamFn)(bool (*onFrame)(uint32_t, const uint8_t[8], void*), void* ctx, void* user),
-    void* user, int8_t pilotFilter) {
-    if (!config_ || !updateMutex_ || !streamFn || !running_) return false;
-    if (pilotFilter >= (int8_t)C5Link::C5_MAX_PILOTS) return false;
-
-    Config::TimingProfile profiles[8];
-    config_->readC5TimingProfiles(profiles);
-
-    uint8_t targetMask = 0;
-    if (pilotFilter >= 0) {
-        if (profiles[pilotFilter].frequency) targetMask = (uint8_t)(1u << pilotFilter);
-    } else {
-        for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i)
-            if (profiles[i].frequency) targetMask |= (uint8_t)(1u << i);
-    }
-    if (!targetMask) return false;
-
-    RecalcWorkspace* ws = nullptr;
-#ifdef ARDUINO_ARCH_ESP32
-    ws = static_cast<RecalcWorkspace*>(heap_caps_calloc(1, sizeof(RecalcWorkspace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!ws) ws = static_cast<RecalcWorkspace*>(calloc(1, sizeof(RecalcWorkspace)));
-#else
-    ws = static_cast<RecalcWorkspace*>(calloc(1, sizeof(RecalcWorkspace)));
-#endif
-    if (!ws) return false;
-
-    ws->pilotMask = targetMask;
-    ws->minLapMs = minLapMs_;
-    for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
-        ws->enter[i] = profiles[i].enter;
-        ws->exit[i] = profiles[i].exit;
-    }
-
-    // Stream frames WITHOUT holding updateMutex_ so c5Task never stalls on SD I/O.
-    const bool streamed = streamFn(onRecalcFrame, ws, user);
-    if (!streamed) {
-        free(ws);
-        return false;
-    }
-    for (uint8_t p = 0; p < C5Link::C5_MAX_PILOTS; ++p) {
-        if (((ws->pilotMask >> p) & 1) && ws->crossing[p] && ws->belowMs[p] > 0) {
-            ws->closePass(p);
-        }
-    }
-
-    xSemaphoreTake(updateMutex_, portMAX_DELAY);
-    const bool stillRunning = running_;
-    if (stillRunning) {
-        portENTER_CRITICAL(&lapMux_);
-        for (uint8_t p = 0; p < C5Link::C5_MAX_PILOTS; ++p) {
-            if (!((ws->pilotMask >> p) & 1)) continue;
-            const uint8_t n = ws->lapCount[p];
-            memcpy(laps_[p], ws->laps[p], n * sizeof(uint32_t));
-            if (n < MAX_RACE_LAPS) memset(laps_[p] + n, 0, (MAX_RACE_LAPS - n) * sizeof(uint32_t));
-            lapCount_[p] = n;
-            discarded_[p] = 0;
-            totalLaps_[p] = n;
-            uint32_t sumMs = 0, best1 = 0, best3 = 0;
-            for (uint8_t k = 0; k < n; ++k) {
-                sumMs += laps_[p][k];
-                if (k > 0 && (!best1 || laps_[p][k] < best1)) best1 = laps_[p][k];
-                if (k >= 3) {
-                    const uint32_t s3 = laps_[p][k - 2] + laps_[p][k - 1] + laps_[p][k];
-                    if (!best3 || s3 < best3) best3 = s3;
-                }
-            }
-            bestLapMs_[p] = best1;
-            best3ConsecMs_[p] = best3;
-            lastCrossingUs_[p] = raceStartUs_ + sumMs * 1000u;
-            if (((racerMask_ >> p) & 1) && maxLaps_ > 0 && n > maxLaps_) {
-                finishedMask_ |= (uint8_t)(1u << p);
-            } else {
-                finishedMask_ &= (uint8_t)~(1u << p);
-            }
-        }
-        pendingCount_ = 0;
-        crossingCount_ = 0;
-        portEXIT_CRITICAL(&lapMux_);
-    }
-    xSemaphoreGive(updateMutex_);
-    free(ws);
-    return stillRunning;
-}
-
-#ifdef ARDUINO_ARCH_ESP32
-static bool streamRecorderAdapter(bool (*onFrame)(uint32_t, const uint8_t[8], void*), void* ctx, void* user) {
-    auto* rec = static_cast<RaceRssiRecorder*>(user);
-    return rec && rec->streamActiveFrames(onFrame, ctx);
-}
-
-bool C5MultiPilot::recalculateFromRecorder(RaceRssiRecorder* recorder, int8_t pilotFilter) {
-    if (!recorder) return false;
-    return applyRecalculatedFrames(streamRecorderAdapter, recorder, pilotFilter);
-}
-#endif
 
 #ifdef C5_TIMING_TRACE
 bool C5MultiPilot::startTrace(uint8_t pilot, uint32_t durationMs) {

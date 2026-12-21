@@ -3,20 +3,27 @@
 #include <Arduino.h>
 #include <atomic>
 #include "elrs_backpack_core.h"
+#include "elrs_osd_core.h"
 
 class AsyncWebServer;
 class Config;
 class LapTimer;
+class C5Link;
+class C5MultiPilot;
 class C5RaceControl;
 
-// Link to an ELRS transmitter's backpack over ESP-NOW, for starting and
-// stopping a race from a switch on the radio. Off by default; when on, the
-// hotspot moves to Wi-Fi channel 1 and the station MAC becomes the binding
-// phrase UID, as every backpack on that binding does.
+// Link to ELRS backpacks over ESP-NOW. Two features share one binding phrase:
+// starting and stopping a race from a switch on the radio (received from the
+// transmitter's backpack), and showing one pilot's lap times in their goggles
+// (sent to the goggle backpack as MSP_ELRS_SET_OSD). Off by default; when on,
+// the hotspot moves to Wi-Fi channel 1 and the station MAC becomes the binding
+// phrase UID, as every backpack on that binding does. One station MAC means
+// one binding phrase.
 class ElrsBackpack {
 public:
-    void begin(Config*, LapTimer*, C5RaceControl*);
+    void begin(Config*, LapTimer*, C5Link*, C5MultiPilot*, C5RaceControl*);
     bool enabled() const { return settings_.enabled && settings_.hasUid; }
+    bool osdEnabled() const { return enabled() && settings_.osd; }
     // Wi-Fi hooks, called by the web server around its mode changes.
     void afterModeSet();
     void afterApStarted();
@@ -24,18 +31,30 @@ public:
     // Main loop: applies switch commands to the race, the same way the
     // Start and Stop buttons do.
     void service(uint32_t now);
+    // Web task, the same owner as the Wi-Fi transitions: renders and sends
+    // the goggle OSD. Never called from the C5 sampling task.
+    void serviceOsd(uint32_t now);
+    // Short and task-safe; never sends.
+    void onSoloLap(uint32_t raceId, uint32_t ms);
+    void clearSolo();
     void registerRoutes(AsyncWebServer&);
 
 private:
+    // version 1 had no OSD fields; begin() upgrades it in place.
     struct Settings {
-        uint8_t version = 1, enabled = 0, raceControl = 1, invert = 0, hasUid = 0;
+        uint8_t version = 2, enabled = 0, raceControl = 1, invert = 0, hasUid = 0;
         uint8_t uid[6] = {};
+        uint8_t osd = 0, osdRow = 3, osdCol = 1, osdLayout = 0, osdPilot = 0;
+        uint8_t osdIdle = 1, osdClearOnStop = 0;
     } settings_;
     Config* config_ = nullptr;
     LapTimer* timer_ = nullptr;
+    C5Link* link_ = nullptr;
+    C5MultiPilot* detector_ = nullptr;
     C5RaceControl* race_ = nullptr;
     ElrsBackpackCore::SwitchControl switch_;
-    bool macOk_ = false, ready_ = false, startPending_ = false;
+    bool macOk_ = false, startPending_ = false;
+    std::atomic<bool> ready_{false};
     uint32_t seenSeq_ = 0;
     std::atomic<uint32_t> rebootAt_{0};
     const char* lastCommand_ = "";
@@ -44,6 +63,27 @@ private:
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
     bool racing();
     void result(const char* command, const char* outcome);
+
+    // ESP-NOW lifecycle and OSD sends. Wi-Fi transitions, the OSD and the
+    // HTTP status route run on different tasks.
+    SemaphoreHandle_t networkMutex_ = nullptr;
+    void stopLocked();
+    bool startLocked();
+    // Restarts ESP-NOW between races after a missing send callback stopped
+    // it. Written under networkMutex_ and statsMux_, read under statsMux_.
+    ElrsOsdCore::LinkRecovery recovery_;
+    // OSD state, guarded by networkMutex_ except stats_ (statsMux_).
+    portMUX_TYPE statsMux_ = portMUX_INITIALIZER_UNLOCKED;
+    ElrsOsdCore::Stats stats_;
+    uint32_t generation_ = 0;
+    bool osdRunning_ = false, osdOnline_ = false, osdPilotOk_ = false;
+    uint16_t osdRssi_ = 0, osdEnter_ = 0;
+    uint32_t nextSample_ = 0, nextFrame_ = 0, nextPacket_ = 0, sentAt_ = 0, testUntil_ = 0;
+    uint8_t packets_[8][63] = {}, lengths_[8] = {}, count_ = 0, cursor_ = 0;
+    std::atomic<bool> testPending_{false};
+    void frame(bool test);
+    void sub(uint8_t);
+    void line(uint8_t offset, const char*);
 };
 
 extern ElrsBackpack elrsBackpack;

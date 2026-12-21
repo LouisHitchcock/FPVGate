@@ -99,15 +99,23 @@ int main() {
         assert((r.counted() == V{10000, 10000, 20000}));
     }
     {
-        // Laps replaced by the marshal (or recalculated) have no discards.
+        // A stale replacement cannot remove a newer pass. A current edit
+        // commits its raw passes and discard marks together.
         Race r;
         r.pass(10000); r.pass(10000); r.pass(2000);
         assert(r.multi.setLapDiscarded(0, 2, true));
-        const uint32_t edited[] = {10000, 12000};
-        assert(r.multi.setPilotLaps(0, edited, 2));
-        uint64_t discarded = 1;
-        assert((r.raw(discarded) == V{10000, 12000}));
-        assert(discarded == 0);
+        const uint32_t before = r.multi.lapRevision();
+        r.pass(8000);
+        const C5MultiPilot::LapEdit edited = {{10000, 10000, 2000, 8000}, 1ULL << 2, 0, 4};
+        assert(!r.multi.replaceLapEdits(before, &edited, 1));
+        assert(r.multi.totalLaps(0) == 3);
+        const C5MultiPilot::LapEdit invalidBatch[] = {{{2000}, 0, 0, 1}, {{1000}, 0, 1, 1}};
+        assert(!r.multi.replaceLapEdits(r.multi.lapRevision(), invalidBatch, 2));
+        assert(r.multi.totalLaps(0) == 3);
+        assert(r.multi.replaceLapEdits(r.multi.lapRevision(), &edited, 1));
+        uint64_t discarded = 0;
+        assert((r.raw(discarded) == V{10000, 10000, 2000, 8000}));
+        assert(discarded == (1ULL << 2));
     }
     {
         // Discards only change a running race.

@@ -44,6 +44,10 @@ struct Storage {
   bool recoverFile(const String&);
   bool replaceFileSafely(const String&, const String&);
 };
+// Production uses single-lookup POSIX helpers; map them onto the fake FS.
+static bool fastExists(fs::FS& f, const String& p) { return f.exists(p); }
+static bool fastRemove(fs::FS& f, const String& p) { return f.remove(p); }
+static bool fastRename(fs::FS& f, const String& a, const String& b) { return f.rename(a, b); }
 ${method('bool Storage::recoverFile(')}
 ${method('bool Storage::replaceFileSafely(')}
 int main() {

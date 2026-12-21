@@ -1091,7 +1091,9 @@ const SettingsUI = (() => {
     add(pages.tracks,'Track distance','tracks',contents(source.tracks));
     add(pages.system,'Receiver & signal filtering','receiver',block(source.system,'settings.system.receiver_radio'));
     add(pages.system,'Battery monitoring','battery',block(source.system,'settings.system.battery'));
-    add(pages.wifi,'Wi-Fi network','wifi',block(source.wifi,'settings.wifi.title')).append(...[wifiActions,wifiNote].filter(Boolean));
+    add(pages.wifi,'Wi-Fi network','wifi',block(source.wifi,'settings.wifi.title'));
+    add(pages.wifi,'Wi-Fi Region','wifiRegion',block(source.wifi,'settings.wifi.region_title'));
+    add(pages.wifi,'Wi-Fi Performance','performance',block(source.wifi,'settings.wifi.performance')).append(...[wifiActions,wifiNote].filter(Boolean));
     add(pages.wifi,'Gate identity','gateIdentity',block(source.wifi,'settings.eth.identity_title'));
     const ethGroup=add(pages.wifi,'Ethernet (Wired LAN)','ethernet',block(source.wifi,'settings.eth.title'));ethGroup.dataset.cfgGroup='ethernet';if(window.fpvgateHasEthernet===false)ethGroup.hidden=true;
     add(pages.wifi,'Linked timers','sync',block(source.wifi,'settings.sync.title'));
@@ -1162,7 +1164,7 @@ const SettingsUI = (() => {
     setupVoice();enhanceRows(modal);
     ledPreviewApi = setupLedPreview(pages.led);
     ['maxLaps','minLap','novaStepMax','batteryVoltageDivider','lowBatteryAlarmPerCell'].forEach(numeric);
-    proxy('maxHeatTime',30,'s');proxy('novaKalmanQ',.01,'');proxy('novaEmaAlpha',.01,'');
+    proxy('maxHeatTime',30,'s');proxy('finishGrace',1,'s');proxy('novaKalmanQ',.01,'');proxy('novaEmaAlpha',.01,'');
     const legacySwitch=switchSettingsSection;
     switchSettingsSection=function(event,id){const resolved=aliases[id]||id;legacySwitch(event,resolved);active=resolved;categorySelect.value=resolved;nav.querySelectorAll('button').forEach(b=>{const on=b.dataset.settingsSection===resolved;b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});content.scrollTop=0;const heading=$('settings-'+resolved)?.querySelector('h2');if(event||document.activeElement===categorySelect)heading?.focus({preventScroll:true});sync();syncTuning();ledPreviewApi?.sync();diagMonitorApi?.sync();};
     const trigger=$('nav-link-config');

@@ -43,6 +43,8 @@ bool C5RaceControl::requestStart(uint32_t timestamp) {
 bool C5RaceControl::requestStartAfterCountdown(uint32_t timestamp) {
     if (!config_) return false;
     if (config_->getPracticeMode() != 0) return requestStart(timestamp);
+    const uint32_t deadline = millis() + (config_->getRaceCountdownMode() == 0
+        ? 5000u + (uint32_t)random(0, 4001) : 10600u);
     portENTER_CRITICAL(&mux_);
     const bool accepted = !status_.running && !status_.busy && !status_.saveFailed;
     if (accepted) {
@@ -50,8 +52,7 @@ bool C5RaceControl::requestStartAfterCountdown(uint32_t timestamp) {
         countdownActive_ = true;
         status_.busy = true;
         requestedTimestamp_ = timestamp;
-        countdownUntilMs_ = millis() + (config_->getRaceCountdownMode() == 0
-            ? 5000u + (uint32_t)random(0, 4001) : 10600u);
+        countdownUntilMs_ = deadline;
         event_ = "starting";
     }
     portEXIT_CRITICAL(&mux_);
@@ -137,16 +138,19 @@ bool C5RaceControl::consumeSyncNotice() {
 }
 
 void C5RaceControl::update() {
-    if (countdownActive_) {
-        if ((int32_t)(millis() - countdownUntilMs_) < 0) return;
-        countdownActive_ = false;
-        portENTER_CRITICAL(&mux_);
-        command_ = Command::Start;
-        portEXIT_CRITICAL(&mux_);
-    }
+    const uint32_t now = millis();
     Command command;
     uint32_t timestamp;
     portENTER_CRITICAL(&mux_);
+    if (countdownActive_) {
+        if ((int32_t)(now - countdownUntilMs_) < 0) {
+            portEXIT_CRITICAL(&mux_);
+            return;
+        }
+        countdownActive_ = false;
+        countdownRequested_ = false;
+        command_ = Command::Start;
+    }
     command = command_;
     timestamp = requestedTimestamp_;
     command_ = Command::None;
@@ -162,8 +166,8 @@ void C5RaceControl::update() {
         practiceMode_ = false;
         portENTER_CRITICAL(&mux_);
         status_ = {};
-        portEXIT_CRITICAL(&mux_);
         event_ = "cleared";
+        portEXIT_CRITICAL(&mux_);
     } else if (command == Command::Start) start(timestamp);
     else if (command == Command::Stop) {
         if (status().running) finish("manual");
@@ -180,8 +184,13 @@ void C5RaceControl::update() {
     if (syncRoster && status().running) syncLiveRoster();
     if (stopAfterStart && status().running) finish("manual");
     if (status().running) {
-        if (detector_->allFinished()) finish("maxLaps");
-        else if (heatMs_ && millis() - timer_->getRaceStartMs() >= heatMs_) finish("heatTime");
+        const uint32_t elapsed = millis() - timer_->getRaceStartMs();
+        // Allow an in-window peak to close through the detector's merge and
+        // filter delay. New peaks past the sample-clock cutoff cannot score.
+        const uint32_t drainMs = C5MultiPilot::PASS_MERGE_MS + C5MultiPilot::medianWindowMs() + 100;
+        if (detector_->allFinished()) finish(detector_->finishedInGrace() ? "heatTime" : "maxLaps");
+        else if (detector_->lapCapacityReached()) finish("lapCapacity");
+        else if (heatMs_ && elapsed >= heatMs_ + graceMs_ + drainMs) finish("heatTime");
     }
 }
 
@@ -200,8 +209,8 @@ void C5RaceControl::start(uint32_t timestamp) {
         portENTER_CRITICAL(&mux_);
         status_ = {};
         status_.error = events_->error();
-        portEXIT_CRITICAL(&mux_);
         event_ = "startFailed";
+        portEXIT_CRITICAL(&mux_);
         return;
     }
     // A loaded Event heat may restore a different roster after reboot. Check
@@ -215,8 +224,8 @@ void C5RaceControl::start(uint32_t timestamp) {
         status_ = {};
         status_.saveFailed = status_.eventFailed = !cancelled;
         status_.error = cancelled ? "No racing pilots or invalid lap limit" : events_->error();
-        portEXIT_CRITICAL(&mux_);
         event_ = "startFailed";
+        portEXIT_CRITICAL(&mux_);
         return;
     }
     // Serialize against an in-progress background save, and persist changed
@@ -227,13 +236,14 @@ void C5RaceControl::start(uint32_t timestamp) {
         status_ = {};
         status_.saveFailed = status_.eventFailed = !cancelled;
         status_.error = cancelled ? "Configuration could not be saved; retry Start" : events_->error();
-        portEXIT_CRITICAL(&mux_);
         event_ = "startFailed";
+        portEXIT_CRITICAL(&mux_);
         return;
     }
     race_.minLapMs = config_->getMinLapMs();
     race_.syncMode = 3;
     heatMs_ = practiceMode_ ? 0u : (uint32_t)config_->getMaxHeatTime30s() * 30000u;
+    graceMs_ = heatMs_ ? (uint32_t)config_->getFinishGraceS() * 1000u : 0u;
     Track* track = timer_->getSelectedTrack();
     race_.trackId = track ? track->trackId : 0;
     race_.trackName = track ? track->name : "";
@@ -252,7 +262,7 @@ void C5RaceControl::start(uint32_t timestamp) {
         race_.pilots.push_back(pilot);
     }
     timer_->start();
-    detector_->start(timer_->getRaceStartMs());
+    detector_->start(timer_->getRaceStartMs(), heatMs_, graceMs_);
     Status started;
     started.running = true;
     started.practiceMode = practiceMode_;
@@ -266,8 +276,8 @@ void C5RaceControl::start(uint32_t timestamp) {
     }
     portENTER_CRITICAL(&mux_);
     status_ = started;
-    portEXIT_CRITICAL(&mux_);
     event_ = "started";
+    portEXIT_CRITICAL(&mux_);
 }
 
 void C5RaceControl::syncLiveRoster() {
@@ -336,6 +346,7 @@ void C5RaceControl::finish(const char* reason) {
     status_.running = false;
     status_.busy = true;
     status_.reason = reason;
+    event_ = "stopped";
     portEXIT_CRITICAL(&mux_);
     // Stop detection before taking the snapshot or doing any storage work.
     detector_->stop();
@@ -399,7 +410,6 @@ void C5RaceControl::finish(const char* reason) {
     } else {
         save();
     }
-    event_ = "stopped";
 }
 
 void C5RaceControl::save() {
@@ -425,7 +435,9 @@ void C5RaceControl::save() {
 }
 
 const char* C5RaceControl::takeStateEvent() {
+    portENTER_CRITICAL(&mux_);
     const char* event = event_;
     event_ = nullptr;
+    portEXIT_CRITICAL(&mux_);
     return event;
 }

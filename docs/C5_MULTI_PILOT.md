@@ -165,8 +165,8 @@ history; press **Save Practice Session** if you want to keep it.
 - Edit any pilot's **Enter / Exit**, **Pilot Name** and the race's **Min Lap**
   while racing. Changes take effect immediately on the gate and the C5; flash
   storage is written when you press Stop.
-- **Recalculate Laps** re-runs detection for the race so far from the RSSI
-  trace on the SD card, and every browser updates.
+- Automatic recalculation from the RSSI trace is available in Visual Marshal
+  on a saved race.
 - Delete a false lap from the race table; a middle lap merges into the next.
 - Channels and race participation stay locked until Stop.
 

@@ -1,7 +1,7 @@
 let eventSource = null;
 let eventSourceReconnectTimer = null;
 let eventSourceReconnectAttempts = 0;
-const MAX_RECONNECT_ATTEMPTS = 10;
+const MAX_RECONNECT_DELAY_MS = 30000;
 const RECONNECT_DELAY_MS = 2000;
 let connectionStatusUpdateInterval = null;
 
@@ -106,6 +106,8 @@ var maxLaps = 0;
 // 60 = 30 min). When >0, the race auto-stops via a setTimeout scheduled in
 // startRace().
 var maxHeatTime30s = 0;
+var finishGraceS = 30;     // seconds to finish the current lap after the heat time
+var heatGraceActive = false;
 var heatTimeoutId = null;
 var currentRaceSessionTimestamp = null;
 var pendingRaceSavePromise = null;
@@ -533,18 +535,11 @@ function setupWiFiEvents() {
           console.log("[SSE] Connection CLOSED/CONNECTING - attempting reconnect...");
           updateConnectionStatus("WiFi", false);
 
-          // Attempt to reconnect
-          if (eventSourceReconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-            eventSourceReconnectAttempts++;
-            console.log(`[SSE] Reconnect attempt ${eventSourceReconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${RECONNECT_DELAY_MS}ms...`);
-
-            eventSourceReconnectTimer = setTimeout(() => {
-              console.log("[SSE] Attempting EventSource reconnect...");
-              setupWiFiEvents();
-            }, RECONNECT_DELAY_MS);
-          } else {
-            console.error("[SSE] Max reconnect attempts reached. Please refresh the page.");
-          }
+          if (e.target !== eventSource || eventSourceReconnectTimer) return;
+          eventSource.close();
+          const delay = Math.min(MAX_RECONNECT_DELAY_MS, RECONNECT_DELAY_MS * 2 ** eventSourceReconnectAttempts);
+          eventSourceReconnectAttempts = Math.min(5, eventSourceReconnectAttempts + 1);
+          eventSourceReconnectTimer = setTimeout(setupWiFiEvents, delay);
         }
       },
       false
@@ -1079,6 +1074,8 @@ function c5RaceResync() {
       if (c5GateManaged) {
         currentRaceSessionTimestamp = d.savedTimestamp || null;
         c5StopReason = d.stopReason || "";
+        const capacityBanner = typeof document !== "undefined" ? document.getElementById("c5LapCapacityBanner") : null;
+        if (capacityBanner) capacityBanner.style.display = c5StopReason === "lapCapacity" ? "" : "none";
         const wasRunning = raceRunning;
         raceRunning = !!d.running;
         if (d.running) c5ObservedTimestamp = d.timestamp;
@@ -1212,7 +1209,7 @@ function completeC5RaceInBrowser() {
       if (typeof refreshConfigFromDevice === "function") await refreshConfigFromDevice();
     }
     c5CompletedTimestamp = timestamp;
-    if (timestamp === c5ObservedTimestamp && (c5StopReason === "maxLaps" || c5StopReason === "heatTime"))
+    if (timestamp === c5ObservedTimestamp && ["maxLaps", "heatTime", "lapCapacity"].includes(c5StopReason))
       queueSpeak(`<p>${i18n.t("settings.tts.race_complete")}</p>`);
     if (openRaceNotesOnRaceEnd && timestamp === c5ObservedTimestamp) openRaceNotesModal();
     return timestamp;
@@ -1774,8 +1771,8 @@ async function updateConnectionStatus(mode, connected) {
           if (wifiData.mode === "AP") {
             details = i18n.t("race.wifi_ap_details", { ssid: wifiData.ssid, ip: wifiData.ip, clients: wifiData.clients });
           } else if (wifiData.mode === "STA") {
-            const signalQuality = wifiData.rssi > -50 ? i18n.t("messages.wifi_excellent") : wifiData.rssi > -60 ? i18n.t("messages.wifi_good") : wifiData.rssi > -70 ? i18n.t("messages.wifi_fair") : i18n.t("messages.wifi_weak");
-            details = i18n.t("race.wifi_sta_details", { ssid: wifiData.ssid, ip: wifiData.ip, quality: signalQuality, rssi: wifiData.rssi });
+            const signalQuality = wifiData.rssi == null ? "Offline" : wifiData.rssi > -50 ? i18n.t("messages.wifi_excellent") : wifiData.rssi > -60 ? i18n.t("messages.wifi_good") : wifiData.rssi > -70 ? i18n.t("messages.wifi_fair") : i18n.t("messages.wifi_weak");
+            details = i18n.t("race.wifi_sta_details", { ssid: wifiData.ssid, ip: wifiData.ip, quality: signalQuality, rssi: wifiData.rssi ?? "?" });
           }
           // Ethernet boards: the wired connection first, Wi-Fi below it.
           const eth = wifiData.ethernet;
@@ -1886,10 +1883,12 @@ async function initializeApp(e) {
       if (rcEl) rcEl.value = String(raceCountdownMode);
     }
     if (configData.name !== undefined) pilotNameInput.value = configData.name;
+    loadWifiProfile(configData);
     if (configData.ssid !== undefined) ssidInput.value = configData.ssid;
     if (configData.pwd !== undefined) pwdInput.value = configData.pwd;
     maxLapsInput.value = configData.maxLaps !== undefined ? configData.maxLaps : 0;
     updateMaxLaps(maxLapsInput, maxLapsInput.value);
+    if (configData.finishGraceS !== undefined) loadFinishGrace(configData.finishGraceS);
     if (maxHeatTimeInput) {
       maxHeatTimeInput.value = configData.maxHeatTime30s !== undefined ? configData.maxHeatTime30s : 0;
       updateMaxHeatTime(maxHeatTimeInput, maxHeatTimeInput.value);
@@ -3005,6 +3004,7 @@ async function saveConfig() {
     exitRssi: exitRssi,
     maxLaps: maxLaps,
     maxHeatTime30s: maxHeatTime30s,
+    finishGraceS: finishGraceS,
     receiverRadio: receiverRadioSelect ? parseInt(receiverRadioSelect.value) : 0,
     eventMode: document.getElementById("eventMode")?.checked ? 1 : 0,
     practiceMode: document.getElementById("practiceMode")?.checked ? 1 : 0,
@@ -3037,6 +3037,8 @@ async function saveConfig() {
       const v = el ? parseInt(el.value, 10) : Number(lapPrefix);
       return Number.isFinite(v) && v >= 0 && v <= 3 ? v : 1;
     })(),
+    wifiPolicy: changedWifiProfile(),
+    wifiRegion: changedWifiRegion(),
     ssid: ssidInput.value,
     pwd: pwdInput.value,
     batteryType: batteryTypeSelect ? parseInt(batteryTypeSelect.value) : 0,
@@ -3074,6 +3076,12 @@ async function saveConfig() {
     .then(async response => {
       const data = await response.json();
       if (!response.ok || data.status === "ERROR") throw new Error(data.message || "Configuration save failed");
+      if (configData.wifiPolicy !== undefined) {
+        document.getElementById("wifiProfile").dataset.savedPolicy = String(configData.wifiPolicy);
+      }
+      if (configData.wifiRegion !== undefined) {
+        document.getElementById("wifiRegion").dataset.savedRegion = configData.wifiRegion;
+      }
       return data;
     });
 }
@@ -3331,6 +3339,7 @@ async function refreshConfigFromDevice() {
       const rcEl = document.getElementById("raceCountdownMode");
       if (rcEl) rcEl.value = String(raceCountdownMode);
     }
+    if (configData.finishGraceS !== undefined) loadFinishGrace(configData.finishGraceS);
     if (configData.maxHeatTime30s !== undefined && maxHeatTimeInput) {
       maxHeatTimeInput.value = configData.maxHeatTime30s;
       updateMaxHeatTime(maxHeatTimeInput, maxHeatTimeInput.value);
@@ -3434,6 +3443,21 @@ function updateMaxLaps(obj, value) {
   }
   $(obj).parent().find("span").text(displayText);
   // Auto-save when changed
+  autoSaveConfig();
+}
+
+function loadFinishGrace(value) {
+  const n = Number(value);
+  finishGraceS = Number.isFinite(n) ? Math.min(Math.max(Math.round(n), 0), 120) : 30;
+  const el = document.getElementById("finishGrace");
+  if (el) {
+    el.value = String(finishGraceS);
+    $(el).parent().find("span").text(finishGraceS ? `${finishGraceS}s` : i18n.t("settings.race_setup.finish_grace_off"));
+  }
+}
+
+function updateFinishGrace(obj, value) {
+  loadFinishGrace(value);
   autoSaveConfig();
 }
 
@@ -3677,8 +3701,11 @@ function addLap(lapStr) {
   const localPilotColor = document.getElementById("pilotColor")?.value || "#0080FF";
   updateRaceLeader(localPilotColor);
 
-  // Auto-stop race if max laps reached (excluding hole shot, and if maxLaps > 0)
-  if (!(typeof practiceMode !== "undefined" && practiceMode) && maxLaps > 0 && lapNo > 0 && lapNo >= maxLaps) {
+  // Auto-stop race if max laps reached (excluding hole shot, and if maxLaps > 0),
+  // or on the first lap after the heat time ran out (the finish grace lap).
+  if ((heatGraceActive && lapNo >= 0) ||
+      (!(typeof practiceMode !== "undefined" && practiceMode) && maxLaps > 0 && lapNo > 0 && lapNo >= maxLaps)) {
+    heatGraceActive = false;
     setTimeout(function () {
       if (!stopRaceButton.disabled) {
         stopRace();
@@ -4361,16 +4388,29 @@ async function startRace() {
     clearTimeout(heatTimeoutId);
     heatTimeoutId = null;
   }
-  if (!isPractice && maxHeatTime30s > 0 && (!c5ReceiverSelected() || !c5GateManaged)) {
+  heatGraceActive = false;
+  if (!isPractice && maxHeatTime30s > 0) {
     const heatMs = maxHeatTime30s * 30 * 1000;
-    console.log(`[Race] Heat time limit ${maxHeatTime30s * 30}s - scheduling auto-stop in ${heatMs} ms`);
-    heatTimeoutId = setTimeout(function () {
+    // A gate-managed C5 race stops itself; the browser only announces.
+    const browserStops = !c5ReceiverSelected() || !c5GateManaged;
+    const finishHeat = () => {
       heatTimeoutId = null;
-      if (!stopRaceButton.disabled) {
-        console.log("[Race] Max heat time reached - stopping race");
+      heatGraceActive = false;
+      if (browserStops && !stopRaceButton.disabled) {
+        console.log("[Race] Heat time and finish grace over - stopping race");
         stopRace();
         queueSpeak(`<p>${i18n.t("settings.tts.race_complete")}</p>`);
       }
+    };
+    console.log(`[Race] Heat time limit ${maxHeatTime30s * 30}s, finish grace ${finishGraceS}s`);
+    heatTimeoutId = setTimeout(function () {
+      heatTimeoutId = null;
+      if (stopRaceButton.disabled) return;
+      if (finishGraceS > 0) {
+        heatGraceActive = true;
+        queueSpeak(`<p>${i18n.t("settings.tts.finish_lap")}</p>`);
+        heatTimeoutId = setTimeout(finishHeat, finishGraceS * 1000);
+      } else finishHeat();
     }, heatMs);
   }
 
@@ -4388,6 +4428,7 @@ function stopRace() {
     clearTimeout(heatTimeoutId);
     heatTimeoutId = null;
   }
+  heatGraceActive = false;
   announceRaceStoppedOnce();
   clearInterval(timerInterval);
   timer.innerHTML = i18n.t("race.timer_default");
@@ -7940,28 +7981,18 @@ async function openLiveMarshalEditor(initialSlot) {
         ...liveMarshalLaps(p),
       });
     }
-  } else {
-    for (const r of c5RaceRacers()) {
-      const cfg = cfgSlots[r.slot] || {};
-      const lapsSec = (c5Race.laps && c5Race.laps[r.slot]) || [];
-      pilots.push({
-        slot: r.slot,
-        name: r.name || `Pilot ${r.slot + 1}`,
-        frequency: r.freq || cfg.freq || 0,
-        color: c5ColorInt(r.color || cfg.color),
-        enter: Number.isFinite(cfg.enter) ? cfg.enter : 120,
-        exit: Number.isFinite(cfg.exit) ? cfg.exit : 100,
-        lapTimes: lapsSec.map(s => Math.round(s * 1000)).filter(ms => ms > 0),
-      });
-    }
   }
-  if (!pilots.length) return;
+  if (!pilots.length || !raceData?.running || !Number.isInteger(raceData.lapRevision)) {
+    alert(i18n.t("history.marshal_live_unavailable"));
+    return;
+  }
   let startIdx = pilots.findIndex(p => p.slot === Number(initialSlot));
   if (startIdx < 0) startIdx = 0;
   const curMinLapSec = parseFloat(document.getElementById("minLap")?.value) || 2.0;
   const curMinLapMs = Math.round(curMinLapSec * 1000);
   marshalState = {
     isLive: true,
+    lapRevision: raceData.lapRevision,
     index: -1,
     race: { syncMode: 3, minLapMs: curMinLapMs, timestamp: raceData?.timestamp || 0 },
     pilots,
@@ -8705,8 +8736,19 @@ function saveRaceChanges() {
   if (!marshalStorePilot()) return;
   if (marshalState.isLive) {
     const payload = {
+      lapRevision: marshalState.lapRevision,
       minLapMs: Number(marshalState.minLapMs) || undefined,
-      pilots: marshalState.pilots.map(p => ({ slot: p.slot, lapTimes: countedLapTimes(p.lapTimes, p.discardedPasses).map(ms => Math.round(Number(ms) || 0)).filter(ms => ms > 0) })),
+      pilots: marshalState.pilots.map(p => {
+        const lapTimes = p.lapTimes.map(ms => Math.round(ms));
+        const marked = new Set(p.discardedPasses || []);
+        const discarded = [];
+        let elapsed = 0;
+        lapTimes.forEach((ms, index) => {
+          elapsed += ms;
+          if (marked.has(elapsed)) discarded.push(index);
+        });
+        return { slot: p.slot, lapTimes, discarded };
+      }),
     };
     const btn = document.getElementById("marshalSaveBtn");
     if (btn) btn.disabled = true;
@@ -9481,6 +9523,19 @@ function runOtaUpdate(firmwareFile, filesystemFile, button, releaseTag) {
       });
     })
     .then(() => waitForReboot())
+    .then((version) =>
+      // Firmware since v1.9.1 checks the UI files against a build manifest at
+      // boot. A failed check means the filesystem upload did not land intact.
+      fetch("/api/system/info", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((info) => {
+          if (info?.filesystem?.assets === "failed") {
+            throw new Error(i18n.t("settings.firmware.err_assets_failed", { file: info.filesystem.assetError || "?" }));
+          }
+          return version;
+        })
+    )
     .then((version) => {
       otaLog(i18n.t("settings.firmware.log_done", { version: (version || "").trim() }));
       // Updating from a build that served assets with max-age cannot be fixed
@@ -9602,7 +9657,7 @@ function buildConfigImportPayload(config) {
     // Radio, timing & race rules
     "freq", "bandIndex", "channelIndex", "minLap", "alarm",
     "anType", "anRate", "enterRssi", "exitRssi",
-    "maxLaps", "maxHeatTime30s", "raceCountdownMode",
+    "maxLaps", "maxHeatTime30s", "finishGraceS", "raceCountdownMode",
     "autoThresholdEnabled", "autoThresholdOffset",
     // Receiver & filters (RX5808 / Novacore / C5)
     "receiverRadio", "c5Pilots", "c5Gain",
@@ -9616,7 +9671,7 @@ function buildConfigImportPayload(config) {
     "theme", "selectedVoice", "lapFormat", "lapPrefix",
     "beepVolume", "speakerEnabled",
     // Network, identity & wired Ethernet
-    "ssid", "pwd", "gateName",
+    "ssid", "pwd", "wifiPolicy", "wifiRegion", "gateName",
     "ethStaticEnabled", "ethIp", "ethSubnet", "ethGateway", "ethDns", "ethDhcpTimeoutSec",
     // Battery monitor
     "batteryType", "batteryCells", "lowBatteryAlarmPerCell",
@@ -10545,43 +10600,102 @@ function closeCalibrationWizard() {
 }
 
 // WiFi Settings Functions
-function applyWiFiSettings() {
-  const ssid = document.getElementById("ssid")?.value;
-  const pwd = document.getElementById("pwd")?.value;
+function showWifiProfile() {
+  const profile = Number(document.getElementById("wifiProfile").value);
+  document.getElementById("wifiCustom").hidden = profile !== 2;
+  document.getElementById("wifiHint").textContent = [
+    "Channel 6 and station modem sleep.",
+    "Automatic channel, adaptive telemetry and an awake station. Uses more battery.",
+    "Automatic compares nearby networks on channels 1, 6 and 11. Always awake uses more battery."
+  ][profile];
+}
 
-  if (!ssid) {
-    alert(i18n.t("messages.wifi_enter_ssid"));
-    return;
+function loadWifiProfile(config) {
+  const profile = document.getElementById("wifiProfile");
+  if (!profile || config.wifiPolicy === undefined) return;
+  const word = Number(config.wifiPolicy);
+  profile.value = String(word & 3);
+  loadWifiRegion(config);
+  const custom = (word & 3) === 2;
+  document.getElementById("wifiChannel").value = custom ? String((word >> 2) & 15) : "6";
+  document.getElementById("wifiSleep").value = String((word >> 6) & 1);
+  document.getElementById("wifiAdaptive").value = String((word >> 11) & 1);
+  profile.dataset.loaded = "1";
+  profile.dataset.savedPolicy = String(word);
+  showWifiProfile();
+}
+
+function readWifiProfile() {
+  const profile = document.getElementById("wifiProfile");
+  if (!profile?.dataset.loaded) return undefined;
+  if (profile.value !== "2") return Number(profile.value);
+  const value = id => Number(document.getElementById(id).value);
+  // Power now comes from the region. Index 2 (11 dBm) keeps older firmware at
+  // its default if the gate is downgraded.
+  return 2 | (value("wifiChannel") << 2) | (value("wifiSleep") << 6) |
+    (2 << 7) | (value("wifiAdaptive") << 11);
+}
+
+// Mirrors GateWifi::regions in lib/CONFIG/wifi_policy.h (quarter-dBm).
+const WIFI_REGIONS = [
+  ["worldwide", "Worldwide", 66],
+  ["uk-eu", "UK / EU", 72],
+  ["us", "US", 80],
+  ["au-nz", "AU / NZ", 80],
+];
+
+function wifiRegionPower(qdbm, limit) {
+  return Math.floor(Math.min(qdbm, limit) / 4);
+}
+
+function loadWifiRegion(config) {
+  const select = document.getElementById("wifiRegion");
+  if (!select || config.wifiRegion === undefined) return;
+  const limit = Number(config.wifiLimit) || 44;
+  select.replaceChildren();
+  WIFI_REGIONS.forEach(([id, label, qdbm]) => {
+    select.add(new Option(`${label} (${wifiRegionPower(qdbm, limit)} dBm)`, id));
+  });
+  select.value = WIFI_REGIONS.some(([id]) => id === config.wifiRegion) ? config.wifiRegion : "worldwide";
+  select.dataset.limit = String(limit);
+  select.dataset.savedRegion = select.value;
+  showWifiRegion();
+}
+
+function showWifiRegion() {
+  const select = document.getElementById("wifiRegion");
+  const region = WIFI_REGIONS.find(([id]) => id === select.value) || WIFI_REGIONS[0];
+  const limit = Number(select.dataset.limit) || 44;
+  const dbm = wifiRegionPower(region[2], limit);
+  const key = region[2] > limit ? "settings.wifi.region_board_limited" : "settings.wifi.region_power";
+  document.getElementById("wifiRegionPower").textContent =
+    typeof i18n !== "undefined" ? i18n.t(key, { dbm }) : `Transmit power: ${dbm} dBm.`;
+}
+
+function changedWifiRegion() {
+  const select = document.getElementById("wifiRegion");
+  if (!select?.dataset.savedRegion) return undefined;
+  return select.value === select.dataset.savedRegion ? undefined : select.value;
+}
+
+// Unrelated autosaves must not revert a live power change from another client.
+function changedWifiProfile() {
+  const word = readWifiProfile();
+  if (word === undefined) return undefined;
+  return String(word) === document.getElementById("wifiProfile").dataset.savedPolicy ? undefined : word;
+}
+
+async function applyWiFiSettings() {
+  if (ssidInput.value && !pwdInput.value && !confirm(i18n.t("messages.wifi_password_empty"))) return;
+  if (!confirm(i18n.t("messages.wifi_apply_confirm"))) return;
+  try {
+    await saveConfig();
+    const response = await fetch("/reboot", { method: "POST" });
+    if (!response.ok) throw new Error(await response.text());
+    alert(i18n.t("messages.wifi_applied_restarting"));
+  } catch (error) {
+    alert(error.message);
   }
-
-  if (!pwd) {
-    if (!confirm(i18n.t("messages.wifi_password_empty"))) {
-      return;
-    }
-  }
-
-  if (!confirm(i18n.t("messages.wifi_apply_confirm"))) {
-    return;
-  }
-
-  // Save configuration first
-  saveConfig();
-
-  // Give a moment for save to complete
-  setTimeout(() => {
-    // Send reboot command
-    fetch("/reboot", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-    })
-      .then(() => {
-        alert(i18n.t("messages.wifi_applied_restarting"));
-      })
-      .catch((err) => console.error("Failed to restart device:", err));
-  }, 500);
 }
 
 function resetWiFiSettings() {
@@ -10593,6 +10707,7 @@ function resetWiFiSettings() {
   fetch("/config")
     .then((response) => response.json())
     .then((configData) => {
+      loadWifiProfile(configData);
       if (configData.ssid !== undefined) document.getElementById("ssid").value = configData.ssid;
       if (configData.pwd !== undefined) document.getElementById("pwd").value = configData.pwd;
     })
@@ -10676,7 +10791,9 @@ function elrsStatusText(data) {
   if (!data.enabled) lines.push(i18n.t("settings.elrs.status_off"));
   else if (!data.configured) lines.push(i18n.t("settings.elrs.status_unpaired"));
   else if (!data.apMode) lines.push(i18n.t("settings.elrs.status_needs_ap"));
-  else lines.push(i18n.t(data.active ? "settings.elrs.status_active" : "settings.elrs.status_inactive"));
+  else if (!data.active && data.osd && data.osd.linkStopped) {
+    lines.push(i18n.t("settings.elrs.status_link_stopped", { s: Math.round(data.osd.linkStoppedAgoMs / 1000) }));
+  } else lines.push(i18n.t(data.active ? "settings.elrs.status_active" : "settings.elrs.status_inactive"));
   if (data.active) {
     const position = i18n.t(data.switchState === 1 ? "settings.elrs.switch_on" : data.switchState === 0 ? "settings.elrs.switch_off" : "settings.elrs.switch_unheard");
     lines.push(`${i18n.t("settings.elrs.status_switch")}: ${position} (${data.switchMessages})`);
@@ -10686,6 +10803,17 @@ function elrsStatusText(data) {
       lines.push(`${i18n.t("settings.elrs.status_last")}: ${command}, ${elrsOutcome(data.lastResult)} (${ago})`);
     }
     if (data.foreign) lines.push(`${i18n.t("settings.elrs.status_foreign")}: ${data.foreign}`);
+  }
+  const osd = data.osd;
+  if (osd && data.enabled) {
+    if (!osd.enabled) {
+      lines.push(`${i18n.t("settings.elrs.status_osd")}: ${i18n.t("settings.elrs.status_osd_off")}`);
+    } else {
+      lines.push(`${i18n.t("settings.elrs.status_osd")}: ${i18n.t("settings.elrs.status_osd_counts", { ok: osd.ackOk, fail: osd.ackFail, errors: osd.sendErrors })}`);
+      const time = (ms) => (ms ? `${(ms / 1000).toFixed(2)}s` : "--");
+      lines.push(i18n.t("settings.elrs.status_osd_laps", { laps: osd.laps, last: time(osd.lastMs), best: time(osd.best3Ms) }));
+      if (osd.linkRestarts) lines.push(i18n.t("settings.elrs.status_link_restarts", { n: osd.linkRestarts }));
+    }
   }
   if (data.restartPending) lines.push(i18n.t("settings.elrs.restarting"));
   return lines.join("\n");
@@ -10701,7 +10829,17 @@ async function loadElrsSettings(fill = true) {
       document.getElementById("elrsInvert").checked = data.invert;
       document.getElementById("elrsPhrase").value = "";
       document.getElementById("elrsForget").checked = false;
+      const osd = data.osd || {};
+      document.getElementById("elrsOsd").checked = !!osd.enabled;
+      document.getElementById("elrsOsdPilot").value = String(osd.pilot || 1);
+      document.getElementById("elrsOsdLayout").value = String(osd.layout || 0);
+      document.getElementById("elrsOsdRow").value = osd.row ?? 3;
+      document.getElementById("elrsOsdCol").value = osd.col ?? 1;
+      document.getElementById("elrsOsdIdle").checked = osd.idle !== false;
+      document.getElementById("elrsOsdClearOnStop").checked = !!osd.clearOnStop;
+      clampElrsOsdPosition();
     }
+    document.getElementById("elrsOsdTest").disabled = !(data.active && data.osd && data.osd.enabled);
     document.getElementById("elrsSave").disabled = !!data.restartPending;
     status.textContent = elrsStatusText(data);
   } catch (error) {
@@ -10716,8 +10854,13 @@ async function saveElrsSettings(event) {
   button.disabled = true;
   try {
     const body = new URLSearchParams();
-    for (const [key, id] of [["enabled", "elrsEnabled"], ["raceControl", "elrsRaceControl"], ["invert", "elrsInvert"], ["forget", "elrsForget"]]) {
+    for (const [key, id] of [["enabled", "elrsEnabled"], ["raceControl", "elrsRaceControl"], ["invert", "elrsInvert"], ["forget", "elrsForget"],
+                             ["osd", "elrsOsd"], ["osdIdle", "elrsOsdIdle"], ["osdClearOnStop", "elrsOsdClearOnStop"]]) {
       body.set(key, document.getElementById(id).checked ? "1" : "0");
+    }
+    clampElrsOsdPosition();
+    for (const [key, id] of [["osdPilot", "elrsOsdPilot"], ["osdLayout", "elrsOsdLayout"], ["osdRow", "elrsOsdRow"], ["osdCol", "elrsOsdCol"]]) {
+      body.set(key, String(parseInt(document.getElementById(id).value, 10) || 0));
     }
     const phrase = document.getElementById("elrsPhrase").value;
     if (phrase) body.set("phrase", phrase);
@@ -10727,6 +10870,30 @@ async function saveElrsSettings(event) {
   } catch (error) {
     status.textContent = error.message;
     button.disabled = false;
+  }
+}
+
+// The narrow column is taller, so it leaves fewer rows but more columns.
+function clampElrsOsdPosition() {
+  const column = document.getElementById("elrsOsdLayout").value === "1";
+  const limits = { elrsOsdRow: column ? 11 : 13, elrsOsdCol: column ? 36 : 18 };
+  for (const [id, max] of Object.entries(limits)) {
+    const input = document.getElementById(id);
+    input.max = max;
+    const value = parseInt(input.value, 10);
+    input.value = Math.min(max, Math.max(0, Number.isFinite(value) ? value : 0));
+  }
+}
+
+async function testElrsOsd() {
+  const status = document.getElementById("elrsStatus");
+  try {
+    const response = await fetch("/api/elrs/osdtest", { method: "POST", cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    status.textContent = i18n.t("settings.elrs.osd_test_sent");
+  } catch (error) {
+    status.textContent = error.message;
   }
 }
 
@@ -10818,6 +10985,16 @@ async function copyC5Serial(serial) {
   }
 }
 
+
+// The gate refuses active diagnostics while a race runs (HTTP 409). Surface
+// its message instead of failing on the missing results.
+function diagnosticsJson(response) {
+  return response.json().catch(() => ({})).then((body) => {
+    if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+    return body;
+  });
+}
+
 function runSelfTest() {
   const button = document.getElementById("runTestsButton");
   const loadingDiv = document.getElementById("testLoading");
@@ -10831,7 +11008,7 @@ function runSelfTest() {
   resultsDiv.style.display = "none";
 
   fetch("/api/selftest")
-    .then((response) => response.json())
+    .then(diagnosticsJson)
     .then((data) => {
       lastSelfTestResults = data.tests || null;
       // Hide loading
@@ -10961,7 +11138,7 @@ function runSPITest() {
   resultsDiv.style.display = "none";
 
   fetch("/api/spitest")
-    .then((response) => response.json())
+    .then(diagnosticsJson)
     .then((data) => {
       loadingDiv.style.display = "none";
 
@@ -11715,6 +11892,7 @@ function openSettingsModal() {
           if (rcEl) rcEl.value = String(raceCountdownMode);
         }
         if (config.name !== undefined) pilotNameInput.value = config.name;
+        loadWifiProfile(config);
         if (config.ssid !== undefined) ssidInput.value = config.ssid;
         if (config.pwd !== undefined) pwdInput.value = config.pwd;
         if (config.maxLaps !== undefined) {

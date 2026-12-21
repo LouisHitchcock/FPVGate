@@ -16,11 +16,17 @@ existing behaviour.
 - The roster, identities, minimum lap, maximum laps, heat time and track metadata
   are captured at the start. Gate 1 is recorded but does not count towards max laps.
 - Each racer finishes at their own lap limit and stops accumulating laps. The
-  race ends when every racer has finished. An enabled racer with no crossings
-  remains unfinished; use a heat limit or manual Stop for a DNS/DNF.
-- The configured heat time stops the race immediately, as the browser limit did.
-  Zero laps/time means unlimited. The existing 64-crossing storage cap still
-  applies; starts requesting more than 63 real laps are rejected.
+  race ends when every racer has finished. Use a heat limit or manual Stop
+  for a DNS/DNF.
+- A scored race also stops when one pilot fills the 64-crossing recording
+  capacity, including Gate 1 and discarded crossings. Practice rolls its
+  lap buffer and can continue past that point. A start requesting more than
+  63 real laps is rejected.
+- A configured heat time starts the finish lap grace, when enabled. Each
+  remaining racer's next qualifying lap finishes their race. The gate stops
+  when everybody finishes or after a short drain for crossings whose peak
+  was recorded before the cutoff. Zero disables the respective configured
+  lap or time limit.
 - Automatic and manual stops save one history record with every racer's laps,
   including racers with no crossings. Legacy summary fields use the leader
   (most crossings, then lowest elapsed time). Stats and distance exclude Gate 1.
@@ -62,7 +68,7 @@ safe. `POST /timer/clearLaps` only accepts an idle, saved session.
 | `saveFailed` | Persistence failed; Stop retries, Start/Clear are blocked |
 | `eventManaged` | Firmware supports gate-side Events; not an Event-mode switch |
 | `eventFailed`, `error` | Event-specific save failure and diagnostic message |
-| `stopReason` | `manual`, `maxLaps`, `heatTime`, or empty |
+| `stopReason` | `manual`, `maxLaps`, `heatTime`, `lapCapacity`, or empty |
 | `finished` | Bitmask of racers who reached their lap limit |
 
 Wait for `busy: false` and `running: false` before treating a stop as complete.

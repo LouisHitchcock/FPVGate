@@ -63,6 +63,7 @@ private:
     uint32_t countdownUntilMs_ = 0;
     uint32_t lastTimestamp_ = 0;
     uint32_t heatMs_ = 0;
+    uint32_t graceMs_ = 0;
     float trackLength_ = 0;
     Status status_;
     RaceSession race_ = {};

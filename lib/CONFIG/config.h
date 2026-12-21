@@ -1,6 +1,8 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include <atomic>
+
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
 #include <stdint.h>
@@ -511,6 +513,10 @@ typedef struct {
     uint8_t ledCount;              // Configurable WS2812 LED count (0 = board default NUM_LEDS, 1..MAX_RGB_LEDS)
     uint8_t webhookEvents[10];     // v26: WEBHOOK_EV_* bits for each controller in webhookIPs
     char webhookNames[10][WEBHOOK_NAME_LEN]; // v26: controller label, empty = show the IP
+    // Added after v26 without a version bump, like ledCount, so a downgrade
+    // keeps its settings. 0x80 | seconds; erased (0xFF) or zero bytes read as
+    // the default. See Config::getFinishGraceS.
+    uint8_t finishGrace;
 } laptimer_config_t;
 
 static_assert(sizeof(laptimer_config_t) <= EEPROM_RESERVED_SIZE, "laptimer_config_t exceeds EEPROM_RESERVED_SIZE");
@@ -532,7 +538,6 @@ class Config {
     
     // SD card backup/restore
     void setStorage(Storage* stor) { storage = stor; }
-    bool saveToSD();
     bool loadFromSD();
 
     // getters and setters
@@ -566,6 +571,15 @@ class Config {
     uint8_t getWebhookLap();
     uint8_t getWebhookEvents(uint8_t index);
     const char* getWebhookName(uint8_t index);
+    // Reuse zeroed v26 padding without moving any EEPROM fields.
+    void setWifiPolicy(uint16_t value);
+    uint16_t wifiPolicy() const {
+        return (conf._reservedELRS[1] & 0xf0) == 0xa0 ?
+            ((conf._reservedELRS[1] & 15) << 8) | conf._reservedELRS[0] : 0;
+    }
+    // Reuses the zeroed _reservedC5 byte; see GateWifi::decodeRegion.
+    void setWifiRegion(unsigned region);
+    unsigned wifiRegion() const;
     char* getSsid();
     char* getPassword();
     uint8_t getOperationMode();
@@ -659,6 +673,10 @@ class Config {
 
     // Maximum heat time in 30-second blocks (0 = unlimited)
     uint8_t getMaxHeatTime30s();
+    // Seconds after the heat time in which each pilot may finish their lap.
+    static constexpr uint8_t FINISH_GRACE_DEFAULT_S = 30, FINISH_GRACE_MAX_S = 120;
+    uint8_t getFinishGraceS() const;
+    void setFinishGraceS(uint8_t seconds);
     void setMaxHeatTime30s(uint8_t blocks);
 
     // ESP32-C5 multi-pilot receiver profiles
@@ -719,12 +737,13 @@ class Config {
     bool timingActive_[9] = {};
     int16_t timingGain_ = -1;
     laptimer_config_t conf;
-    bool modified;
+    std::atomic<bool> modified{false};
     volatile uint32_t checkTimeMs = 0;
     Storage* storage = nullptr;
     bool (*beforeWrite_)() = nullptr;
     void (*afterWrite_)() = nullptr;
     void setDefaults();
+    bool saveToSD(const laptimer_config_t& snapshot);
     // v24 C5 pilot fields: empty names, the Calibration tab's slot colours,
     // and the slot on the main frequency racing (all slots if none is).
     void initC5PilotIdentity();

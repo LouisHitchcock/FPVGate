@@ -1,4 +1,7 @@
 #include <esp_task_wdt.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "c5profile.h"
 #include "driver/uart.h"
 #include "webserver.h"
@@ -38,6 +41,7 @@
 #include <lwip/tcp.h>
 #include <mbedtls/sha256.h>
 #include <esp_wifi.h>
+#include "gate_wifi.h"
 #include <HTTPClient.h>
 #include <memory>
 #include <array>
@@ -46,6 +50,7 @@
 #include "devicefinder.h"
 #include "debug.h"
 #include "storage.h"  // webAssetExists(): assets ship gzipped, see gzip_assets.py
+#include "asset_manifest.h"
 
 #ifdef HAS_RGB_LED
 #include "rgbled.h"
@@ -61,6 +66,7 @@ extern AudioAnnouncer* g_audioAnnouncer;
 #endif
 
 // Global storage pointer for static functions
+static GateWifi::Radio radioPolicy;
 static Storage* g_storage = nullptr;
 static Config* g_config = nullptr;
 // JSON is task-owned CPU data; use external RAM where present so live status
@@ -90,7 +96,15 @@ static wifi_mode_t effectiveWifiModeForRole(bool primaryAp, Config* /*cfg*/) {
     return primaryAp ? (elrsBackpack.enabled() ? WIFI_AP_STA : WIFI_AP) : WIFI_STA;
 }
 
+bool Webserver::networkLocked() const {
+    if (timer && timer->isRaceRunning()) return true;
+    if (!c5RaceControl) return false;
+    const auto state = c5RaceControl->status();
+    return state.running || state.busy;
+}
+
 void Webserver::requestWifiStackReinit() {
+    if (networkLocked() || radioPolicy.scanning) return;
     elrsBackpack.stop();
     WiFi.softAPdisconnect(true);
     WiFi.disconnect(true, true);
@@ -205,12 +219,7 @@ void Webserver::init(Config *config, LapTimer *lapTimer, BatteryMonitor *batMoni
     WiFi.persistent(false);
     WiFi.disconnect();
     WiFi.mode(WIFI_OFF);
-    // Reduce TX power to prevent boot-looping in AP mode due to power consumption
-    // WIFI_POWER_11dBm provides good range while keeping power consumption manageable
-    WiFi.setTxPower(WIFI_POWER_11dBm);
-    // Long Range protocol disabled for compatibility with standard devices
-    // esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_LR);
-    // esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_LR);
+    radioPolicy.listen();
     if (conf->getSsid()[0] == 0) {
         changeMode = WIFI_AP;
     } else {
@@ -744,6 +753,14 @@ void Webserver::serviceApiEffects(uint32_t now) {
 }
 
 void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
+    elrsBackpack.serviceOsd(currentTimeMs);
+#ifdef FPVGATE_ETH_W5500
+    if (pendingEthConfigure_ && !networkLocked() && pendingEthConfigure_.exchange(false)) {
+        uint8_t eIp[4], eSub[4], eGw[4], eDns[4];
+        conf->getEthIp(eIp); conf->getEthSubnet(eSub); conf->getEthGateway(eGw); conf->getEthDns(eDns);
+        ethnet_configure(conf->getEthStaticEnabled() != 0, eIp, eSub, eGw, eDns, conf->getEthDhcpTimeoutSec());
+    }
+#endif
     if (const uint32_t free = lowHeapPending) {
         lowHeapPending = 0;
         if (free < lowHeap.free) {
@@ -857,6 +874,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     // A reboot asked for over HTTP. Deferred rather than immediate so the
     // response reaches the client first; restarting inside the handler drops
     // the connection and the caller cannot tell success from a crash.
+    if (_rebootRequestedMs && networkLocked()) _rebootRequestedMs = 0;
     if (_rebootRequestedMs != 0 && (currentTimeMs - _rebootRequestedMs) > 600) {
         DEBUG("Rebooting on request\n");
         // Settings are saved at most once a second, so a change made just
@@ -891,10 +909,11 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
         }
     }
 
+    const unsigned spacing = sendRssi ? radioPolicy.slowdown(currentTimeMs, wifiMode) : 1;
     if (sendRssi && conf->getReceiverRadio() == 2) {
         // RSSI debug popout on the C5: every slot's peak since the last frame
         // (0..1023) and who the race detector has in the gate, 25 a second.
-        if (c5MultiPilot && servicesStarted && (currentTimeMs - rssiSentMs) >= WEB_C5_FAST_SEND_MS &&
+        if (c5MultiPilot && servicesStarted && (currentTimeMs - rssiSentMs) >= spacing * WEB_C5_FAST_SEND_MS &&
             !streamBusy(events)) {   // before the peaks are taken
             rssiSentMs = currentTimeMs;
             char buf[96];
@@ -907,7 +926,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             snprintf(buf + n, sizeof(buf) - n, "],\"in\":%u}", in);
             events.send(buf, "c5RssiFast");
         }
-    } else if (sendRssi && ((currentTimeMs - rssiSentMs) > WEB_RSSI_SEND_TIMEOUT_MS)) {
+    } else if (sendRssi && ((currentTimeMs - rssiSentMs) > spacing * WEB_RSSI_SEND_TIMEOUT_MS)) {
         sendRssiEvent(timer->getRssi());
         rssiSentMs = currentTimeMs;
     }
@@ -923,19 +942,10 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     if (status != lastStatus && wifiMode == WIFI_STA) {
         DEBUG("WiFi status = %u\n", status);
         switch (status) {
-            case WL_NO_SSID_AVAIL:
-            case WL_CONNECT_FAILED:
-            case WL_CONNECTION_LOST:
-                changeTimeMs = currentTimeMs;
-                changeMode = WIFI_AP;
-                break;
-            case WL_DISCONNECTED:  // try reconnection
-                changeTimeMs = currentTimeMs;
-                break;
             case WL_CONNECTED:
                 buz->playCue(BUZZER_CUE_WEB_CHIRP);
                 led->off();
-                wifiConnected = true;
+
                 DEBUG("WiFi connected successfully!\n");
                 DEBUG("IP address: %s\n", WiFi.localIP().toString().c_str());
                 DEBUG("SSID: %s\n", WiFi.SSID().c_str());
@@ -948,25 +958,23 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
         }
         lastStatus = status;
     }
-    if (status != WL_CONNECTED && wifiMode == WIFI_STA && (currentTimeMs - changeTimeMs) > WIFI_CONNECTION_TIMEOUT_MS) {
-        changeTimeMs = currentTimeMs;
-        if (!wifiConnected) {
-            changeMode = WIFI_AP;  // if we didnt manage to ever connect to wifi network
-            // Signal WiFi connection failure - set orange color briefly
-#ifdef HAS_RGB_LED
-            if (g_rgbLed) {
-                g_rgbLed->setColor(CRGB::Orange, RGB_SOLID);
-            }
-#endif
-        } else {
-            DEBUG("WiFi Connection failed, reconnecting\n");
-            WiFi.reconnect();
-            startServices();
-            buz->playCue(BUZZER_CUE_WEB_CHIRP);
-            led->blink(200);
+    const bool locked = networkLocked();
+    radioPolicy.servicePower(*conf, locked, wifiMode != WIFI_OFF && changeMode == WIFI_OFF &&
+                             WiFi.getMode() != WIFI_OFF, currentTimeMs);
+    if (wifiMode == WIFI_STA) {
+        auto action = radioPolicy.recovery.tick(currentTimeMs, status == WL_CONNECTED, locked,
+                                                radioPolicy.reason == WIFI_REASON_AUTH_FAIL);
+        if (status == WL_CONNECTED && changeMode == WIFI_AP) changeMode = WIFI_OFF;
+        if (action == GateWifi::Recovery::Hotspot) changeMode = WIFI_AP;
+        if (action == GateWifi::Recovery::Retry) {
+            ++radioPolicy.retries;
+            if (!WiFi.reconnect()) DEBUG("WiFi retry failed to start\n");
         }
     }
-    if (changeMode != wifiMode && changeMode != WIFI_OFF && (currentTimeMs - changeTimeMs) > WIFI_RECONNECT_TIMEOUT_MS) {
+    if (!locked && changeMode != wifiMode && changeMode != WIFI_OFF &&
+        (currentTimeMs - changeTimeMs) > radioPolicy.startupDelay()) {
+        if (!radioPolicy.scanning) radioPolicy.active = GateWifi::Policy(conf->wifiPolicy());
+        int channel = 6;
         switch (changeMode) {
             case WIFI_AP:
 #ifdef BENCH_NO_WIFI
@@ -977,48 +985,36 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
                 DEBUG("BENCH: WiFi AP skipped, radio off\n");
                 break;
 #endif
-                DEBUG("Changing to WiFi AP mode\n");
-
-                elrsBackpack.stop();
-                WiFi.softAPdisconnect(true);
-                WiFi.disconnect(true);
-                WiFi.mode(WIFI_OFF);
-                delay(30);
-
-                wifiMode = WIFI_AP;
-                WiFi.setHostname(wifi_hostname);  // hostname must be set before the mode is set to STA
-                WiFi.mode(effectiveWifiModeForRole(true, conf));
-                elrsBackpack.afterModeSet();
-                changeTimeMs = currentTimeMs;
-
-                // Power-saving settings for AP mode to prevent boot-looping
-                // Reduce TX power specifically for AP mode (already set globally but ensure it's applied)
-                WiFi.setTxPower(WIFI_POWER_11dBm);
-                
-                WiFi.softAPConfig(ipAddress, ipAddress, netMsk);
-                DEBUG("Starting WiFi AP: %s with password: %s\n", wifi_ap_ssid.c_str(), wifi_ap_password);
-                
-                // Start AP with max 4 connections to limit power draw.
-                // ELRS backpacks talk on channel 1.
-                if (WiFi.softAP(wifi_ap_ssid.c_str(), wifi_ap_password, elrsBackpack.enabled() ? 1 : 6, 0, 4)) {
-                    // 20 MHz channels are more robust than HT40 in a crowded 2.4 GHz field.
-                    const esp_err_t bandwidthResult = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
-                    DEBUG("WiFi AP 20 MHz setup: %d\n", (int)bandwidthResult);
-                    elrsBackpack.afterApStarted();
+                if (!radioPolicy.scanning) {
+                    elrsBackpack.stop();
+                    WiFi.mode(WIFI_OFF);
+                    wifiMode = WIFI_OFF;
+                    WiFi.setHostname(wifi_hostname);
                 }
-
-#ifdef SEEED_XIAO_ESP32S3
-                // Disable WiFi power saving for faster responsiveness on XIAO
-                // The XIAO's chip antenna and power delivery can cause connection delays with PS enabled
-                esp_wifi_set_ps(WIFI_PS_NONE);
-                DEBUG("WiFi power saving disabled for XIAO\n");
-#endif
-                
-                // Set lower beacon interval to reduce power consumption (in multiples of 100ms, default is 100)
-                // Note: Higher values = less frequent beacons = lower power but slightly slower connection
-                esp_wifi_set_max_tx_power(44); // 11dBm in 0.25dBm units (44 * 0.25 = 11dBm)
-                
-                DEBUG("WiFi AP started. SSID: %s, Power: 11dBm, Max clients: 4\n", WiFi.softAPSSID().c_str());
+                channel = radioPolicy.channel(elrsBackpack.enabled(), currentTimeMs);
+                if (!channel) break;
+                changeTimeMs = currentTimeMs;
+                if (!WiFi.mode(effectiveWifiModeForRole(true, conf))) {
+                    radioPolicy.failedStart("AP mode");
+                    break;
+                }
+                if (!radioPolicy.apply(WIFI_IF_AP)) {
+                    radioPolicy.failedStart(nullptr);
+                    WiFi.mode(WIFI_OFF);
+                    DEBUG("WiFi AP radio setup failed\n");
+                    break;
+                }
+                elrsBackpack.afterModeSet();
+                channel = radioPolicy.allowed(channel, elrsBackpack.enabled());
+                if (!channel || !WiFi.softAPConfig(ipAddress, ipAddress, netMsk) ||
+                    !WiFi.softAP(wifi_ap_ssid.c_str(), wifi_ap_password, channel, 0, 4)) {
+                    radioPolicy.failedStart("hotspot");
+                    DEBUG("WiFi AP start failed\n");
+                    WiFi.mode(WIFI_OFF);
+                    break;
+                }
+                wifiMode = WIFI_AP;
+                elrsBackpack.afterApStarted();
                 startServices();
                 buz->beep(1000);
                 led->on(1000);
@@ -1026,22 +1022,31 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             case WIFI_STA:
                 DEBUG("Connecting to WiFi network\n");
                 elrsBackpack.stop();
-                WiFi.softAPdisconnect(true);
-                WiFi.disconnect(true);
                 WiFi.mode(WIFI_OFF);
-                delay(30);
-                wifiMode = WIFI_STA;
-                WiFi.setHostname(wifi_hostname);  // hostname must be set before the mode is set to STA
-                WiFi.mode(effectiveWifiModeForRole(false, conf));
+                WiFi.setHostname(wifi_hostname);
                 changeTimeMs = currentTimeMs;
+                if (!WiFi.mode(effectiveWifiModeForRole(false, conf)) || !radioPolicy.apply(WIFI_IF_STA)) {
+                    radioPolicy.failedStart(WiFi.getMode() == WIFI_STA ? nullptr : "STA mode");
+                    WiFi.mode(WIFI_OFF);
+                    wifiMode = WIFI_OFF;
+                    changeMode = WIFI_AP;
+                    break;
+                }
+                wifiMode = WIFI_STA;
+                lastStatus = WL_IDLE_STATUS;
+                radioPolicy.recovery = GateWifi::Recovery();
+                radioPolicy.recovery.since = radioPolicy.recovery.last = currentTimeMs;
+                WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+                WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
                 WiFi.begin(conf->getSsid(), conf->getPassword());
                 startServices();
                 led->blink(200);
+                break;
             default:
                 break;
         }
 
-        changeMode = WIFI_OFF;
+        if (wifiMode == changeMode) changeMode = WIFI_OFF;
     }
 
     if (servicesStarted) {
@@ -1102,6 +1107,65 @@ static bool captivePortal(AsyncWebServerRequest *request) {
     return true;
 }
 
+// Result of the boot-time check of the UI files against /assets.manifest.
+static AssetManifestResult webAssets;
+
+// The check reads LittleFS through POSIX calls: Arduino's File goes through
+// stdio with a 128-byte buffer and several path lookups per open, which made
+// the check take ~9 s of boot.
+class PosixAssetFile {
+   public:
+    PosixAssetFile() = default;
+    PosixAssetFile(const PosixAssetFile&) = delete;
+    PosixAssetFile& operator=(const PosixAssetFile&) = delete;
+    PosixAssetFile(PosixAssetFile&& other) noexcept : fd_(other.fd_), size_(other.size_) { other.fd_ = -1; }
+    ~PosixAssetFile() { close(); }
+    explicit operator bool() const { return fd_ >= 0; }
+    size_t size() const { return size_; }
+    size_t read(uint8_t* buffer, size_t length) {
+        const ssize_t got = fd_ >= 0 ? ::read(fd_, buffer, length) : -1;
+        return got > 0 ? static_cast<size_t>(got) : 0;
+    }
+    void close() {
+        if (fd_ >= 0) ::close(fd_);
+        fd_ = -1;
+    }
+    static PosixAssetFile open(const char* path) {
+        PosixAssetFile file;
+        const String full = String("/littlefs") + path;
+        file.fd_ = ::open(full.c_str(), O_RDONLY);
+        struct stat st;
+        if (file.fd_ >= 0 && ::fstat(file.fd_, &st) == 0 && S_ISREG(st.st_mode)) file.size_ = st.st_size;
+        else file.close();
+        return file;
+    }
+
+   private:
+    int fd_ = -1;
+    size_t size_ = 0;
+};
+
+struct PosixAssetFs {
+    PosixAssetFile open(const char* path, const char*) { return PosixAssetFile::open(path); }
+};
+
+// Served from firmware when the UI files are incomplete, typically after an
+// interrupted filesystem update. ElegantOTA's /update page is compiled into
+// the firmware, so it works without LittleFS.
+static const char ASSET_RECOVERY_PAGE[] PROGMEM = R"html(<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FPVGate - web interface incomplete</title>
+<style>body{font-family:sans-serif;max-width:40em;margin:2em auto;padding:0 1em;line-height:1.5}
+code{background:#eee;padding:0 .3em}a.b{display:inline-block;padding:.6em 1.2em;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none}</style>
+</head><body><h1>Web interface files are incomplete</h1>
+<p>The gate's firmware is running, but its web interface files did not pass their check.
+This usually means a filesystem update was interrupted.</p>
+<p>Upload the filesystem image (<code>littlefs.bin</code>) for this firmware version using the
+built-in updater, choosing <b>LittleFS / SPIFFS</b> mode, then restart the gate.</p>
+<p><a class="b" href="/update">Open the built-in updater</a></p>
+<p>If the updater does not load, reflash the gate over USB as described in FLASH_INSTRUCTIONS.txt.</p>
+</body></html>)html";
+
 static void handleRoot(AsyncWebServerRequest *request) {
     if (captivePortal(request)) {  // If captive portal redirect instead of displaying the page.
         return;
@@ -1123,6 +1187,13 @@ static void handleRoot(AsyncWebServerRequest *request) {
     // Flash green when user accesses web interface
     if (g_rgbLed) g_rgbLed->flashGreen();
 #endif
+
+    if (webAssets.state == AssetManifestResult::Failed) {
+        AsyncWebServerResponse *response = request->beginResponse(503, "text/html", ASSET_RECOVERY_PAGE);
+        response->addHeader("Cache-Control", "no-store");
+        request->send(response);
+        return;
+    }
 
     // LittleFS is already mounted in startServices(), don't remount
     if (!webAssetExists("/index.html")) {
@@ -1248,7 +1319,26 @@ void Webserver::startServices() {
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");
     DEBUG("CORS headers configured\n");
 
-    startLittleFS();
+    if (startLittleFS()) {
+        const uint32_t started = millis();
+        constexpr size_t chunk = 4096;
+        uint8_t* buffer = static_cast<uint8_t*>(malloc(chunk));
+        if (buffer) {
+            PosixAssetFs fs;
+            webAssets = checkAssetManifest(fs, buffer, chunk);
+            free(buffer);
+        }
+        // An interrupted upload can also leave LittleFS unmountable, which
+        // startLittleFS() answers by formatting it empty. No manifest and no
+        // index means there is no UI to serve: report it as failed too.
+        if (webAssets.state == AssetManifestResult::NoManifest && !webAssetExists("/index.html")) {
+            webAssets.state = AssetManifestResult::Failed;
+            strncpy(webAssets.bad, "/index.html", sizeof(webAssets.bad) - 1);
+        }
+        Serial.printf("[INFO] Web assets %s (%u files, %lu ms)%s%s\n", webAssets.stateName(),
+                      (unsigned)webAssets.files, (unsigned long)(millis() - started),
+                      webAssets.bad[0] ? ": " : "", webAssets.bad);
+    }
     elrsBackpack.registerRoutes(server);
     
     // Note: storage is already initialized in main.cpp before webserver starts
@@ -1480,6 +1570,7 @@ EEPROM:\n";
             }
             return;
         }
+        elrsBackpack.clearSolo();
         // Send sync to slaves first (if master)
         sendSyncCommand(conf, "/timer/clearLaps");
         // Broadcast clearLaps event to all connected clients (including OSD)
@@ -1544,6 +1635,8 @@ EEPROM:\n";
         JsonObject jsonObj = json.as<JsonObject>();
         if (!jsonObj["lapTime"].isNull()) {
             uint32_t lapTimeMs = jsonObj["lapTime"].as<uint32_t>();
+            if (conf->getReceiverRadio() != 2 && timer && timer->isRaceRunning())
+                elrsBackpack.onSoloLap(timer->getRaceStartMs(), lapTimeMs);
             if (transportMgr) {
                 transportMgr->broadcastLapEvent(lapTimeMs);
             }
@@ -1790,6 +1883,7 @@ EEPROM:\n";
             return;
         }
         JsonDocument doc(&webJsonAllocator);
+        doc["lapRevision"] = c5MultiPilot->lapRevision();
         doc["running"] = c5MultiPilot->running();
         doc["racers"] = c5MultiPilot->racerMask();
         doc["multi"] = c5MultiPilot->multiRace();
@@ -1933,31 +2027,10 @@ EEPROM:\n";
         request->send(200, "application/json", "{\"status\":\"OK\"}");
     });
 
-    // Recalculate active C5 race laps from the live SD RSSI sidecar using the
-    // current enter/exit thresholds and minLapMs (optional ?pilot=0..7).
-    server.on("/api/c5/race/recalculate", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (!c5MultiPilot || !timer || !timer->isRaceRunning()) {
-            request->send(409, "application/json", "{\"error\":\"no race running\"}");
-            return;
-        }
-        int8_t pilotFilter = -1;
-        if (request->hasParam("pilot")) {
-            const long p = request->getParam("pilot")->value().toInt();
-            if (p < -1 || p >= 8) {
-                request->send(400, "application/json", "{\"error\":\"invalid pilot\"}");
-                return;
-            }
-            pilotFilter = (int8_t)p;
-        }
-        c5MultiPilot->setMinLapMs(conf->getMinLapMs());
-        RaceRssiRecorder* rec = timer->getRssiRecorder();
-        if (!rec || !c5MultiPilot->recalculateFromRecorder(rec, pilotFilter)) {
-            request->send(409, "application/json", "{\"error\":\"no live RSSI capture available to recalculate\"}");
-            return;
-        }
-        if (c5RaceControl) c5RaceControl->requestSyncRoster();
-        broadcastC5RaceSync();
-        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    // Keep a structured response for clients with older Calibration assets.
+    server.on("/api/c5/race/recalculate", HTTP_POST, [](AsyncWebServerRequest *request) {
+        request->send(409, "application/json",
+                      "{\"error\":\"Live trace recalculation is unavailable. Use Visual Marshal on the saved race.\"}");
     });
 
     // Replace laps for one or more C5 slots during a running race (from mid-race Visual Marshal).
@@ -1967,40 +2040,58 @@ EEPROM:\n";
             return;
         }
         JsonObject obj = json.as<JsonObject>();
-        if (obj["minLapMs"].is<uint32_t>()) {
-            uint32_t ml = obj["minLapMs"].as<uint32_t>();
-            if (ml >= 500 && ml <= 60000) {
-                conf->setRaceLimits(conf->getMaxLaps(), (uint16_t)(ml / 100u), conf->getMaxHeatTime30s());
-                c5MultiPilot->setMinLapMs(ml);
-            }
-        }
-        if (!obj["pilots"].is<JsonArray>()) {
-            request->send(400, "application/json", "{\"error\":\"pilots array required\"}");
+        if (!obj["lapRevision"].is<uint32_t>()) {
+            request->send(409, "application/json", "{\"error\":\"Reopen Visual Marshal to load the current laps\"}");
             return;
         }
-        bool anyUpdated = false;
-        for (JsonObject p : obj["pilots"].as<JsonArray>()) {
-            if (!p["slot"].is<int>() || !p["lapTimes"].is<JsonArray>()) continue;
-            const int slot = p["slot"].as<int>();
-            if (slot < 0 || slot >= 8) continue;
-            JsonArray times = p["lapTimes"].as<JsonArray>();
-            uint32_t buf[C5MultiPilot::MAX_RACE_LAPS];
-            uint8_t n = 0;
-            for (JsonVariant v : times) {
-                if (n >= C5MultiPilot::MAX_RACE_LAPS) break;
-                uint32_t ms = v.as<uint32_t>();
-                if (ms > 0) buf[n++] = ms;
-            }
-            if (c5MultiPilot->setPilotLaps((uint8_t)slot, buf, n)) anyUpdated = true;
-        }
-        if (!anyUpdated) {
-            request->send(409, "application/json", "{\"error\":\"no active pilots updated\"}");
+        const JsonArray pilots = obj["pilots"].as<JsonArray>();
+        if (!pilots.size() || pilots.size() > C5Link::C5_MAX_PILOTS) {
+            request->send(400, "application/json", "{\"error\":\"invalid pilots array\"}");
             return;
+        }
+        C5MultiPilot::LapEdit edits[C5Link::C5_MAX_PILOTS];
+        uint8_t count = 0;
+        for (JsonVariant pilot : pilots) {
+            const JsonArray times = pilot["lapTimes"].as<JsonArray>();
+            if (!pilot["slot"].is<uint8_t>() || times.isNull() ||
+                times.size() > C5MultiPilot::MAX_RACE_LAPS ||
+                (!pilot["discarded"].isNull() && !pilot["discarded"].is<JsonArray>())) {
+                request->send(400, "application/json", "{\"error\":\"invalid lap edit\"}");
+                return;
+            }
+            auto& edit = edits[count++];
+            edit.pilot = pilot["slot"].as<uint8_t>();
+            edit.count = 0;
+            edit.discarded = 0;
+            for (JsonVariant ms : times) {
+                if (!ms.is<uint32_t>() || ms.as<uint32_t>() == 0) {
+                    request->send(400, "application/json", "{\"error\":\"invalid lap time\"}");
+                    return;
+                }
+                edit.lapMs[edit.count++] = ms.as<uint32_t>();
+            }
+            for (JsonVariant index : pilot["discarded"].as<JsonArray>()) {
+                if (!index.is<uint8_t>() || index.as<uint8_t>() >= edit.count) {
+                    request->send(400, "application/json", "{\"error\":\"invalid discard index\"}");
+                    return;
+                }
+                edit.discarded |= 1ULL << index.as<uint8_t>();
+            }
+        }
+        if (!c5MultiPilot->replaceLapEdits(obj["lapRevision"].as<uint32_t>(), edits, count)) {
+            request->send(409, "application/json", "{\"error\":\"Live laps changed or the practice buffer rolled. Reopen Visual Marshal or edit the saved race.\"}");
+            return;
+        }
+        const uint32_t minLap = obj["minLapMs"] | 0u;
+        if (minLap >= 500 && minLap <= 60000) {
+            conf->setRaceLimits(conf->getMaxLaps(), (uint16_t)(minLap / 100u), conf->getMaxHeatTime30s());
+            c5MultiPilot->setMinLapMs(minLap);
         }
         if (c5RaceControl) c5RaceControl->requestSyncRoster();
         broadcastC5RaceSync();
         request->send(200, "application/json", "{\"status\":\"OK\"}");
     });
+    setLiveLapsHandler->setMaxContentLength(8192);
     server.addHandler(setLiveLapsHandler);
 
     // C5 firmware: an application image from FPVGateC5MK as the raw body.
@@ -2402,6 +2493,10 @@ EEPROM:\n";
             JsonObject f = doc["filesystem"].to<JsonObject>();
             f["offset"] = fs->address;
             f["size"] = fs->size;
+            // "verified", "failed" (interrupted filesystem update; see
+            // asset_manifest.h) or "unverified" (image without a manifest).
+            f["assets"] = webAssets.stateName();
+            if (webAssets.state == AssetManifestResult::Failed) f["assetError"] = webAssets.bad;
         }
 
         // Present only on the newer table. Its absence tells an updater the
@@ -2460,6 +2555,10 @@ EEPROM:\n";
     });
 #endif
     server.on("/api/system/reboot", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "text/plain", "Stop the race first");
+            return;
+        }
         request->send(200, "application/json", "{\"status\":\"OK\",\"message\":\"Rebooting\"}");
         _rebootRequestedMs = millis();
     });
@@ -2478,6 +2577,22 @@ EEPROM:\n";
         serializeJsonPretty(jsonObj, DEBUG_OUT);
         DEBUG("\n");
 #endif
+        if (!jsonObj["wifiPolicy"].isNull() && (!jsonObj["wifiPolicy"].is<uint16_t>() ||
+            !GateWifi::valid(jsonObj["wifiPolicy"].as<uint16_t>()))) {
+            request->send(400, "application/json", "{\"message\":\"Invalid Wi-Fi policy\"}");
+            return;
+        }
+        if (!jsonObj["wifiRegion"].isNull() && GateWifi::regionFromId(jsonObj["wifiRegion"].as<const char*>()) < 0) {
+            request->send(400, "application/json", "{\"message\":\"Invalid Wi-Fi region\"}");
+            return;
+        }
+        if (networkLocked() && ((!jsonObj["wifiPolicy"].isNull() && jsonObj["wifiPolicy"] != conf->wifiPolicy()) ||
+            (!jsonObj["wifiRegion"].isNull() && GateWifi::regionFromId(jsonObj["wifiRegion"].as<const char*>()) != (int)conf->wifiRegion()) ||
+            (!jsonObj["ssid"].isNull() && strcmp(jsonObj["ssid"] | "", conf->getSsid())) ||
+            (!jsonObj["pwd"].isNull() && strcmp(jsonObj["pwd"] | "", conf->getPassword())))) {
+            request->send(409, "application/json", "{\"message\":\"Stop the race first\"}");
+            return;
+        }
         conf->fromJson(jsonObj);
 #ifdef HAS_RGB_LED
         if (g_rgbLed && !jsonObj["ledCount"].isNull()) {
@@ -2494,10 +2609,11 @@ EEPROM:\n";
         if (!jsonObj["ethStaticEnabled"].isNull() || !jsonObj["ethIp"].isNull() ||
             !jsonObj["ethSubnet"].isNull() || !jsonObj["ethGateway"].isNull() ||
             !jsonObj["ethDns"].isNull() || !jsonObj["ethDhcpTimeoutSec"].isNull()) {
-            uint8_t eIp[4], eSub[4], eGw[4], eDns[4];
-            conf->getEthIp(eIp); conf->getEthSubnet(eSub); conf->getEthGateway(eGw); conf->getEthDns(eDns);
-            ethnet_configure(conf->getEthStaticEnabled() != 0, eIp, eSub, eGw, eDns, conf->getEthDhcpTimeoutSec());
+            pendingEthConfigure_ = true;
         }
+        const bool ethDeferred = pendingEthConfigure_ && networkLocked();
+#else
+        const bool ethDeferred = false;
 #endif
         
         // Update battery monitor voltage divider if it changed
@@ -2515,7 +2631,9 @@ EEPROM:\n";
         // sync (e.g. RSSI threshold sliders across two browsers).
         triggerConfigUpdated();
         
-        request->send(200, "application/json", "{\"status\": \"OK\"}");
+        request->send(200, "application/json", ethDeferred
+            ? "{\"status\": \"OK\", \"ethernetDeferred\": true}"
+            : "{\"status\": \"OK\"}");
         led->on(200);
     });
 
@@ -2860,6 +2978,23 @@ EEPROM:\n";
     server.addHandler(rhNodeHandler);
 
     // WiFi status endpoint (register before serveStatic to prevent VFS errors)
+    auto *wifiPowerHandler = new AsyncCallbackJsonWebHandler("/api/wifi", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        const int region = json.is<JsonObject>() && json.size() == 1 && json["region"].is<const char*>() ?
+            GateWifi::regionFromId(json["region"].as<const char*>()) : -1;
+        if (region < 0) {
+            request->send(400, "application/json", "{\"error\":\"Use one region id from GET /api/wifi regions\"}");
+            return;
+        }
+        if (networkLocked() || !radioPolicy.requestRegion(region)) {
+            request->send(409, "application/json", "{\"error\":\"Race active or change pending\"}");
+            return;
+        }
+        request->send(202, "application/json", "{\"txPowerStatus\":\"pending\"}");
+    });
+    wifiPowerHandler->setMethod(HTTP_POST);
+    wifiPowerHandler->setMaxContentLength(128);
+    server.addHandler(wifiPowerHandler);
+
     server.on("/api/wifi", HTTP_GET, [this](AsyncWebServerRequest *request) {
         JsonDocument doc(&webJsonAllocator);
         
@@ -2869,23 +3004,27 @@ EEPROM:\n";
             doc["mode"] = "AP";
             doc["ssid"] = WiFi.softAPSSID();
             doc["ip"] = WiFi.softAPIP().toString();
-            doc["clients"] = WiFi.softAPgetStationNum();
-            doc["rssi"] = 0;
+            doc["clients"] = nullptr;
+            doc["rssi"] = nullptr;
         } else if (mode == WIFI_STA) {
             doc["mode"] = "STA";
             doc["ssid"] = WiFi.SSID();
             doc["ip"] = WiFi.localIP().toString();
             doc["clients"] = 0;
-            doc["rssi"] = WiFi.RSSI();
+            if (WiFi.isConnected()) doc["rssi"] = WiFi.RSSI();
+            else doc["rssi"] = nullptr;
             doc["connected"] = WiFi.status() == WL_CONNECTED;
         } else {
             doc["mode"] = "OFF";
             doc["ssid"] = "";
             doc["ip"] = "";
             doc["clients"] = 0;
-            doc["rssi"] = 0;
+            doc["rssi"] = nullptr;
             doc["connected"] = false;
         }
+        radioPolicy.describe(doc, mode);
+        doc["sseWaiting"] = events.count() ? events.avgPacketsWaiting() : 0;
+        doc["wifiPolicy"] = conf->wifiPolicy();
 #ifdef FPVGATE_ETH_W5500
         // The header's connection indicator shows Ethernet first when it is up.
         JsonObject ethernet = doc["ethernet"].to<JsonObject>();
@@ -2939,8 +3078,13 @@ EEPROM:\n";
     // Use /api/marshal/rssi (NOT under /races/*). ESPAsyncWebServer can treat
     // /races as a prefix match, so /races/rssi previously returned the race list.
     auto sendTrace = [this](AsyncWebServerRequest* request, uint32_t timestamp) {
-        RaceSession race;
-        if (!history->getRaceByTimestamp(timestamp, race) || !race.rssiMeta.hasHistory) {
+        RaceSession race{};
+        const auto lookup = history->getRaceByTimestamp(timestamp, race);
+        if (lookup == RaceHistory::Lookup::Unavailable) {
+            request->send(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
+            return;
+        }
+        if (lookup == RaceHistory::Lookup::Missing || !race.rssiMeta.hasHistory) {
             DEBUG("[Marshal] RSSI lookup miss ts=%u hasHistory=%d\n", timestamp, race.rssiMeta.hasHistory ? 1 : 0);
             request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"No RSSI history\"}");
             return;
@@ -3173,14 +3317,21 @@ EEPROM:\n";
         });
 
     server.on("/races/download", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        String json;
-        if (!history->tryToJsonString(json)) {
+        std::shared_ptr<char> json;
+        size_t length = 0;
+        if (!history->tryToJsonSnapshot(json, length)) {
             auto* response = request->beginResponse(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
             response->addHeader("Retry-After", "1");
             request->send(response);
             return;
         }
-        AsyncWebServerResponse *response = request->beginResponse(200, "application/octet-stream", json);
+        auto* response = request->beginChunkedResponse("application/octet-stream",
+            [json, length](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                if (index >= length) return 0;
+                const size_t bytes = std::min(maxLen, length - index);
+                memcpy(buffer, json.get() + index, bytes);
+                return bytes;
+            });
         response->addHeader("Content-Disposition", "attachment; filename=\"races.json\"");
         response->addHeader("Content-Type", "application/json");
         request->send(response);
@@ -3361,7 +3512,12 @@ EEPROM:\n";
             
             // Find the race
             RaceSession race;
-            if (history->getRaceByTimestamp(timestamp, race)) {
+            const auto lookup = history->getRaceByTimestamp(timestamp, race);
+            if (lookup == RaceHistory::Lookup::Unavailable) {
+                request->send(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
+                return;
+            }
+            if (lookup == RaceHistory::Lookup::Found) {
                     // Create JSON for single race
                     JsonDocument doc(&webJsonAllocator);  // Increased for multi-pilot
                     JsonArray racesArray = doc["races"].to<JsonArray>();
@@ -3692,6 +3848,10 @@ EEPROM:\n";
     
     // Reboot endpoint
     server.on("/reboot", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "text/plain", "Stop the race first");
+            return;
+        }
         request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Rebooting...\"}");
         led->on(200);
         // Use the deferred path so pending settings are saved first and the
@@ -4069,6 +4229,12 @@ EEPROM:\n";
     // adding a new board variant never silently causes tests to disappear
     // or falsely fail.
     server.on("/api/selftest", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        // Storage, SD and receiver checks write to shared media and retune
+        // hardware. Run them between heats only.
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before running diagnostics\"}");
+            return;
+        }
 #ifdef HAS_RGB_LED
         RgbLed* rgbForTest = g_rgbLed;
 #else
@@ -4152,6 +4318,10 @@ EEPROM:\n";
 
     // SPI mod test endpoint
     server.on("/api/spitest", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before running diagnostics\"}");
+            return;
+        }
         if (conf->getReceiverRadio() == 2) {
             request->send(409, "application/json", "{\"error\":\"RX5808 is disabled in C5 mode\"}");
             return;
@@ -4265,21 +4435,21 @@ EEPROM:\n";
         const uint32_t now = millis();
         if (webhooks) {
             for (uint8_t i = 0; i < webhooks->getWebhookCount(); i++) {
-                const WebhookDevice* d = webhooks->getDevice(i);
-                if (!d) continue;
-                ips.add(d->ip);
+                WebhookDevice device;
+                if (!webhooks->getDevice(i, device)) continue;
+                ips.add(String(device.ip));
                 JsonObject o = list.add<JsonObject>();
-                o["ip"] = d->ip;
-                o["name"] = d->name;
-                o["events"] = d->events;
+                o["ip"] = String(device.ip);
+                o["name"] = String(device.name);
+                o["events"] = device.events;
                 const char* state = "unknown";
-                if (webhooks->isBackedOff(i, now)) state = "backoff";
-                else if (d->lastOkMs && (!d->lastFailMs || (int32_t)(d->lastOkMs - d->lastFailMs) > 0)) state = "ok";
-                else if (d->lastFailMs) state = "fail";
+                if (WebhookManager::isBackedOff(device, now)) state = "backoff";
+                else if (device.lastOkMs && (!device.lastFailMs || (int32_t)(device.lastOkMs - device.lastFailMs) > 0)) state = "ok";
+                else if (device.lastFailMs) state = "fail";
                 o["state"] = state;
-                if (d->lastOkMs) o["okAgoMs"] = now - d->lastOkMs;
-                if (d->lastFailMs) o["failAgoMs"] = now - d->lastFailMs;
-                o["lastCode"] = d->lastCode;
+                if (device.lastOkMs) o["okAgoMs"] = now - device.lastOkMs;
+                if (device.lastFailMs) o["failAgoMs"] = now - device.lastFailMs;
+                o["lastCode"] = device.lastCode;
             }
         }
         webhookNetworkJson(doc["network"].to<JsonObject>());
