@@ -16,8 +16,6 @@ troubleshooting.
 
 ## Enter, Exit and the timing point
 
-![RSSI Enter/Exit hysteresis and peak timing diagram](wiring/diagrams/rssi-hysteresis-diagram.svg)
-
 FPVGate measures the **signal strength (RSSI)** of each quad's video
 transmitter. As a quad approaches the gate the RSSI rises, peaks when it is
 closest, and falls as it flies away.

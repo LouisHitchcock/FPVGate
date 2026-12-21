@@ -202,8 +202,6 @@ starts; when it falls below **Exit**, FPVGate records the lap at the peak, the
 moment the quad was closest to the gate. An ESP32-C5 receiver hops between up
 to eight channels, measuring each one about 1000 times a second.
 
-![RSSI Enter/Exit hysteresis and peak timing](docs/wiring/diagrams/rssi-hysteresis-diagram.svg)
-
 <details>
 <summary><b>All features</b></summary>
 <br>
