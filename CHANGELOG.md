@@ -22,6 +22,20 @@
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
 
+### rc.2
+
+- Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.
+- Heat time limits and finish lap grace are timed from receiver samples. Finish lap grace (default 30 s, 0-120) lets each pilot's next lap count after time runs out.
+- Live automatic lap recalculation is removed; recalculate in Visual Marshal on a saved race. A live Visual Marshal save is refused if a new lap arrived while it was open.
+- Race history is paged and read in the background at power-on, so 1,000 races use no extra memory. History and config saves are staged, size-checked and replaced atomically.
+- The filesystem carries an asset manifest; after an interrupted update the gate serves a recovery page.
+- Wi-Fi Region setting (Worldwide 16 dBm, UK / EU 18 dBm, US and AU / NZ 20 dBm). Higher power applies to the C5MK AIO only.
+- In-gate SD card voice pack setup (`/api/storage/sd-setup`), Event export/import and SD-card Event templates (`/api/event-templates`), and optional ntfy.sh Wi-Fi IP notifications (`/api/ntfy`).
+- The Race tab keeps the finished heat until Next Heat or Confirm & Next Heat. New events skip result review by default.
+- Experimental ELRS goggle OSD lap times, with automatic backpack link restart between races.
+- The C5 Gain control is removed from the screens. Config backup covers every 1.9 setting. Vertical OSD is 1080 x 1440.
+- Timing API v1 race control returns 200 / 202 / 409 with a reason; skipped self-test checks report `"status":"skip"` and `"passed":null`.
+
 The C5 identity check passed on the physical C5MK AIO. An OTA flash with the Cloudflare flow was also confirmed on the bench.
 
 ## 1.9.0

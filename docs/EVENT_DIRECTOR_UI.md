@@ -48,6 +48,13 @@ and node layout. When you load a saved template or import a file, the existing
 roster stays and the plan becomes a draft. Press **Apply** to save the event.
 Template files work without an SD card.
 
+Saved templates live in `/event-templates/` on the card, up to 50 files of
+64 KB each. Apps can use `GET /api/event-templates` (list as `{"templates":[...]}`,
+or one template with `?name=`), `POST /api/event-templates?name=` with the
+template JSON as the body, and `DELETE /api/event-templates?name=`. Names are
+1 to 40 letters, numbers, spaces, `-` or `_`. Without a card the gate returns
+503; saving or deleting during a race returns 409.
+
 Layout can be Auto, Schedule dashboard, One race at a time, or Full page
 (original layout). Full page restores the single editor with grouping/channel
 controls at the top, heats/groups/standings on the left, pilots on the right

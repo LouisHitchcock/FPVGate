@@ -44,15 +44,19 @@ live/Marshal agreement do not establish absolute physical timing accuracy.
 ## Calibration and diagnostics
 
 RX5808 capture supports baseline/pass recording, ignored regions and editable
-calculated thresholds. C5 has per-slot live traces, gain, Enter/Exit, pilot
+calculated thresholds. C5 has per-slot live traces, Enter/Exit, pilot
 identity, Race participation and auto-calibration with a preview before saving.
 During a C5 race, Enter/Exit, pilot names and Min Lap Time can be edited live
-(applied in RAM and on the C5, persisted at Stop); laps can be recalculated
-from the SD RSSI trace with a 512-byte streaming pass, or marshalled live by
-double-clicking a pilot. A false lap is discarded rather than deleted: it stops
+(applied in RAM and on the C5, persisted at Stop), and the race so far can be
+marshalled live by double-clicking a pilot. Laps are recalculated from the SD
+RSSI trace in Visual Marshal once the race is saved; live recalculation was
+removed in rc.2 because it could replace laps recorded while it ran. A live
+Visual Marshal save is refused if a new lap arrived while it was open. C5 Gain
+is no longer on the Calibration screen (apps can still set it through the
+timing API). A false lap is discarded rather than deleted: it stops
 counting and folds into the next lap but stays on record and can be restored,
-like RotorHazard. Discarded passes are saved with the race. Channels,
-gain and race participation stay locked while racing. The stored
+like RotorHazard. Discarded passes are saved with the race. Channels
+and race participation stay locked while racing. The stored
 `autoThresholdEnabled`/`autoThresholdOffset` fields are not used by the v1.9.1
 detector.
 

@@ -178,6 +178,10 @@ See [Battery monitoring](BATTERY_MONITORING.md).
 
 ## Connections
 
+Wi-Fi network, Wi-Fi Region and Wi-Fi Performance are always open at the top.
+The optional sections (Gate identity, Linked timers, LED controllers, Phone
+notifications and Ethernet) start collapsed; click a heading to open it.
+
 ### Wi-Fi network
 
 | Setting | Default | Range / options | What it does |
@@ -192,6 +196,14 @@ See [Battery monitoring](BATTERY_MONITORING.md).
 | Setting | Default | Range / options | What it does |
 | --- | --- | --- | --- |
 | **Region** | Worldwide | Worldwide (16 dBm), UK / EU (18 dBm), US (20 dBm), AU / NZ (20 dBm) | Sets the transmit power, capped by the board's tested limit: 20 dBm on the C5MK AIO, 11 dBm on every other board. Saves immediately and applies between races without a restart. See [Wi-Fi Performance](WIFI_PERFORMANCE.md#wi-fi-region). |
+
+### Phone notifications (ntfy.sh)
+
+Optional and off by default. See [Find the gate on an Android hotspot](NETWORKING.md#find-the-gate-on-an-android-hotspot).
+
+| Setting | Default | Range | What it does |
+| --- | --- | --- | --- |
+| **ntfy topic** / **Save topic** | Blank (off) | up to 64 letters, digits, `_` or `-` | When the gate joins Wi-Fi and can reach the internet, it posts its IP address to this `ntfy.sh` topic, with a link that opens the gate. Use a long, hard-to-guess topic: unprotected topics are public. Save a blank topic to turn it off. The status line shows waiting, sending, sent or failed. |
 
 ### Gate identity
 
@@ -327,7 +339,7 @@ OBS Browser Source overlays. Each has **Open** (preview in a new tab) and
 | Overlay | URL | OBS size |
 | --- | --- | --- |
 | **Horizontal OSD** | `http://<gate>/osd.html` | 1920 × 1080 |
-| **Vertical OSD** | `http://<gate>/vert-osd.html` (also `/vert-OSD`) | 1080 × 1920 |
+| **Vertical OSD** | `http://<gate>/vert-osd.html` (also `/vert-OSD`) | 1080 × 1440 |
 | **Handcam Overlay** (optional live RSSI panel) | `http://<gate>/handcamOverlay` | 1920 × 1080 |
 
 In OBS: add a Browser Source, paste the URL and set the size. The legacy
@@ -366,10 +378,20 @@ meanwhile); **Use my own file** uploads a local image. The gate refuses an
 image built for a different C5 board (for example a `xiaoc5` image on a
 `c5mkaio` receiver). v1.9.1 is paired with **C5MK 1.3.1**.
 
+### SD card setup
+
+**Set up SD card** downloads the official voice packs in your browser and
+sends them to the gate, which installs them on the mounted FAT32 card.
+Existing files are kept, and an interrupted setup can be resumed. Needs
+internet on the browser, not the gate, and is refused during a race. See
+[SD card setup](SD_CARD_MIGRATION_GUIDE.md#prepare-a-card).
+
 ### Configuration backup
 
 **Download Config** saves the gate configuration as JSON; **Import Config**
-restores it. A config export is not a backup of races, RSSI traces or events.
+restores it. The export covers every 1.9 setting, including multi-pilot C5,
+Event and Practice mode, Ethernet, filters, battery calibration, audio and
+colours. A config export is not a backup of races, RSSI traces or events.
 
 ---
 
@@ -394,12 +416,13 @@ restores it. A config export is not a backup of races, RSSI traces or events.
 Signal** chart with **Wizard**, **Detection Thresholds** (**Enter RSSI**
 default 72, **Exit RSSI** default 68) and **Save Thresholds**.
 
-**ESP32-C5:** the **Multi-Pilot Calibration** card: Band + **Fill**, **Gain**
-(0-89), **Auto-calibrate**, status line, live chart (10 s / 30 s / 60 s / 2 min,
+**ESP32-C5:** the **Multi-Pilot Calibration** card: Band + **Fill**,
+**Auto-calibrate**, status line, live chart (10 s / 30 s / 60 s / 2 min,
 *All thresholds*, *Pause*), the selected pilot's editor (Channel, Name, colour,
 Spoken as, **Enter RSSI** 1-255, **Exit RSSI** 0-254, Race), a card per pilot
 and **Receiver diagnostics**. During a race a **Live Edit (saves on stop)** bar
-adds **Min Lap (s)**.
+adds **Min Lap (s)**. C5 Gain is no longer on screen, to prevent accidental
+mis-tuning; apps can still set it through the timing API.
 
 Full procedures: [Calibration guide](CALIBRATION_GUIDE.md).
 

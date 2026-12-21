@@ -150,7 +150,7 @@ Use a **microSD card up to 32 GB, formatted FAT32**. Larger SDXC cards
 (64 GB+) come formatted exFAT and, even reformatted, often stall under the
 ESP32's FatFs/SPI driver. Copy the `voice_*` folders to the card root. The
 card holds voice packs, race history and the RSSI traces used by Visual
-Marshal and live recalculation. See [SD setup](SD_CARD_MIGRATION_GUIDE.md).
+Marshal. See [SD setup](SD_CARD_MIGRATION_GUIDE.md).
 
 ## Assembly checks
 

@@ -39,7 +39,7 @@ hotspot-only mode, clear the SSID and apply.
 
 ### Find the gate on an Android hotspot
 
-1. Open **Settings > WiFi & Connection > Phone notifications (ntfy.sh)** from
+1. Open **Settings > Connections > Phone notifications (ntfy.sh)** from
    the gate's hotspot or USB connection.
 2. Enter a long, hard-to-guess topic and select **Save topic**. Subscribe to
    the same topic on `ntfy.sh` in the [ntfy Android app](https://docs.ntfy.sh/subscribe/phone/).
@@ -50,6 +50,11 @@ hotspot-only mode, clear the SSID and apply.
 Use a separate topic for each gate if you want to distinguish notifications.
 Unprotected topics are public to anyone who knows the name. Clearing the
 topic and saving turns notifications off.
+
+`GET /api/ntfy` returns the `topic`, its `state` (`disabled`, `waiting`,
+`sending`, `sent` or `failed`) and the last `httpStatus`. `POST /api/ntfy`
+with `{"topic":"..."}` saves it (up to 64 letters, digits, `_` or `-`). Both
+refuse requests sent from other websites (403).
 
 ## USB networking (RNDIS)
 

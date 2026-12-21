@@ -143,7 +143,9 @@ you press Stop. Reconnect to view the saved race.
 
 - A pilot who never reaches the lap limit (DNF) never "finishes": set a
   **Maximum Heat Time** or stop manually.
-- Up to 63 real laps per pilot (Gate 1 uses the 64th slot).
+- Up to 63 real laps per pilot (Gate 1 uses the 64th slot). A scored heat
+  stops when a pilot fills all 64 crossings, discarded ones included, and says
+  why, so no lap is lost. Practice Mode rolls its buffer instead.
 - If the save fails (SD card), the race stays in RAM and Start/Clear are
   blocked. Use **Retry Save**, or **Discard & Reset** to drop it. See
   [Troubleshooting](TROUBLESHOOTING.md#a-race-could-not-be-saved-retry-save-or-discard--reset).

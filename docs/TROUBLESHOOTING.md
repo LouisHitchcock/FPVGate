@@ -104,10 +104,12 @@ include the `.rssi` trace files; copy the SD card if you need them).
 
 | Symptom | Fix |
 | --- | --- |
-| Double laps | Widen the Enter/Exit gap, raise Minimum Lap Time, lower C5 gain. |
+| Double laps | Widen the Enter/Exit gap, raise Minimum Lap Time. |
 | Missed laps | Enter is above some pass peaks: lower it; recalibrate with representative passes. |
 | Laps while sitting on the pad | Enter too low or the pad too close to the gate. |
 | Wizard says *Not enough peaks!* | Fewer than 3 peaks after ignore regions: Re-record with 3+ clean passes. |
+| *Race ended at the recording limit of 64 crossings per pilot* | A pilot filled Gate 1 plus 63 laps (discarded laps count too). The race was saved with every lap. Raise Minimum Lap Time if false laps filled it, or use Practice Mode for long open sessions. |
+| Live Visual Marshal won't save: *Reopen Visual Marshal to load the current laps* | A new lap arrived while the editor was open. Reopen it from the Race screen, or edit the saved race after Stop. |
 | C5 Auto-calibrate gives *no suggestion* | Fewer than 3 distinct passes for that pilot: fly more, closer passes. |
 | RX5808 never changes channel | SPI mod missing: run **Diagnostics > Run SPI Mod Test** (flat RSSI = not modded). |
 | Auto-Threshold has no effect | Expected: `autoThresholdEnabled` is stored but not used by the v1.9.1 detector. |

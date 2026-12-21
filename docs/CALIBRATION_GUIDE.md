@@ -55,7 +55,7 @@ Other rules every receiver applies:
 3. Set the correct **channel** for every pilot (RX5808: **Configuration >
    Pilot & channel**; C5: the Calibration tab or the 8-pilot board).
 4. Keep other quads powered off or far away while the empty gate is measured.
-5. Recalibrate after changing antenna, gain, VTX power, location or (on a C5)
+5. Recalibrate after changing antenna, VTX power, location or (on a C5)
    receiver firmware.
 
 ## RX5808 / Novacore
@@ -183,7 +183,7 @@ thresholds are wrong.
   revision from `GET /api/c5/race`. If a crossing or another edit supersedes
   that revision, reopen the editor or edit the saved race. Once practice
   rolls its buffer, edit the saved session instead.
-- Channels, gain and which pilots race stay **locked** during a race.
+- Channels and which pilots race stay **locked** during a race.
 
 ### Discarding a lap
 
@@ -239,10 +239,10 @@ so a recalculated time can differ slightly from the live one.
 | **Double laps** | Exit too close to Enter; Min Lap Time too short; multipath | Widen the Enter-Exit gap, raise Min Lap Time to ~70 % of your fastest lap, check for reflections |
 | **Missed laps** | Enter above some pass peaks (high or wide passes) | Lower Enter to below the weakest real peak; re-run the wizard with representative passes |
 | **Laps while the quad sits on the pad** | Enter below the noise/near-field level | Raise Enter; move the pad away from the gate; never calibrate with a quad parked next to the gate |
-| **Indoor multipath** (walls, metal, ceilings) | Reflections create several peaks per pass | Widen hysteresis, raise Min Lap Time, lower C5 gain, mount the antenna low and facing the opening, away from metal |
+| **Indoor multipath** (walls, metal, ceilings) | Reflections create several peaks per pass | Widen hysteresis, raise Min Lap Time, mount the antenna low and facing the opening, away from metal |
 | **Close fly-bys vs high passes** | Peak height varies a lot by line | Calibrate with *both* kinds of pass; set Enter below the weaker one |
-| **VTX power 25 mW vs 200 mW+** | High power raises the whole curve and the near-field floor | Calibrate at race power; with 200 mW+ indoors lower C5 gain or move the gate further from the pits |
-| **One pilot triggers another's laps** (C5) | Neighbouring channels, high gain | Use Raceband / IMD6, lower gain, check Receiver Tuning |
+| **VTX power 25 mW vs 200 mW+** | High power raises the whole curve and the near-field floor | Calibrate at race power; with 200 mW+ indoors raise Enter and Exit or move the gate further from the pits |
+| **One pilot triggers another's laps** (C5) | Neighbouring channels, strong near-field signal | Use Raceband / IMD6, raise that pilot's Enter, check Receiver Tuning |
 | **Antenna placement** | Gate antenna pointing along the track or blocked | Point it across the gate opening, keep it clear of the frame and cables, same placement every session |
 | **No suggestion after Auto-calibrate** | Fewer than 3 distinct passes, or passes not clear of the noise | Fly 3+ separate passes per pilot, closer to the gate, then calculate again |
 

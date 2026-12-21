@@ -28,8 +28,11 @@ connect an unscaled flight battery to an ADC pin.
 
 1. Use a **microSD card up to 32 GB** and format it **FAT32**. 64 GB and
    larger SDXC cards often stall the ESP32's FatFs driver; avoid them.
-2. Easiest: the **SD Card Setup** tool on the [flasher page](https://fpvgate.xyz/flasher.html)
-   writes the right folders for your firmware version. Or download
+2. Easiest: once the gate is running, insert the card and use **Settings >
+   Firmware & backup > SD card setup**. Your browser downloads the voice packs
+   and the gate installs them ([details](SD_CARD_MIGRATION_GUIDE.md#prepare-a-card)).
+   The **SD Card Setup** tool on the [flasher page](https://fpvgate.xyz/flasher.html)
+   writes the same folders from a computer. Or download
    `SD_Card.zip` from the [release](https://github.com/LouisHitchcock/FPVGate/releases/latest)
    and copy the **contents** of its `SD_Card/` folder to the card root (for
    example `voice_default_en/arm_your_quad.mp3`).

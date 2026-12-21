@@ -22,6 +22,14 @@ mounted FAT32 card. Allow 96 MB of free space. Existing files stay in place,
 and you can retry an interrupted setup. Keep the page open until the transfer
 finishes. The gate can finish installing with the browser closed.
 
+Setup is refused while a race runs, during a firmware or C5 update, or while
+the card is being remounted. `GET /api/storage/sd-setup` reports `supported`,
+`mounted`, `state` (`idle`, `uploading`, `installing`, `complete` or
+`failed`), `progress` (0-100) and any `error`. The upload is
+`POST /api/storage/sd-setup` with the archive as `application/octet-stream`;
+it returns 202 once installing starts and refuses requests from other
+websites (403). Progress runs 0-50 for the upload and 50-100 for the install.
+
 For manual setup:
 
 1. Back up an existing card, then format a card of **32 GB or less** as FAT32.

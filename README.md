@@ -212,9 +212,11 @@ to eight channels, measuring each one about 1000 times a second.
 - Event Mode: roster, groups, race formats, heat order, Elo or lap-time seeding, standings
 - Calibration wizard with ignore regions and editable results; C5 auto-calibrate with preview
 - Practice Mode: instant start, unlimited laps, optional save
-- Live mid-race threshold / min-lap editing, live Visual Marshal and recalculation (C5)
+- Live mid-race threshold / min-lap editing and live Visual Marshal (C5); recalculate laps from the RSSI trace on a saved race
 - Discard false laps without losing them, RotorHazard style (C5)
 - Edit pilots, seeding and upcoming heats while a heat is running
+- Finish lap grace: when heat time runs out, each pilot's next lap still counts
+- Event export/import and reusable Event templates saved to the SD card
 
 **Race analysis**
 - Live standings with gaps and fastest-lap highlighting
@@ -228,12 +230,13 @@ to eight channels, measuring each one about 1000 times a second.
 - Phonetic name support and configurable announcement formats
 - 23 built-in themes plus custom colours
 - Interface in English, German, Spanish, French and Simplified Chinese
-- OSD overlay for live streaming
+- OSD overlay for live streaming, and experimental lap times in ExpressLRS goggles
 
 **Connectivity and integration**
 - Wi-Fi access point, USB-C networking (Windows and Linux) and wired Ethernet with DHCP, Static IP and `192.168.8.1` fallback (Waveshare S3-ETH)
 - Versioned timing API v1 (WebSocket + SSE, replay, UDP discovery, custom gate name) for SlapRF, Lapstream and other clients
 - RotorHazard plugin: every pilot, live RSSI, frequencies from RotorHazard, clock sync and lap submission
+- Wi-Fi Region setting (up to 20 dBm on the C5MK AIO) and optional ntfy.sh phone notifications with the gate's IP
 - Webhooks for race start/stop and laps, with gate LED control
 - RGB LED indicators with 10 presets
 
@@ -330,13 +333,19 @@ Engineering and test reports live in [docs/engineering](docs/engineering/).
 - **Practice Mode**: instant start with no countdown, lap limit or heat timer; a fixed 63-lap ring buffer per pilot (zero RAM growth) and an optional **Save Practice Session**
 - **Lap discard (C5)**: mark a false lap with ✕ and it stops counting but stays on record, struck through, with **Restore** to bring it back. Saved with the race and shown in History and Visual Marshal
 - **Event edits mid-race**: change pilots, seeding and upcoming heats while a heat runs; edits save when it stops
-- **Live race editing (C5)**: change Enter/Exit, pilot names and Min Lap Time mid-race, double-click a pilot to marshal the race so far, and **Recalculate Laps** from the SD RSSI trace (512-byte streaming, broadcast to every browser)
+- **Live race editing (C5)**: change Enter/Exit, pilot names and Min Lap Time mid-race and double-click a pilot to marshal the race so far. **Recalculate Laps** from the SD RSSI trace works in Visual Marshal on a saved race
 - **Reworked announcer**: *Prefix Before Time* (None / Pilot Name / Channel "R1" / Pilot Number), *Time Detail*, live **Sample Callout** and **Test Callout**
 - **SD resilience**: one shared SD lock, streaming trace writes, and a **Discard & Reset** escape hatch if a card stalls during save. Use microSD up to 32 GB, FAT32
 - **Ethernet**: Static IP, configurable DHCP fallback timeout (default 45 s) and automatic `192.168.8.1` fallback on the Waveshare S3-ETH
 - **Custom gate name** and **API v1** additions: S3-side spectrum scan over the API WebSocket (works with C5MK 1.3.1), expanded CORS, webhooks over Ethernet and AP
 - **C5MK 1.3.1** pairing, including the dedicated `c5mkaio` board image for the C5MK AIO
-- Stable firmware for the six shipping boards is published automatically to Cloudflare R2
+- **Wi-Fi Region**: Worldwide (16 dBm), UK / EU (18 dBm), US and AU / NZ (20 dBm). Higher power applies to the C5MK AIO; other boards stay at 11 dBm
+- **SD card setup from the gate**: the browser downloads the official voice packs and installs them on the gate's FAT32 card
+- **Events**: finish lap grace, **Confirm & Next Heat** from the Race tab, the finished heat stays on screen until Next Heat, and Event export/import with SD-card templates
+- **Phone notifications (ntfy.sh)**: optional push notification with a link to the gate's IP when it joins Wi-Fi
+- **Lap times in your goggles (experimental)**: one pilot's laps on the ExpressLRS backpack OSD
+- **Reliability**: scored C5 heats stop at the 64-crossing limit instead of losing laps, race history is paged so 1,000 races use no extra memory, saves are checked before they replace old files, and an interrupted filesystem update shows a recovery page
+- Firmware for the six shipping boards is published to Cloudflare R2, with pre-releases listed separately
 
 ### Introduced in 1.9.0
 

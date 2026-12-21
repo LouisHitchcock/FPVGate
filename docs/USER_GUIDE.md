@@ -117,7 +117,9 @@ Full guide with diagram: [Calibration guide](CALIBRATION_GUIDE.md).
 
 **C5 races are gate-managed:** each pilot stops at their own lap limit; the
 race ends when all racers finish, at the heat limit or on Stop; and history is
-saved by the gate even with every browser closed. Reopening the page picks the
+saved by the gate even with every browser closed. A scored heat also stops
+when a pilot reaches the 64 crossings the gate can record (Gate 1 plus 63
+laps), with a banner saying why. Reopening the page picks the
 race up from the gate.
 
 **Live editing (C5):** during a race you can adjust a pilot's Enter/Exit, name
@@ -228,7 +230,7 @@ Controllers work over Wi-Fi station, the gate's hotspot or Ethernet.
 **Configuration > Streaming & overlays**: Horizontal OSD (`/osd.html`),
 Vertical OSD (`/vert-osd.html`) and Handcam Overlay (`/handcamOverlay`), each
 with Open and Copy URL. Add them as OBS Browser Sources at 1920 × 1080
-(1080 × 1920 vertical). Check them with your race mode before going live.
+(1080 × 1440 vertical). Check them with your race mode before going live.
 
 ## Battery monitoring
 
