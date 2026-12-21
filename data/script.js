@@ -4497,18 +4497,30 @@ function stopRace() {
   // Note: Sync commands now sent by master device directly (device-to-device)
 }
 
-async function clearLaps() {
+async function clearLaps({ beforeHeat = false } = {}) {
   if (c5ReceiverSelected()) {
     const state = await c5RaceResync();
     if (!state || (state.gateManaged && (state.running || state.busy || state.saveFailed))) {
       alert("Stop and save the race before clearing laps.");
-      return;
+      return false;
     }
   }
   // If slave mode, don't allow local race control
   if (raceSyncMode === 2) {
     console.log("[Race] Slave mode - race control disabled");
-    return;
+    return false;
+  }
+  const requestClear = () => fetch("/timer/clearLaps", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+  });
+  if (beforeHeat) {
+    try {
+      if (!(await requestClear()).ok) throw new Error("Clear refused");
+    } catch (error) {
+      alert("Could not clear the previous heat. Try loading this heat again.");
+      return false;
+    }
   }
   // Cancel pending heat-time auto-stop (idempotent)
   if (heatTimeoutId) {
@@ -4553,18 +4565,11 @@ async function clearLaps() {
   document.getElementById("statBest3Laps").textContent = "";
   renderUnifiedRaceView();
 
-  // Broadcast clearLaps event to OSD and other clients
-  fetch("/timer/clearLaps", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-  })
-    .then((response) => response.json())
-    .then((response) => console.log("/timer/clearLaps:" + JSON.stringify(response)));
-  
-  // Note: Sync commands now sent by master device directly (device-to-device)
+  if (!beforeHeat) {
+    requestClear().then(response => response.json())
+      .then(response => console.log("/timer/clearLaps:" + JSON.stringify(response)));
+  }
+  return true;
 }
 
 // ============================================
@@ -9225,6 +9230,10 @@ async function c5FwImage() {
 }
 
 async function startC5Update() {
+  if (sdSetupPosting || sdSetupActive) {
+    c5FwShowWarning(i18n.t("settings.sd_setup.busy"));
+    return;
+  }
   const button = document.getElementById("c5FwStartBtn");
   c5FwShowWarning("");
   if (button) button.disabled = true;
@@ -9441,7 +9450,163 @@ function collectOtaFiles() {
     );
 }
 
+let ntfyStatusTimer = null;
+
+async function loadNtfySettings(refreshTopic = true, remainingChecks = 6) {
+  clearTimeout(ntfyStatusTimer);
+  const section = document.getElementById("ntfySection");
+  if (!section) return;
+  const status = document.getElementById("ntfyStatus");
+  try {
+    const response = await fetch("/api/ntfy", { cache: "no-store" });
+    if (response.status === 404) {
+      section.hidden = true;
+      return;
+    }
+    if (!response.ok) return;
+    const info = await response.json();
+    section.hidden = false;
+    if (refreshTopic) document.getElementById("ntfyTopic").value = info.topic;
+    const key = info.state === "failed" && info.httpStatus ? "failed_http" : info.state;
+    status.textContent = i18n.t("settings.ntfy." + key, { status: info.httpStatus });
+    if (remainingChecks && (info.state === "waiting" || info.state === "sending")) {
+      ntfyStatusTimer = setTimeout(() => loadNtfySettings(false, remainingChecks - 1), 2500);
+    }
+  } catch (error) {
+    if (!section.hidden) status.textContent = i18n.t("settings.ntfy.failed");
+  }
+}
+
+async function saveNtfyTopic() {
+  const input = document.getElementById("ntfyTopic");
+  const button = document.getElementById("ntfySave");
+  const status = document.getElementById("ntfyStatus");
+  const topic = input.value.trim();
+  if (!/^[A-Za-z0-9_-]{0,64}$/.test(topic)) {
+    status.textContent = i18n.t("settings.ntfy.invalid");
+    return;
+  }
+  clearTimeout(ntfyStatusTimer);
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/ntfy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic }),
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    input.value = topic;
+    await loadNtfySettings(false);
+  } catch (error) {
+    status.textContent = i18n.t("settings.ntfy.save_failed");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+let sdSetupPoll = null;
+let sdSetupPosting = false;
+let sdSetupActive = false;
+const SD_SETUP_ARCHIVE = "https://api.fpvgate.xyz/v1/sd-card/v1.8.3/SD_Card.zip";
+const SD_SETUP_ARCHIVE_BYTES = 28259018;
+
+async function loadSdSetupStatus() {
+  clearTimeout(sdSetupPoll);
+  const section = document.getElementById("sdSetupSection");
+  if (!section || sdSetupPosting) return;
+  const button = document.getElementById("sdSetupButton");
+  const status = document.getElementById("sdSetupStatus");
+  const progress = document.getElementById("sdSetupProgress");
+  try {
+    const response = await fetch("/api/storage/sd-setup", { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const info = await response.json();
+    if (sdSetupPosting) return;
+    section.hidden = !info.supported;
+    sdSetupActive = info.state === "uploading" || info.state === "installing";
+    button.disabled = !info.mounted || sdSetupActive;
+    progress.hidden = !sdSetupActive;
+    progress.value = info.progress;
+    if (!info.mounted) status.textContent = i18n.t("settings.sd_setup.mount");
+    else if (sdSetupActive || info.state === "complete" || info.state === "failed") {
+      status.textContent = i18n.t("settings.sd_setup." + info.state, { percent: info.progress, error: info.error || "" });
+    } else status.textContent = "";
+  } catch (error) {
+    if (!section.hidden && !sdSetupPosting) {
+      status.textContent = i18n.t("settings.sd_setup.disconnected");
+      button.disabled = true;
+      sdSetupPoll = setTimeout(loadSdSetupStatus, 2500);
+    }
+    return;
+  }
+  if (sdSetupActive) sdSetupPoll = setTimeout(loadSdSetupStatus, 1500);
+}
+
+function uploadSdArchive(archive, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/storage/sd-setup");
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.responseType = "json";
+    xhr.timeout = 600000;
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 50));
+    };
+    xhr.onload = () => {
+      if (xhr.status === 202) resolve();
+      else reject(new Error(xhr.response?.error || "HTTP " + xhr.status));
+    };
+    xhr.onerror = xhr.ontimeout = () => reject(new Error(i18n.t("settings.sd_setup.disconnected")));
+    xhr.send(archive);
+  });
+}
+
+async function startSdSetup() {
+  if (sdSetupPosting || sdSetupActive) return;
+  const button = document.getElementById("sdSetupButton");
+  const status = document.getElementById("sdSetupStatus");
+  const progress = document.getElementById("sdSetupProgress");
+  const updatingGate = document.getElementById("otaStartBtn")?.disabled &&
+    document.getElementById("otaRunning")?.style.display !== "none";
+  const updatingReceiver = document.getElementById("c5FwStartBtn")?.disabled &&
+    document.getElementById("c5FwRunning")?.style.display !== "none";
+  if (updatingGate || updatingReceiver) {
+    status.textContent = i18n.t("settings.sd_setup.firmware_busy");
+    return;
+  }
+  sdSetupPosting = true;
+  button.disabled = true;
+  status.textContent = i18n.t("settings.sd_setup.downloading");
+  progress.hidden = false;
+  progress.removeAttribute("value");
+  try {
+    const response = await fetch(SD_SETUP_ARCHIVE);
+    if (!response.ok) throw new Error(i18n.t("settings.sd_setup.download_failed", { status: response.status }));
+    const archive = await response.blob();
+    if (archive.size !== SD_SETUP_ARCHIVE_BYTES) throw new Error(i18n.t("settings.sd_setup.bad_archive"));
+    status.textContent = i18n.t("settings.sd_setup.uploading", { percent: 0 });
+    progress.value = 0;
+    await uploadSdArchive(archive, percent => {
+      progress.value = percent;
+      status.textContent = i18n.t("settings.sd_setup.uploading", { percent });
+    });
+    sdSetupActive = true;
+  } catch (error) {
+    status.textContent = i18n.t("settings.sd_setup.failed", { error: error.message });
+    button.disabled = false;
+    progress.hidden = true;
+    return;
+  } finally {
+    sdSetupPosting = false;
+  }
+  loadSdSetupStatus();
+}
+
 function startOtaUpdate() {
+  if (sdSetupPosting || sdSetupActive) {
+    showOtaWarning(i18n.t("settings.sd_setup.busy"));
+    return;
+  }
   const button = document.getElementById("otaStartBtn");
   button.disabled = true;
   otaProgress(0, "");
@@ -11820,6 +11985,8 @@ function openSettingsModal() {
     // panel reflects the device after an update without needing a reload.
     loadOtaDeviceInfo();
     loadC5Firmware();
+    loadSdSetupStatus();
+    loadNtfySettings();
 
     // Load full config to populate all settings
     _refreshingFromDevice = true;

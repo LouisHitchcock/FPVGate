@@ -37,6 +37,20 @@ If the gate cannot join the network at startup it falls back to its own
 access point, so you can always get back in on `192.168.4.1`. To return to
 hotspot-only mode, clear the SSID and apply.
 
+### Find the gate on an Android hotspot
+
+1. Open **Settings > WiFi & Connection > Phone notifications (ntfy.sh)** from
+   the gate's hotspot or USB connection.
+2. Enter a long, hard-to-guess topic and select **Save topic**. Subscribe to
+   the same topic on `ntfy.sh` in the [ntfy Android app](https://docs.ntfy.sh/subscribe/phone/).
+3. Configure the gate to join the phone's hotspot. When the gate gets a Wi-Fi
+   address and can reach the internet, it publishes that address to your
+   topic. Tap the notification to open the gate in your browser.
+
+Use a separate topic for each gate if you want to distinguish notifications.
+Unprotected topics are public to anyone who knows the name. Clearing the
+topic and saving turns notifications off.
+
 ## USB networking (RNDIS)
 
 Plug a **data** USB-C cable into the S3's **native** USB port and open

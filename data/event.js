@@ -137,8 +137,7 @@ const RaceEvent = (() => {
       const nextActive = doc?.active ? JSON.stringify(doc.active) : "";
       if (nextActive && nextActive !== prevActive && !raceRunning && !doc.schedule?.reviewRaceId) {
         if (typeof c5RaceReset === "function") c5RaceReset(false);
-        if (typeof c5RaceReset === "function") c5RaceReset(false);
-    if (typeof renderUnifiedRaceView === "function") renderUnifiedRaceView();
+        if (typeof renderUnifiedRaceView === "function") renderUnifiedRaceView();
       }
       revision = +doc.gateRevision || 0;
       conflict = false;
@@ -245,8 +244,7 @@ const RaceEvent = (() => {
     return resuming;
   }
 
-  // The gate prepares the next heat from the groups it had; after a mid-race
-  // re-seed, prepare it again from the groups as they are now.
+  // A restored active heat may need reseating after a mid-race edit.
   function reseatNextHeat() {
     const live = doc.active;
     if (!live || live.step == null || raceRunning || pendingReview()) return;
@@ -677,7 +675,10 @@ const RaceEvent = (() => {
 
   // Load a group into the slots. step is the heat it runs as, or null for a
   // race outside the heat order.
-  function loadGroup(groupId, step, quiet) {
+  let loadingHeat = false;
+
+  async function loadGroup(groupId, step, quiet) {
+    if (loadingHeat) return false;
     if (doc.schedule.reviewRaceId) {
       if (!quiet) alert("Confirm the saved Event results before preparing another race.");
       return false;
@@ -697,6 +698,17 @@ const RaceEvent = (() => {
       return false;
     }
     syncFromSlots();
+    if (typeof hasRaceLaps === "function" && hasRaceLaps()) {
+      const event = doc;
+      loadingHeat = true;
+      renderRaceTab();
+      try {
+        if (!await clearLaps({ beforeHeat: true }) || doc !== event || raceRunning || pendingReview()) return false;
+      } finally {
+        loadingHeat = false;
+        renderRaceTab();
+      }
+    }
     const seats = Array(SLOTS).fill(null);
     group.pilotIds.slice(0, SLOTS).forEach((pid, i) => {
       const p = byId(doc.pilots, pid);
@@ -719,7 +731,7 @@ const RaceEvent = (() => {
     return true;
   }
 
-  function loadStep(step, quiet) {
+  async function loadStep(step, quiet) {
     const seq = sequence();
     if (!Number.isInteger(step) || step < 0) return false;
     if (step >= seq.length) {
@@ -727,7 +739,7 @@ const RaceEvent = (() => {
       render();
       return false;
     }
-    const loaded = loadGroup(seq[step], step, quiet);
+    const loaded = await loadGroup(seq[step], step, quiet);
     if (loaded && doc.schedule.skipped?.includes(step)) {
       doc.schedule.skipped = doc.schedule.skipped.filter(value => value !== step);
       save();
@@ -770,7 +782,7 @@ const RaceEvent = (() => {
     render(); return true;
   }
 
-  async function confirmResults() {
+  async function confirmResults(loadNext = doc?.schedule.auto) {
     if (!pendingReview() || raceRunning || confirmingResults) return;
     const race = byId(doc.races, doc.schedule.reviewRaceId);
     if (!race) { note = "The result awaiting review is missing. Reload from gate before continuing."; render(); return; }
@@ -784,15 +796,16 @@ const RaceEvent = (() => {
       save();
       await flush();
       if (typeof EventDirectorUI !== "undefined") EventDirectorUI.select(null);
-      // Confirmation is saved; loading the next heat is a separate step that
-      // can fail (race started elsewhere, no C5 receiver). Never report the
-      // next heat as ready unless it loaded. Next Heat retries the load.
-      let loaded = true;
-      if (doc.schedule.auto && doc.schedule.pos < sequence().length) loaded = loadStep(doc.schedule.pos);
-      else if (doc.schedule.auto) { doc.active = null; save(); }
-      note = loaded
-        ? "Results confirmed. Start the next race when the pilots are ready."
-        : `Results confirmed, but Heat ${doc.schedule.pos + 1} could not be loaded. Press Next Heat to retry.`;
+      note = "Results confirmed.";
+      // Keep the confirmation even if preparing the next heat fails.
+      if (loadNext && doc.schedule.pos < sequence().length) {
+        const loaded = await loadStep(doc.schedule.pos).catch(() => false);
+        note = loaded
+          ? "Results confirmed. Start the next race when the pilots are ready."
+          : `Results confirmed, but Heat ${doc.schedule.pos + 1} could not be loaded. Press Next Heat to retry.`;
+      } else if (loadNext && typeof hasRaceLaps === "function" && hasRaceLaps()) {
+        await clearLaps({ beforeHeat: true }).catch(() => false);
+      }
     } catch (error) {
       doc.schedule.reviewRaceId = reviewId;
       note = `${error.message} Results remain pending. Retry, or export your edits and reload from gate.`;
@@ -830,7 +843,7 @@ const RaceEvent = (() => {
   // raced. With a result awaiting review it becomes "Confirm & Next Heat", so
   // racers never need the Event tab just to move on.
   async function nextHeat() {
-    if (!doc || raceRunning || confirmingResults) return;
+    if (!doc || raceRunning || confirmingResults || loadingHeat) return;
     if (pendingReview()) {
       const race = byId(doc.races, doc.schedule.reviewRaceId);
       if (!race) { confirmResults(); return; }
@@ -839,12 +852,10 @@ const RaceEvent = (() => {
         `${i + 1}. ${pilotName(r.pilotId)}: ${r.lapCount} lap${r.lapCount === 1 ? "" : "s"}${r.lapCount ? ", " + fmtMs(r.total) : ""}`);
       const then = n < seq.length ? `\n\nThen load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name}).` : "";
       if (!confirm(`Confirm these results?\n\n${lines.join("\n")}${then}`)) return;
-      await confirmResults();
-      // A Marshal correction or a failed save keeps the review open with a note.
-      if (pendingReview()) return;
-      if (doc.schedule.auto) return;   // confirmResults already loaded it
+      await confirmResults(true);
+      return;
     }
-    loadStep(nextStep());
+    await loadStep(nextStep());
   }
 
   // ---- race tab hooks ---------------------------------------------------------------------------
@@ -862,8 +873,8 @@ const RaceEvent = (() => {
     return { name: heatLabel(), tag: doc.name || "Event" };
   }
 
-  // After a race is saved: record it as the loaded heat's result, move to
-  // the next heat and, with auto on, load it.
+  // After a race is saved: record it as the loaded heat's result and move
+  // the schedule on. The next heat loads when the director presses Next Heat.
   function recordRace(raceData) {
     if (typeof c5EventManaged !== "undefined" && c5EventManaged) {
       // The gate already recorded the frozen heat and advanced its schedule.
@@ -886,17 +897,10 @@ const RaceEvent = (() => {
     if (doc.schedule.requireReview) doc.schedule.reviewRaceId = resultId;
     if (step != null) {
       doc.schedule.pos = nextAvailable(step + 1);
-      const seq = sequence();
-      if (doc.schedule.auto && !pendingReview() && doc.schedule.pos < seq.length) {
-        save();
-        render();
-        // The C5 reports the race over a moment after the stop.
-        let tries = 0;
-        const next = () => { if (!loadStep(doc.schedule.pos, true) && ++tries < 5 && raceRunning === false) setTimeout(next, 1000); };
-        setTimeout(next, 500);
-        return;
-      }
-      if (doc.schedule.pos >= seq.length) note = "Every heat has been raced.";
+      // As on the gate: the finished heat's pilots and times stay on the Race
+      // tab until Next Heat, and the heat is unloaded so it can't be raced twice.
+      doc.active = null;
+      if (doc.schedule.pos >= sequence().length) note = "Every heat has been raced.";
     }
     save();
     render();
@@ -925,7 +929,7 @@ const RaceEvent = (() => {
     const seq = sequence();
     if (!group) {
       const pos = doc.schedule.pos;
-      if (seq.length && pos < seq.length) return { cls: "c5p-warn", text: `No heat loaded. Next: Heat ${pos + 1} (${byId(doc.groups, seq[pos])?.name}). Click it to load.` };
+      if (seq.length && pos < seq.length) return { cls: "c5p-warn", text: `${doc.races.length ? "Results saved." : "No heat loaded."} Next: Heat ${pos + 1} (${byId(doc.groups, seq[pos])?.name}). Press Next Heat on the Race tab, or click the heat to load it.` };
       if (seq.length) return { cls: "", text: "Every heat has been raced." };
       return { cls: "", text: doc.groups.length ? "Set the heat order, then click a heat to load it." : "Add pilots, then build groups." };
     }
@@ -1024,7 +1028,7 @@ const RaceEvent = (() => {
       const review = pendingReview();
       nextBtn.style.display = seq.length ? "" : "none";
       nextBtn.textContent = review ? "Confirm & Next Heat" : "Next Heat";
-      nextBtn.disabled = raceRunning || confirmingResults || (!review && n >= seq.length);
+      nextBtn.disabled = raceRunning || confirmingResults || loadingHeat || (!review && n >= seq.length);
       nextBtn.title = review ? "Confirm the saved results, then load the next heat"
         : n < seq.length ? `Load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name})` : "Every heat has been raced";
     }
@@ -1077,7 +1081,7 @@ const RaceEvent = (() => {
         </span></div>
       ${seq.length ? `<div class="c5p-hint">${esc(describeOrder())}</div><div class="ev-heats">${rows}</div>`
         : `<div class="ev-empty">${doc.groups.length ? "No heats yet. Open Heat order to set which groups race and how often." : "Build groups first, then set the heat order."}</div>`}
-      ${seq.length ? `<label class="c5p-check"><input type="checkbox" data-f="auto"${doc.schedule.auto ? " checked" : ""}> Load the next heat after each race</label>` : ""}
+      ${seq.length && doc.schedule.requireReview ? `<label class="c5p-check"><input type="checkbox" data-f="auto"${doc.schedule.auto ? " checked" : ""}> Load the next heat when results are confirmed</label>` : ""}
     </div>`;
   }
 
@@ -1270,7 +1274,7 @@ const RaceEvent = (() => {
       event: copyEvent(doc), version: graphVersion(), locked: graphLock(), running: raceRunning ? "Race running: changes apply to upcoming heats and save when it stops." : "",
       canProgress: !conflict && !raceRunning && !doc.active && !pendingReview(),
       kept: graphDraft, keep: value => { graphDraft = value; },
-      channelOptions, sequence, importPilots, channelName: freq => freq ? chName(freq) : "",
+      channelOptions, sequence, importPilots, importEvent, pickFile, channelName: freq => freq ? chName(freq) : "",
       hasRaces: groupId => doc.races.some(race => race.groupId === groupId),
       podium: race => raceStandings(race).slice(0, 3).map(row => pilotName(row.pilotId)),
       addPilots(event, names) {
@@ -1380,7 +1384,7 @@ const RaceEvent = (() => {
         const group = byId(doc.groups, sequence()[step]);
         if (!group || group.pilotIds.length > SLOTS || group.pilotIds.some(id => !byId(doc.pilots, id)?.name.trim() || !inRange(seatFreq(group, id))) || clashes(group).size) return "Review the pilots and channels in this group before preparing.";
         if (raceOfStep(step) && !confirm("Prepare this completed race again? Its saved results will be kept.")) return "Preparation cancelled.";
-        if (!loadStep(step)) return "This heat could not be prepared.";
+        if (!await loadStep(step)) return "This heat could not be prepared.";
         await flush();
         render();
         return "";
@@ -1793,14 +1797,24 @@ const RaceEvent = (() => {
     download(`${fileStamp()}-event.json`, "application/json", JSON.stringify({ fpvgateEvent: 1, exported: new Date().toISOString(), ...doc }, null, 2));
   }
 
-  async function importEvent() {
+  async function importEvent(beforeReplace) {
+    const original = doc;
     const file = await pickFile(".json,application/json");
-    if (!file) return;
+    if (!file || doc !== original) return;
+    if (raceRunning || pendingReview() || conflict || saving || loading || loadingHeat) {
+      note = "Finish race review and wait for the event to finish syncing before importing.";
+      render();
+      return;
+    }
     let incoming;
     try {
       const data = JSON.parse(file.text);
       if (!data || !Array.isArray(data.pilots)) throw new Error("not an FPVGate event");
       incoming = migrate(data);
+      if (!Array.isArray(incoming.groups) || !Array.isArray(incoming.races) ||
+          !Array.isArray(incoming.formats) || !incoming.formats.length || !Array.isArray(incoming.schedule?.blocks)) {
+        throw new Error("event is missing groups, results, formats or heat order");
+      }
     } catch (e) {
       note = `Couldn't read ${file.name}: ${e.message}.`;
       render();
@@ -1809,7 +1823,11 @@ const RaceEvent = (() => {
     if (!confirm(`Replace the current event with "${incoming.name || file.name}"? ${incoming.pilots.length} pilots, ${incoming.groups.length} groups, ${incoming.races.length} races. Export the current one first if you want to keep it.`)) return;
     delete incoming.fpvgateEvent;
     delete incoming.exported;
-    incoming.active = null;   // the gate's slots hold whatever was loaded before
+    delete incoming.gateRevision;
+    incoming.active = null;
+    // A review points to a separate Race History file on the exporting gate.
+    incoming.schedule.reviewRaceId = null;
+    beforeReplace?.();
     doc = incoming;
     note = `Imported ${file.name}. Click a heat to load it into the gate.`;
     save();

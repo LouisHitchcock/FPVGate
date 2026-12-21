@@ -68,7 +68,7 @@ for conventional RSSI; C5 has its own multi-trace debug window.
 | --- | --- |
 | C5 Multi | S3 owns start, per-pilot finish, heat timeout and one history save |
 | Conventional Personal/Master/Slave | Retains the previous browser-dependent completion/save workflow |
-| Event Mode | The gate records results and loads the next heat, even with no browser open |
+| Event Mode | The gate records results without a browser. Next Heat loads the next group and clears the lap table. |
 | Practice Mode | Instant start, no lap/heat limits; C5 keeps Gate 1 + the latest 63 laps per pilot in a ring buffer and saves only on request |
 | RotorHazard | Plugin controls node tuning and consumes timestamped passes; RH applies its race rules |
 
@@ -85,8 +85,8 @@ See [completion contract](GATE_RACE_COMPLETION.md).
 C5 Event Mode supports a roster, groups of up to eight, channel overrides,
 formats, repeated/rotating heat order, result records, import/export and
 seeding by roster/random/Elo/best lap/best consecutive three.
-The gate associates results and loads the next heat without a browser, with
-revision checks and recovery from already saved history. Editing, seeding and
+The gate associates results with their heats without a browser, with revision
+checks and recovery from already saved history. Editing, seeding and
 speech still use a page. The Node Editor experience presents the same event as
 a node workspace. See [Event progression](GATE_EVENT_PROGRESSION.md) and
 [Event Director](EVENT_DIRECTOR_UI.md).

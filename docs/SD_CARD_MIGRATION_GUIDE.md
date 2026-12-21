@@ -15,6 +15,15 @@ report.
 
 ## Prepare a card
 
+Open **Settings → Firmware & backup → SD card setup** and select **Set up SD
+card**. The browser downloads the archive from the flashing API and uploads it
+to the gate. The gate verifies it and installs missing voice files on the
+mounted FAT32 card. Allow 96 MB of free space. Existing files stay in place,
+and you can retry an interrupted setup. Keep the page open until the transfer
+finishes. The gate can finish installing with the browser closed.
+
+For manual setup:
+
 1. Back up an existing card, then format a card of **32 GB or less** as FAT32.
 2. Generate or obtain the required voice packs.
 3. Copy the contents of the generated `SD_Card/` staging folder to the card root.

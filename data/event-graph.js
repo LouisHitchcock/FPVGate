@@ -11,6 +11,8 @@
 // Node positions live in event.graphLayout and extra flow helpers in event.graphFlow
 // (both preserved verbatim by the gate with zero ESP32 Budget RAM overhead).
 
+import { makeTemplate, readTemplate, applyTemplateTo, templateNameError } from "./event-templates.js";
+
 const clone = value => JSON.parse(JSON.stringify(value));
 const esc = value => String(value ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -228,6 +230,13 @@ export function mountEventGraph(root, api) {
         ${button("tpl-ladder-mains", "Ladder Mains (C→B→A)", ' class="ng-lib-tpl"')}
         ${button("tpl-single-elim", "Single Elimination", ' class="ng-lib-tpl"')}
         ${button("tpl-open-qual", "Open Qual (ZippyQ)", ' class="ng-lib-tpl"')}
+        <h3>Custom templates</h3>
+        <div class="ng-saved-tpls" aria-live="polite"><p class="ng-hint">Loading…</p></div>
+        ${button("template-save", "Save plan as template…")}
+        ${button("template-export", "Export plan as template file")}
+        ${button("template-import", "Import template file…")}
+        <h3>Event file</h3>
+        ${button("event-export", "Export event")}${button("event-import", "Import event…")}
         <h3>Run</h3>
         ${button("pick-schedule", "Heat schedule")}${button("pick-heat", "Next heat")}
         <p class="ng-hint">Drag output (right) to input (left), or drop a wire on empty canvas to spawn &amp; connect a new node.</p>
@@ -1513,6 +1522,153 @@ export function mountEventGraph(root, api) {
     return [];
   }
 
+  // ---- saved templates and event files --------------------------------------------------------
+  //
+  // A template is the plan without pilots or results (event-templates.js). The
+  // gate keeps them on its SD card; a file works on any gate.
+
+  let savedTemplates = null, savedTemplatesError = "";
+  const fileSlug = name => String(name || "event").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "event";
+  const templateName = name => String(name || "").replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim();
+
+  function downloadJson(name, value) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function gateError(response) {
+    try { return (await response.json()).error || `HTTP ${response.status}`; } catch (_) { return `HTTP ${response.status}`; }
+  }
+
+  function renderSavedTemplates() {
+    const host = find(".ng-saved-tpls");
+    if (!host) return;
+    if (savedTemplatesError) host.innerHTML = `<p class="ng-hint">${esc(savedTemplatesError)}</p>`;
+    else if (!savedTemplates) host.innerHTML = `<p class="ng-hint">Loading…</p>`;
+    else if (!savedTemplates.length) host.innerHTML = `<p class="ng-hint">None on the SD card yet. Save this plan to reuse it.</p>`;
+    else host.innerHTML = savedTemplates.map(name => `<div class="ng-saved-tpl">${
+      button("template-apply", esc(name), ` class="ng-lib-tpl" data-name="${esc(name)}" title="Replace the plan with ${esc(name)}"`)}${
+      button("template-delete", "✕", ` class="ng-saved-del" data-name="${esc(name)}" aria-label="Delete template ${esc(name)}" title="Delete from the SD card"`)}</div>`).join("");
+  }
+
+  async function loadSavedTemplates() {
+    try {
+      const response = await fetch("/api/event-templates", { cache: "no-store" });
+      if (!response.ok) throw new Error(await gateError(response));
+      savedTemplates = ((await response.json()).templates || []).sort((a, b) => a.localeCompare(b));
+      savedTemplatesError = "";
+    } catch (error) {
+      savedTemplates = null;
+      savedTemplatesError = error.message || "Could not read saved templates.";
+    }
+    renderSavedTemplates();
+  }
+
+  // Replace the plan with a template; the pilots stay. Run inside edit().
+  function useTemplate(template, label) {
+    const original = draft;
+    draft = clone(draft);
+    try {
+      const seeds = applyTemplateTo(draft, template);
+      if (draft.pilots.length) seeds.forEach(runSeeder);
+    } catch (error) {
+      draft = original;
+      throw error;
+    }
+    selected = "schedule";
+    message = `Loaded template "${label}". Apply to save it to the gate.`;
+    requestAnimationFrame(() => fit(true));
+  }
+
+  async function templateCommand(action, el) {
+    if (action === "template-export") {
+      const name = templateName(draft.name) || "Event template";
+      downloadJson(`${fileSlug(name)}-template.json`, makeTemplate(draft, name));
+      message = "Exported the plan as a template file. Pilots and results are not included.";
+      return;
+    }
+    if (action === "event-export") {
+      downloadJson(`${fileSlug(draft.name)}-event.json`, { fpvgateEvent: 1, exported: new Date().toISOString(), ...clone(draft) });
+      message = dirty() ? "Exported the event including changes not yet applied to the gate." : "Exported the event.";
+      return;
+    }
+    if (action === "event-import") {
+      await api.importEvent(() => {
+        draft = clone(baseline);
+        undoStack.length = 0;
+        redoStack.length = 0;
+      });
+      return;
+    }
+    if (action === "template-save") {
+      if (!draft.groups.length && !draft.schedule.blocks.length) { message = "Build a plan first: add groups and a stage, or load a template."; return; }
+      const name = prompt("Template name (letters, numbers, spaces, - and _):", templateName(draft.name) || "My template");
+      if (name == null) return;
+      const problem = templateNameError(name);
+      if (problem) { message = problem; return; }
+      if (savedTemplates?.some(saved => saved.toLowerCase() === name.toLowerCase()) && !confirm(`Replace the saved template "${name}"?`)) return;
+      pending = true; refresh();
+      try {
+        const response = await fetch(`/api/event-templates?name=${encodeURIComponent(name)}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(makeTemplate(draft, name)),
+        });
+        if (!response.ok) throw new Error(await gateError(response));
+        message = `Saved "${name}" to the SD card.`;
+        await loadSavedTemplates();
+      } catch (error) { message = `Couldn't save the template: ${error.message}`; }
+      pending = false;
+      return;
+    }
+    if (action === "template-delete") {
+      const name = el?.dataset.name;
+      if (!name || !confirm(`Delete the template "${name}" from the SD card?`)) return;
+      try {
+        const response = await fetch(`/api/event-templates?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+        if (!response.ok) throw new Error(await gateError(response));
+        message = `Deleted "${name}".`;
+      } catch (error) { message = `Couldn't delete the template: ${error.message}`; }
+      await loadSavedTemplates();
+      return;
+    }
+    // template-apply and template-import change the plan.
+    if (!canEdit()) return;
+    if (draft.races.length || draft.active || draft.schedule.skipped?.length) {
+      message = "Start a new event before replacing a plan with a loaded, raced or skipped heat.";
+      return;
+    }
+    let template, label;
+    try {
+      if (action === "template-apply") {
+        label = el?.dataset.name;
+        const response = await fetch(`/api/event-templates?name=${encodeURIComponent(label)}`, { cache: "no-store" });
+        if (!response.ok) throw new Error(await gateError(response));
+        template = readTemplate(await response.json());
+      } else {
+        const file = await api.pickFile(".json,application/json");
+        if (!file) return;
+        template = readTemplate(JSON.parse(file.text));
+        label = template.name || file.name;
+      }
+    } catch (error) {
+      message = `Couldn't load the template: ${error.message}.`;
+      return;
+    }
+    if (!canEdit()) return;
+    if ((draft.groups.length || draft.schedule.blocks.length) &&
+        !confirm(`Replace the current plan with "${label}"? The pilots stay. You can undo this.`)) return;
+    try {
+      edit(() => useTemplate(template, label));
+    } catch (error) {
+      message = `Couldn't load the template: ${error.message}.`;
+    }
+  }
+
   // ---- SlapRF one-click event templates -----------------------------------------------------
 
   function applyTemplate(tpl) {
@@ -1814,6 +1970,12 @@ export function mountEventGraph(root, api) {
       return;
     }
     if (action === "rename-event") { pick("schedule"); inspectorOpen = true; refresh(); const inp = find('[data-ng-field="event-name"]'); inp?.focus(); inp?.select?.(); return; }
+    if (/^(template|event)-(save|export|import|apply|delete)$/.test(action)) {
+      await templateCommand(action, el);
+      if (narrow() && /^(template-apply|template-import)$/.test(action)) libraryOpen = false;
+      refresh();
+      return;
+    }
     if (action === "add-pilots-node") { pick("roster"); inspectorOpen = true; refresh(); find("[data-ng-names]")?.focus(); return; }
     if (action === "import") {
       if (!canEdit()) return;
@@ -2045,6 +2207,7 @@ export function mountEventGraph(root, api) {
   sizeToTab();
   refresh();
   transform();
+  void loadSavedTemplates();
 
   return {
     update(next) {

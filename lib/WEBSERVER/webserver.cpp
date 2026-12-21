@@ -33,6 +33,7 @@
 #include "race_rssi_recorder.h"
 #include "history_snapshot.h"
 #include <ElegantOTA.h>
+#include <Update.h>
 
 #include <DNSServer.h>
 #include <ESPmDNS.h>
@@ -101,6 +102,39 @@ bool Webserver::networkLocked() const {
     if (!c5RaceControl) return false;
     const auto state = c5RaceControl->status();
     return state.running || state.busy;
+}
+
+// Event templates: the plan of an event (formats, groups, heat order, node
+// layout) without pilots or results, kept on the SD card so a club can reuse
+// it. Plain names map straight to file names, so they show as they are on
+// the card and need no index.
+static constexpr const char* TEMPLATE_DIR = "/event-templates";
+static constexpr const char* TEMPLATE_UPLOAD = "/event-templates/upload.tmp";
+static constexpr size_t TEMPLATE_MAX_BYTES = 64u * 1024u;
+static constexpr size_t TEMPLATE_MAX_COUNT = 50;
+
+static bool validTemplateName(const String& name) {
+    if (name.length() < 1 || name.length() > 40 || name[0] == ' ' || name[name.length() - 1] == ' ') return false;
+    for (size_t i = 0; i < name.length(); ++i) {
+        const char c = name[i];
+        if (!isalnum(static_cast<unsigned char>(c)) && c != ' ' && c != '-' && c != '_') return false;
+    }
+    return true;
+}
+
+static String templatePath(const String& name) { return String(TEMPLATE_DIR) + "/" + name + ".json"; }
+
+// Shared by the body and request handlers of a template save, so a refused
+// save reports why. Returns 0 when the save may go ahead.
+int Webserver::checkTemplateWrite(AsyncWebServerRequest* request, String& path, const char*& error) {
+    const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+    if (!validTemplateName(name)) { error = "Use a name of 1 to 40 letters, numbers, spaces, - or _"; return 400; }
+    if (!storage->isSDAvailable()) { error = "Insert an SD card to save templates"; return 503; }
+    // Writing to the card can delay lap processing.
+    if (networkLocked()) { error = "Stop the race before saving templates"; return 409; }
+    if (request->contentLength() == 0 || request->contentLength() > TEMPLATE_MAX_BYTES) { error = "Template is empty or larger than 64 KB"; return 413; }
+    path = templatePath(name);
+    return 0;
 }
 
 void Webserver::requestWifiStackReinit() {
@@ -219,6 +253,7 @@ void Webserver::init(Config *config, LapTimer *lapTimer, BatteryMonitor *batMoni
     WiFi.persistent(false);
     WiFi.disconnect();
     WiFi.mode(WIFI_OFF);
+    ntfy_.begin();
     radioPolicy.listen();
     if (conf->getSsid()[0] == 0) {
         changeMode = WIFI_AP;
@@ -393,6 +428,7 @@ static void sendSyncCommand(Config* config, const char* endpoint) {
 // Timer actions happen immediately; SSE broadcast is deferred to core 0
 // via pendingRaceState, which handleWebUpdate() picks up.
 bool Webserver::takeSdMountRetry() {
+    if (sdSetup_.active()) return false;
     auto queued = SdRetry::Queued;
     return sdRetry_.compare_exchange_strong(queued, SdRetry::Mounting);
 }
@@ -402,7 +438,7 @@ void Webserver::finishSdMountRetry(bool mounted, bool busy) {
 }
 
 void Webserver::triggerStart() {
-    if (sdRetry_.load() == SdRetry::Mounting) return;
+    if (sdRetry_.load() == SdRetry::Mounting || sdSetup_.active()) return;
     if (conf->getReceiverRadio() == 2 && c5RaceControl) {
         c5RaceControl->completeCountdownStart();
         return;
@@ -754,6 +790,7 @@ void Webserver::serviceApiEffects(uint32_t now) {
 
 void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     elrsBackpack.serviceOsd(currentTimeMs);
+    ntfy_.update(currentTimeMs, !networkLocked() && !sdSetup_.active());
 #ifdef FPVGATE_ETH_W5500
     if (pendingEthConfigure_ && !networkLocked() && pendingEthConfigure_.exchange(false)) {
         uint8_t eIp[4], eSub[4], eGw[4], eDns[4];
@@ -1483,6 +1520,10 @@ EEPROM:\n";
     // Shared race-control handlers: /timer/* keeps legacy {"status":"OK"} responses
     // while /api/v1/race/* returns the consistent Timing API v1 {"ok":true,...} envelope.
     auto handleCountdown = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
+        if (sdSetup_.active()) {
+            request->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card setup in progress\"}");
+            return;
+        }
         setPendingLcdEvent(PendingLcdEvent::Countdown);
         if (v1) {
             request->send(200, "application/json", "{\"ok\":true}");
@@ -1491,6 +1532,10 @@ EEPROM:\n";
         }
     };
     auto handleStart = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
+        if (sdSetup_.active()) {
+            request->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card setup in progress\"}");
+            return;
+        }
         if (sdRetry_.load() == SdRetry::Mounting) {
             request->send(409, "application/json", v1
                 ? "{\"ok\":false,\"error\":\"SD mount in progress\"}"
@@ -2160,7 +2205,8 @@ EEPROM:\n";
 
     server.on("/api/c5/update", HTTP_POST, [this](AsyncWebServerRequest *request) {
         const char *why = nullptr;
-        if (!c5Link || !c5Link->online(millis())) why = "The C5 isn't connected";
+        if (sdSetup_.active()) why = "Wait for SD card setup to finish";
+        else if (!c5Link || !c5Link->online(millis())) why = "The C5 isn't connected";
         else if (c5Link->firmware() < 3) why = "This C5's firmware can't be updated over the link. Flash it over USB once.";
         else if (!c5Image_.ok) why = "Choose a C5 firmware file first";
         else if (strcmp(c5Image_.board, c5Link->board()) != 0) why = "That firmware is for a different C5 board";
@@ -2555,6 +2601,10 @@ EEPROM:\n";
     });
 #endif
     server.on("/api/system/reboot", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (sdSetup_.active()) {
+            request->send(409, "text/plain", "Wait for SD card setup to finish");
+            return;
+        }
         if (networkLocked()) {
             request->send(409, "text/plain", "Stop the race first");
             return;
@@ -3043,6 +3093,57 @@ EEPROM:\n";
         led->on(200);
     });
     
+    // Keep local settings within the web interface's own origin even though
+    // the Timing API supports cross-origin clients.
+    auto localSettingsOriginAllowed = [](AsyncWebServerRequest* request) {
+        const auto* header = request->getHeader("Origin");
+        return !header || header->value() == "http://" + request->host() ||
+               header->value() == "https://" + request->host();
+    };
+    server.on("/api/ntfy", HTTP_GET, [this, localSettingsOriginAllowed](AsyncWebServerRequest* request) {
+        if (!localSettingsOriginAllowed(request)) {
+            request->send(403);
+            return;
+        }
+        const auto status = ntfy_.status();
+        const char* state = "disabled";
+        switch (status.state) {
+            case NtfyNotifier::State::Waiting: state = "waiting"; break;
+            case NtfyNotifier::State::Pending: state = "sending"; break;
+            case NtfyNotifier::State::Sent: state = "sent"; break;
+            case NtfyNotifier::State::Failed: state = "failed"; break;
+            default: break;
+        }
+        JsonDocument doc;
+        doc["topic"] = status.topic;
+        doc["state"] = state;
+        if (status.code > 0) doc["httpStatus"] = status.code;
+        String out;
+        serializeJson(doc, out);
+        auto* response = request->beginResponse(200, "application/json", out);
+        response->addHeader("Cache-Control", "no-store");
+        request->send(response);
+    });
+    auto* ntfySettings = new AsyncCallbackJsonWebHandler("/api/ntfy",
+        [this, localSettingsOriginAllowed](AsyncWebServerRequest* request, JsonVariant& json) {
+            if (!localSettingsOriginAllowed(request)) {
+                request->send(403);
+                return;
+            }
+            const auto topic = json["topic"].as<JsonString>();
+            if (!NtfyNotifier::validTopic(topic.c_str(), topic.size())) {
+                request->send(400, "application/json", "{\"error\":\"Use up to 64 letters, numbers, underscores or hyphens.\"}");
+            } else if (!ntfy_.setTopic(topic.c_str())) {
+                request->send(503, "application/json", "{\"error\":\"Could not save the ntfy topic.\"}");
+            } else {
+                request->send(200, "application/json", "{\"ok\":true}");
+            }
+        });
+    ntfySettings->setMethod(HTTP_POST);
+    ntfySettings->setMaxContentLength(128);
+    ntfySettings->setFilter([](AsyncWebServerRequest* request) { return request->url() == "/api/ntfy"; });
+    server.addHandler(ntfySettings);
+
     // Serve other static files from LittleFS only
     // "no-cache" means revalidate, not "do not cache". The browser keeps the
     // file and asks whether it has changed; the server answers 304 and sends
@@ -3249,6 +3350,108 @@ EEPROM:\n";
         // The pinned server also matches child paths. Do not intercept
         // /races/download or /races/downloadOne before their own handlers.
         return request->url() == "/races";
+    });
+
+    // Not under /api/event/: that handler also matches every path below it.
+    server.on("/api/event-templates", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use saved templates\"}");
+            return;
+        }
+        if (request->hasParam("name")) {
+            const String name = request->getParam("name")->value();
+            const String path = templatePath(name);
+            size_t bytes = 0;
+            if (!validTemplateName(name) || !storage->exists(path) || !storage->fileSize(path, bytes) || bytes == 0 || bytes > TEMPLATE_MAX_BYTES) {
+                request->send(404, "application/json", "{\"error\":\"template not found\"}");
+                return;
+            }
+            request->send(request->beginResponse("application/json", bytes,
+                [this, path](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+                    return storage->readBinaryRange(path, index, buffer, maxLen);
+                }));
+            return;
+        }
+        std::vector<String> files;
+        JsonDocument doc;
+        JsonArray list = doc["templates"].to<JsonArray>();
+        if (storage->listDir(TEMPLATE_DIR, files)) {
+            for (const String& file : files) {
+                if (!file.endsWith(".json")) continue;
+                const String name = file.substring(0, file.length() - 5);
+                if (validTemplateName(name)) list.add(name);
+            }
+        }
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+    server.on("/api/event-templates", HTTP_POST,
+        [this](AsyncWebServerRequest *request) {
+            String path;
+            const char* error = nullptr;
+            const int status = checkTemplateWrite(request, path, error);
+            if (status) {
+                JsonDocument result; result["error"] = error;
+                String out; serializeJson(result, out);
+                if (templateUploadRequest_ == request && storage->isSDAvailable()) storage->deleteFile(TEMPLATE_UPLOAD);
+                request->send(status, "application/json", out);
+            } else if (templateUploadRequest_ != request) {
+                request->send(409, "application/json", "{\"error\":\"Another template is being saved, or the limit of 50 is reached\"}");
+            } else if (!templateUploadOk_ || templateUploadBytes_ != request->contentLength() ||
+                       !storage->replaceFileSafely(TEMPLATE_UPLOAD, templateUploadPath_)) {
+                storage->deleteFile(TEMPLATE_UPLOAD);
+                request->send(500, "application/json", "{\"error\":\"Could not write the template to the SD card\"}");
+            } else {
+                request->send(200, "application/json", "{\"status\":\"OK\"}");
+            }
+            if (templateUploadRequest_ == request) templateUploadRequest_ = nullptr;
+        },
+        nullptr,
+        [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0) {
+                String path;
+                const char* error = nullptr;
+                if (templateUploadRequest_ || checkTemplateWrite(request, path, error)) return;
+                storage->mkdir(TEMPLATE_DIR);
+                if (!storage->exists(path)) {
+                    std::vector<String> files;
+                    size_t count = 0;
+                    if (storage->listDir(TEMPLATE_DIR, files))
+                        for (const String& file : files) if (file.endsWith(".json")) ++count;
+                    if (count >= TEMPLATE_MAX_COUNT) return;
+                }
+                templateUploadRequest_ = request;
+                templateUploadPath_ = path;
+                templateUploadBytes_ = 0;
+                // A template is a JSON object; anything else is not stored.
+                templateUploadOk_ = len > 0 && data[0] == '{' && storage->writeBinaryFile(TEMPLATE_UPLOAD, nullptr, 0);
+                request->onDisconnect([this, request]() {
+                    if (templateUploadRequest_ == request) templateUploadRequest_ = nullptr;
+                });
+            }
+            if (templateUploadRequest_ != request) return;
+            if (index != templateUploadBytes_ || templateUploadBytes_ + len > TEMPLATE_MAX_BYTES) templateUploadOk_ = false;
+            if (templateUploadOk_) templateUploadOk_ = storage->appendBinaryFile(TEMPLATE_UPLOAD, data, len);
+            templateUploadBytes_ += len;
+        });
+
+    server.on("/api/event-templates", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        if (!validTemplateName(name)) {
+            request->send(400, "application/json", "{\"error\":\"invalid template name\"}");
+        } else if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use saved templates\"}");
+        } else if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before deleting templates\"}");
+        } else if (!storage->exists(templatePath(name))) {
+            request->send(404, "application/json", "{\"error\":\"template not found\"}");
+        } else if (!storage->deleteFile(templatePath(name))) {
+            request->send(500, "application/json", "{\"error\":\"Could not delete the template\"}");
+        } else {
+            request->send(200, "application/json", "{\"status\":\"OK\"}");
+        }
     });
 
     // Editor uploads and gate-owned result/progression commits share a lease.
@@ -4194,9 +4397,85 @@ EEPROM:\n";
         led->on(200);
     });
 
+    server.on("/api/storage/sd-setup", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+#ifdef HAS_SD_CARD_SUPPORT
+        doc["supported"] = true;
+#else
+        doc["supported"] = false;
+#endif
+        doc["mounted"] = storage->isSDAvailable();
+        doc["state"] = sdSetup_.status();
+        doc["progress"] = sdSetup_.progress();
+        if (const char* error = sdSetup_.error()) doc["error"] = error;
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+#ifdef HAS_SD_CARD_SUPPORT
+    auto sdSetupBlocked = [this]() {
+        const auto mount = sdRetry_.load();
+        return networkLocked() || mount == SdRetry::Mounting || mount == SdRetry::Queued ||
+               Update.isRunning() || (c5Link && c5Link->updating());
+    };
+    server.on("/api/storage/sd-setup", HTTP_POST,
+        [this, localSettingsOriginAllowed, sdSetupBlocked](AsyncWebServerRequest *request) {
+            int status = 0;
+            const char* error = nullptr;
+            if (!localSettingsOriginAllowed(request)) {
+                status = 403; error = "Open SD setup on the gate itself.";
+            } else if (!request->contentType().equalsIgnoreCase("application/octet-stream")) {
+                status = 415; error = "Upload the SD archive as binary data.";
+            } else if (request->contentLength() != SdSetup::ArchiveSize) {
+                status = 400; error = "Unexpected SD archive size.";
+            } else if (!storage->isSDAvailable()) {
+                status = 503; error = "Mount a FAT32 SD card first.";
+            } else if (sdSetupBlocked() || (sdSetup_.active() && sdSetupUpload_ != request)) {
+                status = 409; error = "Stop the race or wait for the current operation to finish.";
+            } else if (sdSetupUpload_ != request || !sdSetup_.finishUpload()) {
+                status = 503; error = sdSetup_.error();
+            }
+            if (sdSetupUpload_ == request) {
+                if (status) sdSetup_.cancelUpload(error);
+                sdSetupUpload_ = nullptr;
+            }
+            if (status) {
+                JsonDocument doc;
+                doc["error"] = error ? error : "Could not start SD card setup.";
+                String out;
+                serializeJson(doc, out);
+                request->send(status, "application/json", out);
+            } else {
+                request->send(202, "application/json", "{\"state\":\"installing\"}");
+            }
+        }, nullptr,
+        [this, localSettingsOriginAllowed, sdSetupBlocked](AsyncWebServerRequest *request,
+            uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0 && !sdSetupUpload_ && localSettingsOriginAllowed(request) &&
+                request->contentType().equalsIgnoreCase("application/octet-stream") &&
+                total == SdSetup::ArchiveSize && storage->isSDAvailable() &&
+                !sdSetupBlocked() && sdSetup_.beginUpload(*storage)) {
+                sdSetupUpload_ = request;
+                request->onDisconnect([this, request]() {
+                    if (sdSetupUpload_ == request) {
+                        const char* reason = sdSetup_.error();
+                        sdSetup_.cancelUpload(reason ? reason : "The browser disconnected during upload.");
+                        sdSetupUpload_ = nullptr;
+                    }
+                });
+            }
+            if (sdSetupUpload_ == request) sdSetup_.writeUpload(data, len, index);
+        });
+#else
+    server.on("/api/storage/sd-setup", HTTP_POST, [](AsyncWebServerRequest *request) {
+        request->send(501, "application/json", "{\"error\":\"This board does not support an SD card.\"}");
+    });
+#endif
+
     server.on("/api/storage/sd-retry", HTTP_POST, [this](AsyncWebServerRequest *request) {
 #ifdef HAS_SD_CARD_SUPPORT
-        if (timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running) ||
+        if (sdSetup_.active() || timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running) ||
             (c5Link && c5Link->updating())) {
             request->send(409, "application/json", "{\"state\":\"busy\"}");
             return;
@@ -4600,6 +4879,11 @@ EEPROM:\n";
     // between the filesystem and the firmware, leaving it briefly running new
     // firmware against the old filesystem. A full update is two uploads, so the
     // UI decides when it is finished and calls /api/system/reboot itself.
+    server.on("/ota/start", HTTP_GET, [](AsyncWebServerRequest *request) {
+        request->send(409, "text/plain", "Wait for SD card setup to finish");
+    }).setFilter([this](AsyncWebServerRequest *request) {
+        return sdSetup_.active() && request->url() == "/ota/start";
+    });
     ElegantOTA.setAutoReboot(false);
     ElegantOTA.begin(&server);
 

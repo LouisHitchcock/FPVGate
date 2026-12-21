@@ -158,8 +158,9 @@ order. Seed by roster order, random, Elo, best 3 consecutive or fastest lap.
 Pick a display experience (Guided, Club, Node Editor or Custom) under
 **User Interface > Event Director**.
 
-The gate records each saved race against its heat and, with automatic
-progression, prepares the next heat. It never starts a race on its own.
+The gate records each saved race against its heat. **Next Heat** or **Confirm
+& Next Heat** loads the next group and clears the displayed times. Start the
+next race when the pilots are ready.
 Editing and seeding need the page. Pilots, seeding, groups and upcoming heats
 can be changed while a heat is running; the changes save when it stops (see
 [Editing during a race](EVENT_DIRECTOR_UI.md#editing-during-a-race)). Export the event and history before a major

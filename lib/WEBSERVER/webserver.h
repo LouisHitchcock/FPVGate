@@ -15,6 +15,8 @@
 #include "c5racecontrol.h"
 #include "eventdirector.h"
 #include "rhlink.h"
+#include "sd_setup.h"
+#include "ntfy.h"
 
 #define WIFI_RECONNECT_TIMEOUT_MS 500
 #define WEB_C5_SEND_TIMEOUT_MS 100   // ESP32-C5 multi-pilot view, 10 per second
@@ -147,6 +149,9 @@ class Webserver : public TransportInterface {
     // means no reboot pending.
     enum class SdRetry { Idle, Queued, Mounting, Mounted, Failed, Busy };
     std::atomic<SdRetry> sdRetry_{SdRetry::Idle};
+    SdSetup sdSetup_;
+    AsyncWebServerRequest* sdSetupUpload_ = nullptr;
+    NtfyNotifier ntfy_;
     volatile uint32_t _rebootRequestedMs = 0;
     volatile bool _pendingLcdClear = false;
 
@@ -189,6 +194,14 @@ class Webserver : public TransportInterface {
     AsyncWebServerRequest* eventUploadRequest_ = nullptr;
     std::shared_ptr<EventDirector::Lease> eventUploadLease_;
     size_t eventUploadBytes_ = 0;
+
+    // Saved Event templates on the SD card (/api/event-templates). A save is
+    // written to TEMPLATE_UPLOAD as it arrives, then swapped in once complete.
+    int checkTemplateWrite(AsyncWebServerRequest* request, String& path, const char*& error);
+    AsyncWebServerRequest* templateUploadRequest_ = nullptr;
+    String templateUploadPath_;
+    size_t templateUploadBytes_ = 0;
+    bool templateUploadOk_ = false;
 
     // C5 firmware image (/api/c5/firmware), for C5Link::requestUpdate().
     struct C5Image {

@@ -214,9 +214,9 @@ const EventDirectorUI = (() => {
     const s = current.doc.schedule;
     return `<section class="ev-director-card"><h3>Race workflow</h3><p class="c5p-hint">Saved with this event and shared by every connected device. Display presets do not change these rules.</p>
       <label class="c5p-check"><input type="checkbox" data-f="requireReview"${s.requireReview ? " checked" : ""}${current.running ? " disabled" : ""}> Require result confirmation before another race</label>
-      <label class="c5p-check"><input type="checkbox" data-f="auto"${s.auto ? " checked" : ""}${current.running ? " disabled" : ""}> Load the next heat automatically after results${s.requireReview ? " are confirmed" : " are saved"}</label>
+      ${s.requireReview ? `<label class="c5p-check"><input type="checkbox" data-f="auto"${s.auto ? " checked" : ""}${current.running ? " disabled" : ""}> Load the next heat when results are confirmed</label>` : ""}
       <label class="c5p-check"><input type="checkbox" data-f="autoChannels"${s.autoChannels !== false ? " checked" : ""}${current.running ? " disabled" : ""}> Assign channels automatically when building groups</label>
-      <p class="c5p-hint">The next race always needs an explicit Start. Existing events keep their current workflow until you change it.</p></section>`;
+      <p class="c5p-hint">After a race the Race tab keeps that heat's pilots and times until you press Next Heat. The next race always needs an explicit Start.</p></section>`;
   }
 
   function renderSetup() {

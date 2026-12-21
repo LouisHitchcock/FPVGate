@@ -11,16 +11,15 @@ slots, calibration and format before starting, then freezes the pilot mapping,
 names, rules, event/group labels and scheduled step for that race.
 
 Completion saves history first, appends one Event result, advances the schedule
-position and, with automatic progression enabled, loads the next group. It
-does **not** automatically start another race. Rotate and each-group-repeat
-blocks are supported. At schedule end, or if the next heat is invalid, the
-active heat is cleared without discarding the completed result. With automatic
-progression off, the current heat remains loaded; explicitly load the desired
-next heat. An ad-hoc group with no scheduled step does not advance the schedule.
+position and unloads the completed scheduled heat. The Race tab keeps the
+finished pilots and times until the director loads the next heat. **Next Heat**
+or **Confirm & Next Heat** clears the previous times when preparing the new
+group. Start remains a separate action. Rotate and each-group-repeat blocks
+are supported. An ad-hoc group with no scheduled step leaves the schedule
+position alone.
 
 The browser can be closed throughout the race and completion. Reopening it
-refreshes Event results and the new live configuration, while the finished
-race display keeps its original roster. Speech, seeding and editing still need
+refreshes Event results and shows the finished heat with its original roster. Speech, seeding and editing still need
 a page. Conventional receiver race completion is unchanged.
 
 ## Persistence and concurrency
@@ -81,9 +80,10 @@ Before release, on each applicable shipping board:
 1. Back up history/Event data and flash matching app/filesystem.
 2. Load two different pilot groups. Close every page, finish the first heat,
    reopen and verify one history record, one correctly mapped Event result,
-   the next group's channels and unchanged finished-race identities.
-3. Repeat using heat timeout with a DNS pilot, manual Stop, automatic
-   progression disabled, schedule exhaustion and an invalid next heat.
+   and the finished group's pilots and times. Press Next Heat, then verify
+   the new group's channels and an empty lap table.
+3. Repeat using heat timeout with a DNS pilot, manual Stop, required result
+   review, schedule exhaustion and an invalid next heat.
 4. Test two tabs: stale edits must fail visibly without removing results.
 5. Safely induce storage-write failure; confirm Start/Clear block and Stop
    retry records once. Test controlled reboot after history save, after Event

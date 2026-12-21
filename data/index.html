@@ -1259,6 +1259,20 @@
                 <input type="password" id="pwd" maxlength="32" placeholder="Enter WiFi password" data-i18n-placeholder="settings.wifi.placeholder_pwd" />
               </div>
 
+              <section id="ntfySection">
+                <h3 data-i18n="settings.ntfy.title">Phone notifications (ntfy.sh)</h3>
+                <p data-i18n="settings.ntfy.description">Subscribe to the same topic in the ntfy app. When the gate joins Wi-Fi, tap the notification to open the gate. Choose a long, hard-to-guess topic because unprotected ntfy.sh topics are public.</p>
+                <div class="config-item">
+                  <label for="ntfyTopic" data-i18n="settings.ntfy.topic">ntfy topic</label>
+                  <div class="cfg-inline-field">
+                    <input type="text" id="ntfyTopic" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                    <button type="button" id="ntfySave" onclick="saveNtfyTopic()" data-i18n="settings.ntfy.save">Save topic</button>
+                  </div>
+                </div>
+                <p data-i18n="settings.ntfy.hint">Use letters, digits, underscores or hyphens. Save a blank topic to turn notifications off.</p>
+                <p id="ntfyStatus" role="status"></p>
+              </section>
+
               <h3 data-i18n="settings.wifi.region_title">Wi-Fi Region</h3>
               <div class="config-item">
                 <label for="wifiRegion" data-i18n="settings.wifi.region">Region</label>
@@ -1873,6 +1887,18 @@
                 <label data-i18n="settings.firmware.first_install">First install or recovery:</label>
                 <a href="https://fpvgate.xyz/flasher" target="_blank" class="update-link" data-i18n="settings.firmware.open_page">Open Web Flasher</a>
               </div>
+
+              <section id="sdSetupSection" hidden>
+                <h3 data-i18n="settings.sd_setup.title">SD card setup</h3>
+                <div class="ota-panel">
+                  <p class="ota-hint" data-i18n="settings.sd_setup.description">Your browser downloads the official voice packs and sends them to the gate. Keep this page open during the transfer. Use a FAT32 card with 96 MB free. Existing files are kept.</p>
+                  <div class="ota-actions">
+                    <button type="button" id="sdSetupButton" onclick="startSdSetup()" disabled data-i18n="settings.sd_setup.install">Set up SD card</button>
+                    <progress id="sdSetupProgress" value="0" max="100" hidden aria-label="SD card setup progress" data-i18n-aria-label="settings.sd_setup.progress"></progress>
+                  </div>
+                  <div id="sdSetupStatus" class="ota-progress-text" role="status"></div>
+                </div>
+              </section>
 
               <!-- The C5 receiver has its own firmware and versions
                    (FPVGateC5MK). The gate sends it over the link, so it is

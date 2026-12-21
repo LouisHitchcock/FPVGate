@@ -67,6 +67,34 @@ const SettingsUI = (() => {
     page.append(box);
     return box;
   }
+  function addCollapsible(page, title, key, nodes, { subtitle = '', open = false, id = '', hidden = false, i18nKey = '' } = {}) {
+    const details = element('details', 'cfg-group cfg-disclosure');
+    if (id) details.id = id;
+    if (open) details.open = true;
+    if (hidden) details.hidden = true;
+    const summary = element('summary', 'cfg-disclosure-head');
+    const heading = element('span', 'cfg-disclosure-title');
+    if (i18nKey) {
+      heading.dataset.i18n = i18nKey;
+      const translated = typeof i18n !== 'undefined' ? i18n.t(i18nKey) : i18nKey;
+      heading.textContent = translated === i18nKey ? title : translated;
+    } else {
+      text(heading, key, title);
+    }
+    heading.id = 'cfg-group-' + key;
+    summary.append(heading);
+    if (subtitle) {
+      const sub = element('span', 'cfg-disclosure-sub');
+      sub.textContent = subtitle;
+      summary.append(sub);
+    }
+    summary.append(element('span', 'cfg-disclosure-chev'));
+    const body = element('div', 'cfg-disclosure-body');
+    body.append(...nodes);
+    details.append(summary, body);
+    page.append(details);
+    return details;
+  }
   function enhanceRows(root) {
     root.querySelectorAll('.config-item').forEach(node => node.classList.add('cfg-row'));
     root.querySelectorAll('input[type="checkbox"]').forEach(input => {
@@ -1091,13 +1119,19 @@ const SettingsUI = (() => {
     add(pages.tracks,'Track distance','tracks',contents(source.tracks));
     add(pages.system,'Receiver & signal filtering','receiver',block(source.system,'settings.system.receiver_radio'));
     add(pages.system,'Battery monitoring','battery',block(source.system,'settings.system.battery'));
-    add(pages.wifi,'Wi-Fi network','wifi',block(source.wifi,'settings.wifi.title'));
+    const ntfy = $('ntfySection');
+    const ntfyNodes = ntfy ? (stripInnerHeading(ntfy), ntfy.remove(), [...ntfy.children]) : [];
+    add(pages.wifi,'Wi-Fi network','wifi',block(source.wifi,'settings.wifi.title')).append(...[wifiActions,wifiNote].filter(Boolean));
     add(pages.wifi,'Wi-Fi Region','wifiRegion',block(source.wifi,'settings.wifi.region_title'));
-    add(pages.wifi,'Wi-Fi Performance','performance',block(source.wifi,'settings.wifi.performance')).append(...[wifiActions,wifiNote].filter(Boolean));
-    add(pages.wifi,'Gate identity','gateIdentity',block(source.wifi,'settings.eth.identity_title'));
-    const ethGroup=add(pages.wifi,'Ethernet (Wired LAN)','ethernet',block(source.wifi,'settings.eth.title'));ethGroup.dataset.cfgGroup='ethernet';if(window.fpvgateHasEthernet===false)ethGroup.hidden=true;
-    add(pages.wifi,'Linked timers','sync',block(source.wifi,'settings.sync.title'));
-    add(pages.wifi,'LED controllers','ledControllers',contents(source.webhooks));
+    add(pages.wifi,'Wi-Fi Performance','performance',block(source.wifi,'settings.wifi.performance'));
+    addCollapsible(pages.wifi,'Gate identity','gateIdentity',block(source.wifi,'settings.eth.identity_title'),{subtitle:'Optional'});
+    addCollapsible(pages.wifi,'Linked timers','sync',block(source.wifi,'settings.sync.title'),{subtitle:'Optional'});
+    addCollapsible(pages.wifi,'LED controllers','ledControllers',contents(source.webhooks),{subtitle:'Optional'});
+    if (ntfy) {
+      const ntfyCard = addCollapsible(pages.wifi,'Phone notifications (ntfy.sh)','ntfy',ntfyNodes,{subtitle:'Optional',id:'ntfySection',i18nKey:'settings.ntfy.title'});
+      ntfyCard.addEventListener('toggle', () => { if (ntfyCard.open && typeof loadNtfySettings === 'function') loadNtfySettings(); });
+    }
+    const ethGroup=addCollapsible(pages.wifi,'Ethernet (Wired LAN)','ethernet',block(source.wifi,'settings.eth.title'),{subtitle:'Optional'});ethGroup.dataset.cfgGroup='ethernet';if(window.fpvgateHasEthernet===false)ethGroup.hidden=true;
     add(pages.elrs,'Radio control (ELRS)','elrs',contents(source.elrs));
     const ledNodes=[...source.led.children];const externalHeading=ledNodes.find(n=>n.tagName==='H3');
     const deviceNodes=[];for(const node of ledNodes){if(node===externalHeading)break;if(node.tagName!=='H2')deviceNodes.push(node);}

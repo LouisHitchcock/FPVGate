@@ -86,24 +86,36 @@ int main() {
         f.finish();
         auto doc = f.json();
         assert(doc["races"].size() == 1 && doc["schedule"]["pos"] == 1);
-        assert(doc["active"]["groupId"] == 11 && doc["active"]["step"] == 1);
+        // The finished heat is unloaded but its pilots stay in the slots until
+        // the director presses Next Heat.
+        assert(doc["active"].isNull());
         assert(doc["races"][0]["results"][0]["pilotId"] == 1);
         assert(doc["races"][0]["results"][0]["laps"].size() == 2);
         assert(doc["races"][0]["format"]["win"] == "first_to");
         assert(doc["extension"]["values"].size() == 2);
-        assert(f.config.frequencies[0] == 5695 && f.config.frequencies[1] == 5769);
-        assert(f.config.frequencies[2] == 0 && f.config.raceMask == 3);
+        assert(f.config.frequencies[0] == 5658 && f.config.raceMask == 1);
         assert(!f.control.status().eventFailed && f.control.status().eventManaged);
         assert(!f.storage.exists("/event-session.json"));
         assert(historyWrites == 1 && savedRaces[&f.history][0].tag == "Club");
         f.control.requestStop(); f.control.update();
         assert(f.json()["races"].size() == 1 && historyWrites == 1);
+        // Next Heat: the browser saves the event with heat 2 loaded.
+        doc = f.json();
+        JsonObject active = doc["active"].to<JsonObject>();
+        active["groupId"] = 11; active["step"] = 1;
+        JsonArray seats = active["seats"].to<JsonArray>();
+        seats.add(2); seats.add(3);
+        for (int i = 2; i < 8; ++i) seats.add(nullptr);
+        std::string next; serializeJson(doc, next); f.put(EventDirector::PATH, next);
         // A second race binds the newly loaded pilots, not the old slot owner.
-        f.start(); f.pass(0, 1000); f.pass(1, 1000); f.pass(0); f.pass(1);
+        f.start();
+        assert(f.config.frequencies[0] == 5695 && f.config.frequencies[1] == 5769);
+        assert(f.config.frequencies[2] == 0 && f.config.raceMask == 3);
+        f.pass(0, 1000); f.pass(1, 1000); f.pass(0); f.pass(1);
         doc = f.json();
         assert(doc["races"].size() == 2 && doc["schedule"]["pos"] == 2);
         assert(doc["races"][1]["results"][0]["pilotId"] == 2);
-        assert(doc["active"]["groupId"] == 10);
+        assert(doc["active"].isNull());
     }
     {
         Fixture f; f.start(); f.storage.failReplace = true; f.finish();
@@ -122,7 +134,7 @@ int main() {
         EventDirector rebooted; rebooted.begin(&f.config, &f.storage, &f.history);
         g_nowUs += 2000000; rebooted.update();
         assert(f.json()["races"].size() == 1 && historyWrites == 1);
-        assert(f.config.frequencies[0] == 5695);
+        assert(f.config.frequencies[0] == 5658 && f.json()["active"].isNull());
         assert(!f.storage.exists("/event-session.json"));
     }
     {
@@ -157,7 +169,7 @@ int main() {
         auto doc = f.json(); doc["schedule"]["auto"] = false;
         std::string text; serializeJson(doc, text); f.put(EventDirector::PATH, text);
         f.start(); f.finish();
-        doc = f.json(); assert(doc["active"]["groupId"] == 10 && doc["schedule"]["pos"] == 1);
+        doc = f.json(); assert(doc["active"].isNull() && doc["schedule"]["pos"] == 1);
         assert(f.config.frequencies[0] == 5658);
     }
     {
@@ -202,8 +214,8 @@ int main() {
         Fixture f; auto doc = f.json();
         doc["schedule"]["blocks"][0]["kind"] = "each";
         std::string text; serializeJson(doc, text); f.put(EventDirector::PATH, text);
-        f.start(); f.finish(); assert(f.json()["active"]["groupId"] == 10);
-        f.start(); f.finish(); assert(f.json()["active"]["groupId"] == 11);
+        f.start(); f.finish();
+        assert(f.json()["active"].isNull() && f.json()["schedule"]["pos"] == 1);
     }
     {
         Fixture f; auto doc = f.json(); doc["pilots"][1]["freq"] = 9999;
@@ -253,7 +265,7 @@ int main() {
         f.start(); f.finish();
         doc = f.json();
         assert(doc["schedule"]["reviewRaceId"] == doc["races"][0]["id"]);
-        assert(doc["active"]["groupId"] == 10 && doc["schedule"]["pos"] == 1);
+        assert(doc["active"].isNull() && doc["schedule"]["pos"] == 1);
         assert(f.config.frequencies[0] == 5658); // not advanced before review
         assert(f.control.requestStart()); f.control.update();
         assert(!f.control.status().running && f.timer.starts == 1);
@@ -272,7 +284,7 @@ int main() {
         Fixture f; auto doc = f.json(); doc["schedule"]["skipped"].to<JsonArray>().add(1);
         std::string text; serializeJson(doc, text); f.put(EventDirector::PATH, text);
         f.start(); f.finish();
-        assert(f.json()["schedule"]["pos"] == 2 && f.json()["active"]["step"] == 2);
+        assert(f.json()["schedule"]["pos"] == 2 && f.json()["active"].isNull());
         assert(f.json()["races"].size() == 1); // no invented result for skipped heat
     }
     std::cout << "PASS: browser-free Event results/progression, result review, skipped heats, frozen identities/formats, streaming history, revisions, retry and reboot recovery\n";

@@ -889,6 +889,38 @@
       "obs_step3": "3. In OBS, add a Browser Source and paste the URL",
       "obs_step4": "4. Set width to 1920 and height to 1080 (or 1080x1440 for vertical)"
     },
+    "ntfy": {
+      "title": "Phone notifications (ntfy.sh)",
+      "description": "Subscribe to the same topic in the ntfy app. When the gate joins Wi-Fi, tap the notification to open the gate. Choose a long, hard-to-guess topic because unprotected ntfy.sh topics are public.",
+      "topic": "ntfy topic",
+      "save": "Save topic",
+      "hint": "Use letters, digits, underscores or hyphens. Save a blank topic to turn notifications off.",
+      "disabled": "Notifications are off.",
+      "waiting": "Waiting for a Wi-Fi connection or an idle gate.",
+      "sending": "Sending the gate's address…",
+      "sent": "ntfy.sh accepted the notification.",
+      "failed": "Could not send the notification. Check the gate's internet connection and the topic.",
+      "failed_http": "ntfy.sh returned HTTP {status}. Check the topic and try reconnecting to Wi-Fi.",
+      "invalid": "Use up to 64 letters, digits, underscores or hyphens.",
+      "save_failed": "Could not save the ntfy topic."
+    },
+    "sd_setup": {
+      "title": "SD card setup",
+      "description": "Your browser downloads the official voice packs and sends them to the gate. Keep this page open during the transfer. Use a FAT32 card with 96 MB free. Existing files are kept.",
+      "install": "Set up SD card",
+      "progress": "SD card setup progress",
+      "mount": "Insert a FAT32 SD card and use Retry SD mount in Diagnostics.",
+      "busy": "SD card setup is in progress.",
+      "firmware_busy": "Wait for the firmware update to finish.",
+      "downloading": "Downloading the voice archive from the flashing API…",
+      "download_failed": "The flashing API could not provide the archive (HTTP {status}).",
+      "bad_archive": "The flashing API returned an archive of the wrong size.",
+      "uploading": "Sending the voice archive to the gate… {percent}%",
+      "installing": "Installing missing files… {percent}%",
+      "complete": "SD card setup complete. The voice packs are ready to use.",
+      "failed": "SD card setup failed. {error}",
+      "disconnected": "Could not reach the gate. Setup continues on the gate if it already started."
+    },
     "c5fw": {
       "title": "C5 Receiver Firmware",
       "install": "Update C5",

@@ -770,3 +770,27 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .gl-toast.on{opacity:1;transform:translate(-50%,0)}
 #settingsModal .gl-toast.bad{background:var(--rf-bad);color:#fff}
 @media(max-width:580px){#settingsModal .gl-chips{grid-template-columns:repeat(2,minmax(0,1fr))}#settingsModal .gl-light{grid-template-columns:1fr}#settingsModal .gl-dev-head{flex-wrap:wrap}#settingsModal .gl-add input{min-width:0;width:100%;flex-basis:100%}}
+
+/* Connections / Wi-Fi spacious layout & collapsible optional sections */
+#settingsModal #settings-wifi .cfg-group{margin-top:20px}
+#settingsModal #settings-wifi .cfg-group:first-of-type{margin-top:4px}
+#settingsModal #settings-wifi .cfg-row:not([style*="display: none"]):not([style*="display:none"]):not([hidden]){padding:10px 0!important;gap:8px 24px}
+#settingsModal #settings-wifi .cfg-group>p,#settingsModal #settings-wifi .cfg-disclosure-body>p{margin:10px 0 0;font-size:13px;line-height:1.55;color:var(--cfg-muted)}
+#settingsModal #settings-wifi .cfg-group>p:first-child,#settingsModal #settings-wifi .cfg-disclosure-body>p:first-child{margin-top:4px}
+#settingsModal #settings-wifi #wifiRegionPower,#settingsModal #settings-wifi #wifiHint,#settingsModal #settings-wifi #ntfyStatus{color:var(--cfg-body)}
+#settingsModal #settings-wifi #wifiRegionPower:empty,#settingsModal #settings-wifi #wifiHint:empty,#settingsModal #settings-wifi #ntfyStatus:empty{display:none}
+#settingsModal .cfg-inline-field{display:flex;align-items:center;gap:8px;min-width:0;width:100%}
+#settingsModal .cfg-inline-field input{flex:1;min-width:0}
+#settingsModal .cfg-inline-field button{flex:none;white-space:nowrap;margin:0}
+#settingsModal .cfg-disclosure{border:1px solid color-mix(in srgb,var(--cfg-strong) 10%,transparent);border-radius:10px;background:color-mix(in srgb,var(--cfg-side) 48%,transparent);overflow:hidden;margin-top:12px!important}
+#settingsModal .cfg-disclosure+.cfg-disclosure{margin-top:10px!important}
+#settingsModal .cfg-disclosure-head{display:flex;align-items:center;gap:10px;padding:13px 16px;cursor:pointer;list-style:none;user-select:none}
+#settingsModal .cfg-disclosure-head::-webkit-details-marker{display:none}
+#settingsModal .cfg-disclosure-head:hover{background:color-mix(in srgb,var(--cfg-strong) 4%,transparent)}
+#settingsModal .cfg-disclosure-title{font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--cfg-accent)}
+#settingsModal .cfg-disclosure-sub{margin-left:auto;font-size:12px;color:var(--cfg-muted);font-weight:400}
+#settingsModal .cfg-disclosure-chev{width:8px;height:8px;border-right:2px solid var(--cfg-muted);border-bottom:2px solid var(--cfg-muted);transform:rotate(-45deg);transition:transform .16s ease;flex:none;margin-left:4px}
+#settingsModal .cfg-disclosure[open] .cfg-disclosure-chev{transform:rotate(45deg)}
+#settingsModal .cfg-disclosure-body{padding:6px 16px 16px;border-top:1px solid color-mix(in srgb,var(--cfg-strong) 8%,transparent)}
+#settingsModal .cfg-disclosure-body>div[style*="margin-left: 170px"],#settingsModal .cfg-disclosure-body .cfg-help{margin:-2px 0 8px!important;padding:0;color:var(--cfg-muted)!important;font-size:12px!important}
+@media(max-width:580px){#settingsModal .cfg-inline-field{flex-wrap:wrap}#settingsModal .cfg-inline-field button{width:100%}#settingsModal .cfg-disclosure-head{padding:12px 14px}#settingsModal .cfg-disclosure-body{padding:6px 14px 14px}}

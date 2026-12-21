@@ -38,6 +38,16 @@ the schedule dashboard with fewer prompts. Changing an individual preference
 selects Custom. Reset to preset restores the selected preset, or Guided when
 Custom is selected. Preferences apply only to this browser.
 
+In the Node Editor library, **Export event** downloads a JSON file with the
+roster, race plan and recorded Event results. **Import event** replaces the
+current event. Use Race History to transfer standalone race records.
+
+Under **Custom templates**, save the current plan to the gate's SD card or
+export it as a template JSON file. Templates carry formats, groups, heat order
+and node layout. When you load a saved template or import a file, the existing
+roster stays and the plan becomes a draft. Press **Apply** to save the event.
+Template files work without an SD card.
+
 Layout can be Auto, Schedule dashboard, One race at a time, or Full page
 (original layout). Full page restores the single editor with grouping/channel
 controls at the top, heats/groups/standings on the left, pilots on the right
@@ -62,20 +72,19 @@ requires an explicit reload so another director's edits are not overwritten.
 The Race workflow controls on Pilots & setup are saved in the Event document:
 
 - `schedule.requireReview`: require acknowledgement of each saved race.
-- `schedule.auto`: prepare the next race after saving, or after confirmation
-  when review is required. This never starts a race automatically.
+- `schedule.auto`: prepare the next heat when a result is confirmed from the
+  Event tab. Start remains a separate action.
 - `schedule.autoChannels`: assign channels when generating groups. Turning
   it off keeps the pilots' channels for manual review.
 
 New events enable automatic channel assignment and leave review off, so the
-Race tab's Next Heat moves straight on to the next group (for example A, B,
-A, B). Existing events retain their previous progression behavior until
-explicitly changed. Browser
-display presets never rewrite shared workflow settings.
+Race tab's **Next Heat** loads the next group and clears the previous times.
+Until then, the Race tab keeps the finished heat's pilots and times. Browser
+display presets leave shared workflow settings in place.
 
 With review enabled, the gate saves the race, records its result, advances
-the schedule position and stores `schedule.reviewRaceId`. It holds the loaded
-group and refuses another Start until confirmation clears that marker. The
+the schedule position and stores `schedule.reviewRaceId`. The gate refuses
+another Start until confirmation clears that marker. The
 marker survives reopening the browser and rebooting the gate. It also applies
 to races loaded outside the schedule. Compatible gate firmware is required
 for this protection when browsers are closed.

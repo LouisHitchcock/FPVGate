@@ -308,22 +308,6 @@ void applyHeat(Config& config, JsonDocument& meta, JsonObject active) {
     }
 }
 
-// Find one scheduled step without allocating an expanded heat-order array.
-uint32_t scheduledGroup(JsonDocument& meta, uint32_t wanted) {
-    uint32_t pos = 0;
-    for (JsonObject block : meta["schedule"]["blocks"].as<JsonArray>()) {
-        const int times = std::max(1, std::min(50, block["times"] | 1));
-        JsonArray ids = block["groupIds"];
-        if (ids.isNull()) continue;
-        if (strcmp(block["kind"] | "rotate", "each") == 0) {
-            for (JsonVariant id : ids) if (!find(meta["groups"], id.as<uint32_t>()).isNull())
-                for (int n = 0; n < times; ++n) if (pos++ == wanted) return id.as<uint32_t>();
-        } else for (int n = 0; n < times; ++n)
-            for (JsonVariant id : ids) if (!find(meta["groups"], id.as<uint32_t>()).isNull() && pos++ == wanted) return id.as<uint32_t>();
-    }
-    return 0;
-}
-
 bool journal(Storage& storage, JsonDocument& snapshot) {
     std::string text; serializeJson(snapshot, text);
     return text.size() <= 8192 && storage.writeBinaryFile(SESSION_TMP,
@@ -459,18 +443,11 @@ bool EventDirector::finish(const RaceSession& race) {
                 }
             } while (skipped);
             event.meta["schedule"]["pos"] = next;
-            if ((event.meta["schedule"]["auto"] | true) && !(event.meta["schedule"]["reviewRaceId"] | 0u)) {
-                const uint32_t groupId = scheduledGroup(event.meta, next);
-                if (groupId) {
-                    JsonObject group = find(event.meta["groups"], groupId);
-                    JsonObject active = event.meta["active"].to<JsonObject>();
-                    active["groupId"] = groupId; active["step"] = next;
-                    JsonArray seats = active["seats"].to<JsonArray>();
-                    for (JsonVariant pid : group["pilotIds"].as<JsonArray>()) { if (seats.size() == 8) break; seats.add(pid); }
-                    // Save the completed result even if the next heat is invalid.
-                    if (!validHeat(event.meta, active)) event.meta["active"] = nullptr;
-                } else event.meta["active"] = nullptr; // Schedule exhausted: do not replay the last heat.
-            }
+            // The next group is loaded only when the director presses Next Heat
+            // (or confirms the results), so the Race tab keeps the finished
+            // heat's pilots beside its times. Unloading it means a remote start
+            // can't record the same heat twice.
+            event.meta["active"] = nullptr;
         }
         event.meta["gateRevision"] = revision + 1;
         if (result.overflowed() || !event.write(result.as<JsonVariantConst>())) return fail("Event result write failed; retry Stop");

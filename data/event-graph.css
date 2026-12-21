@@ -111,6 +111,11 @@
   border-color: color-mix(in srgb, var(--ng-accent) 50%, transparent);
 }
 .ng-hint { color: var(--ng-dim); font-size: 12px; line-height: 1.45; margin-top: 8px; }
+.ng-saved-tpls { grid-column: 1 / -1; }
+.ng-saved-tpls .ng-hint { margin: 2px 2px 4px; }
+.ng-saved-tpl { display: flex; gap: 4px; align-items: stretch; }
+.ng-library .ng-saved-tpl button.ng-lib-tpl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ng-library .ng-saved-tpl button.ng-saved-del { flex: none; width: auto; text-align: center; padding: 5px 8px; }
 
 .ng-view {
   position: relative; overflow: hidden; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
