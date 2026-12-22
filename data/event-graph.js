@@ -54,8 +54,8 @@ const SEED_METHODS = {
 };
 const FORMAT_PRESETS = {
   qual:     { name: "Qualifier · 2m", maxLaps: 0, timeLimitS: 120, minLapS: 3, countdown: 0, win: "fastest_consecutive" },
-  race:     { name: "Race · 3 laps",  maxLaps: 3, timeLimitS: 0,   minLapS: 3, countdown: 1, win: "first_to" },
-  finals:   { name: "Finals · 5 laps", maxLaps: 5, timeLimitS: 0,  minLapS: 3, countdown: 1, win: "first_to" },
+  race:     { name: "Race · 3 laps",  maxLaps: 3, timeLimitS: 0,   minLapS: 3, countdown: 0, win: "first_to" },
+  finals:   { name: "Finals · 5 laps", maxLaps: 5, timeLimitS: 0,  minLapS: 3, countdown: 0, win: "first_to" },
   practice: { name: "Practice · 2m",  maxLaps: 0, timeLimitS: 120, minLapS: 3, countdown: 0, win: "fastest_lap" },
 };
 const STAGES = {
@@ -202,7 +202,7 @@ export function mountEventGraph(root, api) {
       <span class="ng-badge" aria-live="polite"></span>
       <span class="ng-spacer"></span>
       ${button("out", "−", ' class="ng-tb-zoom" aria-label="Zoom out"')}${button("in", "+", ' class="ng-tb-zoom" aria-label="Zoom in"')}
-      ${button("fit", "Fit")}${button("arrange", "Tidy")}
+      ${button("fit", "Fit")}${button("arrange", "Tidy")}${button("clear-plan", "Clear nodes", ' title="Remove every node except the pilot roster"')}
       ${button("inspector", "Inspector", ' aria-controls="ngInspector"')}
       ${button("reload", "Reload")}${button("apply", "Apply", ' class="ng-primary"')}
     </div>
@@ -249,7 +249,7 @@ export function mountEventGraph(root, api) {
       <aside class="ng-inspector" id="ngInspector" aria-label="Inspector"></aside>
     </div>
     <div class="ng-foot">
-      <div class="ng-preview-head"><h3>Schedule preview</h3><span class="ng-count"></span><span class="ng-live-now" aria-live="polite"></span></div>
+      <div class="ng-preview-head"><h3>Schedule preview</h3><span class="ng-count"></span><span class="ng-live-now" aria-live="polite"></span><span class="ng-preview-acts"></span></div>
       <div class="ng-preview" aria-live="polite"></div>
       <p class="ng-status" role="status"></p>
     </div>
@@ -831,7 +831,7 @@ export function mountEventGraph(root, api) {
       const lim = f.maxLaps ? `${esc(f.maxLaps)} laps` : "No lap limit";
       const tm = f.timeLimitS ? ` · ${Math.round(f.timeLimitS / 60)} min` : "";
       const winText = WIN_SHORT[f.win] || WIN_SHORT.first_to;
-      const startText = f.countdown === 0 ? " · Staggered" : "";
+      const startText = f.countdown === 1 ? " · 10 s countdown" : "";
       html += card("format-" + f.id, layout, "FORMAT", f.name,
         `<p>${lim}${tm}</p><p class="ng-meta">${esc(winText)}${startText}</p>`, { mark: marks.get("format-" + f.id) });
     }
@@ -1048,7 +1048,7 @@ export function mountEventGraph(root, api) {
         <p class="ng-state ng-${state}">${STATE[state]}</p>
         <p>${esc(g?.name)} · ${esc(format(g?.formatId)?.name || "")}</p>
         <ol class="ng-seats">${(g?.pilotIds || []).map(pid => `<li>${esc(pilot(pid)?.name)} <small>${esc(api.channelName?.(g.overrides?.[pid] || pilot(pid)?.freq) || "")}</small></li>`).join("")}</ol>
-        <div class="ng-acts">${button("prepare", "Prepare heat", prepareBlocked(s) ? " disabled" : "")}<button type="button" data-pick="group-${gid}">Follow group</button></div>
+        <div class="ng-acts">${button("prepare", "Prepare heat", prepareBlocked(s) ? " disabled" : "")}${button("rerun-from", "Re-run from here", ` data-step="${s}"${rerunBlocked() ? " disabled" : ""}`)}<button type="button" data-pick="group-${gid}">Follow group</button></div>
         ${why ? `<p class="ng-hint">${why}</p>` : ""}
         <p class="ng-hint">Preparing loads this group into the timer slots. Start the race from the Race tab.</p>
         <h4>Results</h4><div class="ng-results">${race ? api.resultsTable(race) : "<p>No recorded result yet.</p>"}</div>`;
@@ -1133,7 +1133,7 @@ export function mountEventGraph(root, api) {
         </div>
         ${field("Name", `<input data-ng-field="name" maxlength="30" value="${esc(f.name)}">`) }
         ${field("Win condition", `<select data-ng-field="win">${Object.entries(WIN_MODES).map(([k, v]) => `<option value="${k}"${(f.win || "first_to") === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`) }
-        ${field("Start mode", `<select data-ng-field="countdown"><option value="1"${f.countdown !== 0 ? " selected" : ""}>Heads-up countdown</option><option value="0"${f.countdown === 0 ? " selected" : ""}>Staggered start</option></select>`) }
+        ${field("Start mode", `<select data-ng-field="countdown"><option value="0"${f.countdown === 0 ? " selected" : ""}>Less than 5</option><option value="1"${f.countdown !== 0 ? " selected" : ""}>10 s countdown</option></select>`) }
         ${field("Lap limit (0 = unlimited)", `<input type="number" min="0" max="63" data-ng-field="maxLaps" value="${esc(f.maxLaps)}">`) }
         ${field("Time limit (s, 0 = none)", `<input type="number" min="0" max="1800" step="30" data-ng-field="timeLimitS" value="${esc(f.timeLimitS || 0)}">`) }
         ${field("Finish lap grace (s, 0 = stop at the horn)", `<input type="number" min="0" max="120" step="5" data-ng-field="finishGraceS" value="${esc(f.finishGraceS ?? 30)}">`) }
@@ -1245,6 +1245,13 @@ export function mountEventGraph(root, api) {
       const arrow = i + 1 < visible.length ? `<span class="ng-arrow${nextIdx != null && i < nextIdx ? " ng-arrow-done" : ""}" aria-hidden="true">→</span>` : "";
       return chip + arrow;
     }).join("") || "<p>No heats yet. Wire groups into a stage or pick a template from the library.</p>";
+    const acts = find(".ng-preview-acts");
+    if (acts) {
+      const picked = selected === "heat" && s != null && s < seq.length;
+      acts.innerHTML = !seq.length ? "" : picked
+        ? `<span>Heat ${s + 1} · ${esc(group(seq[s])?.name || "?")}</span>${button("rerun-from", "Re-run from here", ` data-step="${s}"${rerunBlocked() ? ` disabled title="${esc(rerunBlocked())}"` : ""}`)}`
+        : `<span class="ng-hint">Pick a heat to prepare it or re-run from it.</span>`;
+    }
     if (nextIdx != null && nextIdx !== lastLiveStep) {
       lastLiveStep = nextIdx;
       const currChip = previewEl.querySelector(".ng-chip.ng-current");
@@ -1425,7 +1432,7 @@ export function mountEventGraph(root, api) {
       draft.groups.push({ id, name: "Group " + String.fromCharCode(65 + draft.groups.length % 26), pilotIds: [], formatId: draft.formats[0]?.id, overrides: {} });
       key = "group-" + id;
     } else if (kind === "format") {
-      draft.formats.push({ ...(draft.formats[0] || { win: "first_to", countdown: 1, minLapS: 3, timeLimitS: 0 }), id, name: "New format", maxLaps: 3 });
+      draft.formats.push({ ...(draft.formats[0] || { win: "first_to", countdown: 0, minLapS: 3, timeLimitS: 0 }), id, name: "New format", maxLaps: 3 });
       key = "format-" + id;
     } else if (kind === "seeder") {
       const flow = ensureFlow();
@@ -1570,6 +1577,39 @@ export function mountEventGraph(root, api) {
     renderSavedTemplates();
   }
 
+  // Re-run adds heats to the gate's event straight away, so it waits for a
+  // draft to be applied or discarded first.
+  const rerunBlocked = () => api.running ? "A race is running." : dirty() ? "Apply or discard the draft first." : stale() ? "Reload the event first." : "";
+
+  // Replacing the plan of an event that has raced, skipped or loaded heats
+  // would leave those heats pointing at groups that are gone, so the event is
+  // restarted first. Resolves true when the plan may be replaced.
+  async function readyForNewPlan(question, ask) {
+    const used = draft.races.length || draft.active || draft.schedule.skipped?.length;
+    if (!used) return !ask || confirm(`${question} The pilots stay, and you can undo this.`);
+    if (api.running) { message = "Stop the race before replacing the plan."; return false; }
+    if (!api.restart || !confirm(`${question} This event has results or a loaded heat, so it is restarted first: its results are cleared and the schedule goes back to Heat 1. Race History keeps every saved race, and the pilots stay.`)) return false;
+    pending = true; message = "Restarting the event…"; refresh();
+    const error = await api.restart();
+    pending = false;
+    if (error) { message = error; return false; }
+    reset(null, true);
+    return canEdit();
+  }
+
+  // Everything but the pilot roster. One format stays so new groups have rules.
+  function clearPlan() {
+    draft.groups = [];
+    draft.formats = draft.formats.slice(0, 1);
+    if (!draft.formats.length) draft.formats.push({ id: draft.nextId++, ...FORMAT_PRESETS.race });
+    draft.schedule.blocks = [];
+    draft.graphFlow = { seeders: [], cutlines: [], stages: {} };
+    draft.graphLayout = {};
+    selected = "schedule";
+    message = "Cleared the plan. Apply to save it to the gate.";
+    requestAnimationFrame(() => fit(true));
+  }
+
   // Replace the plan with a template; the pilots stay. Run inside edit().
   function useTemplate(template, label) {
     const original = draft;
@@ -1638,10 +1678,6 @@ export function mountEventGraph(root, api) {
     }
     // template-apply and template-import change the plan.
     if (!canEdit()) return;
-    if (draft.races.length || draft.active || draft.schedule.skipped?.length) {
-      message = "Start a new event before replacing a plan with a loaded, raced or skipped heat.";
-      return;
-    }
     let template, label;
     try {
       if (action === "template-apply") {
@@ -1660,8 +1696,8 @@ export function mountEventGraph(root, api) {
       return;
     }
     if (!canEdit()) return;
-    if ((draft.groups.length || draft.schedule.blocks.length) &&
-        !confirm(`Replace the current plan with "${label}"? The pilots stay. You can undo this.`)) return;
+    // Importing always starts from an empty plan: nothing from the old one is kept.
+    if (!(await readyForNewPlan(`Clear the current plan and load "${label}"?`, draft.groups.length || draft.schedule.blocks.length))) return;
     try {
       edit(() => useTemplate(template, label));
     } catch (error) {
@@ -1976,6 +2012,27 @@ export function mountEventGraph(root, api) {
       refresh();
       return;
     }
+    if (action === "rerun-from") {
+      const s = el?.dataset.step != null ? +el.dataset.step : focusStep();
+      const why = rerunBlocked();
+      if (s == null) return;
+      message = why || api.rerunFrom?.(s) || "";
+      refresh();
+      return;
+    }
+    if (action === "clear-plan" || action.startsWith("tpl-")) {
+      if (!canEdit()) return;
+      const empty = !draft.groups.length && !draft.schedule.blocks.length && !seeders().length && !cutlines().length;
+      const used = draft.races.length || draft.active || draft.schedule.skipped?.length;
+      if (action === "clear-plan" && empty && !used) { message = "The plan is already empty."; refresh(); return; }
+      const question = action === "clear-plan" ? "Clear every node except the pilot roster?" : `Clear the current plan and load the "${el?.textContent.trim() || "selected"}" template?`;
+      if (!(await readyForNewPlan(question, !empty))) { refresh(); return; }
+      edit(() => action === "clear-plan" ? clearPlan() : applyTemplate(action));
+      if (narrow()) libraryOpen = false;
+      refresh();
+      if (narrow() && action !== "clear-plan") fit(true);
+      return;
+    }
     if (action === "add-pilots-node") { pick("roster"); inspectorOpen = true; refresh(); find("[data-ng-names]")?.focus(); return; }
     if (action === "import") {
       if (!canEdit()) return;
@@ -1993,8 +2050,6 @@ export function mountEventGraph(root, api) {
         selected = "group-" + draft.groups[0]?.id;
       } else if (action.startsWith("add-")) {
         selected = addNode(action.slice(4));
-      } else if (action.startsWith("tpl-")) {
-        applyTemplate(action);
       } else if (action === "run-seeder") {
         const s = seeder(Number(el?.dataset.id) || idOf(selected));
         if (s) runSeeder(s);
@@ -2214,6 +2269,8 @@ export function mountEventGraph(root, api) {
       api = next;
       if (!pending && !layoutSaving && version !== api.version) message = "";
       if (!pending && !layoutSaving && !dirty() && version !== api.version) reset(null);
+      // The Event page header above the canvas can grow or shrink between renders.
+      sizeToTab();
       refresh();
     },
     destroy() {

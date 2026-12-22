@@ -84,7 +84,8 @@ const parsed = (p) => JSON.parse(p.downloads[0].text);
 
 test('the reviewed export joins saved races by timestamp and slot and keeps the Event ranking', async () => {
   const p = await page();
-  assert.match(p.host.innerHTML, /data-act="export-fpvscores"/);
+  // The page no longer offers FPVScores; the export itself is kept for the uploader.
+  assert.doesNotMatch(p.host.innerHTML, /data-act="export-fpvscores"/);
   await p.exportNow();
   assert.equal(p.downloads.length, 1);
   assert.match(p.downloads[0].name, /^fpvscores-bench-\d{4}-\d\d-\d\d-fpvscores-review\.json$/);

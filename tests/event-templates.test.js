@@ -6,7 +6,8 @@ const source = fs.readFileSync(path.join(__dirname, '../data/event-templates.js'
 const lib = {};
 vm.runInNewContext(`${source.replace(/^export /gm, '')}
   lib.makeTemplate = makeTemplate; lib.readTemplate = readTemplate;
-  lib.applyTemplateTo = applyTemplateTo; lib.templateNameError = templateNameError;`, { lib, Date, JSON, Map, Object, Number, String, Array, Math });
+  lib.applyTemplateTo = applyTemplateTo; lib.templateNameError = templateNameError;
+  lib.simplePlan = simplePlan; lib.BUILTIN_PRESETS = BUILTIN_PRESETS;`, { lib, Date, JSON, Map, Object, Number, String, Array, Math });
 
 // A club event: qualifying rotation feeding a cutline into a final.
 function clubEvent() {
@@ -106,4 +107,28 @@ test('a template without flow nodes clears the previous flow', () => {
   const target = clubEvent();
   lib.applyTemplateTo(target, template);
   expect(target.graphFlow).toBeNull();
+});
+
+test('race workflow travels with a template and a bracket has no club rounds', () => {
+  const event = clubEvent(); event.schedule.requireReview = true; event.schedule.autoChannels = false;
+  const t = lib.makeTemplate(event, 'Club night');
+  expect(t.workflow).toEqual({ auto: true, requireReview: true, autoChannels: false });
+  expect(t.club).toBeNull();
+  const target = { nextId: 1, pilots: [], schedule: { blocks: [], auto: false }, races: [] };
+  lib.applyTemplateTo(target, JSON.parse(JSON.stringify(t)));
+  expect(target.schedule).toMatchObject({ auto: true, requireReview: true, autoChannels: false });
+});
+
+test('a single rotation over every group is a simple plan', () => {
+  const groups = [{ id: 1 }, { id: 2 }];
+  expect(lib.simplePlan({ groups, schedule: { blocks: [{ kind: 'rotate', groupIds: [1, 2], times: 4 }] } })).toEqual({ rounds: 4, kind: 'rotate' });
+  expect(lib.simplePlan({ groups, schedule: { blocks: [{ kind: 'each', groupIds: [1], times: 2 }] } })).toBeNull();
+  expect(lib.simplePlan({ groups, schedule: { blocks: [] } })).toBeNull();
+});
+
+test('built-in presets are valid templates and bad workflow or rounds are refused', () => {
+  for (const preset of lib.BUILTIN_PRESETS) expect(() => lib.readTemplate(JSON.parse(JSON.stringify(preset)))).not.toThrow();
+  const t = lib.makeTemplate(clubEvent(), 'x');
+  expect(() => lib.readTemplate({ ...t, workflow: { auto: 'yes' } })).toThrow(/workflow/);
+  expect(() => lib.readTemplate({ ...t, club: { rounds: 0, kind: 'rotate' } })).toThrow(/rounds/);
 });

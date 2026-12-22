@@ -1,7 +1,9 @@
 // Event templates: an event's plan (formats, groups, heat order, seeders,
-// cutlines and node layout) without its pilots or results, so a club can
-// reuse a format. Saved to the gate's SD card (/api/event-templates) or to a
-// file. Used by the Node Editor (event-graph.js).
+// cutlines, node layout and race workflow) without its pilots or results, so
+// a club can reuse a format. Saved to the gate's SD card
+// (/api/event-templates) or to a file. Used by the Node Editor
+// (event-graph.js) and, as "event presets", by the Guided and Club pages
+// (event-director-ui.js).
 
 export const TEMPLATE_VERSION = 1;
 
@@ -10,6 +12,23 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const isObject = value => !!value && typeof value === "object" && !Array.isArray(value);
 const isId = value => Number.isSafeInteger(value) && value > 0;
 const isIdList = value => Array.isArray(value) && value.every(isId);
+const WORKFLOW_KEYS = ["requireReview", "auto", "autoChannels"];
+const ORDER_KINDS = ["rotate", "each"];
+
+// A plan the Guided and Club pages can rebuild for any roster size: one
+// rotate or repeat block over every group, and no bracket nodes. Returns
+// { rounds, kind } or null for plans that only the Node Editor can rebuild.
+export function simplePlan(event) {
+  const blocks = event?.schedule?.blocks || [], groups = event?.groups || [];
+  const flow = event?.graphFlow;
+  if (flow && ((flow.cutlines || []).length || Object.values(flow.stages || {}).some(s => s && s.type && !ORDER_KINDS.includes(s.type)))) return null;
+  if (!blocks.length) return null;
+  if (blocks.length === 1 && ORDER_KINDS.includes(blocks[0].kind)) {
+    const ids = new Set(blocks[0].groupIds || []);
+    if (groups.every(g => ids.has(g.id))) return { rounds: Math.max(1, Math.min(50, blocks[0].times || 1)), kind: blocks[0].kind };
+  }
+  return null;
+}
 
 // The gate stores templates under their name, so names stay file-safe.
 export function templateNameError(name) {
@@ -36,6 +55,9 @@ export function makeTemplate(event, name) {
     schedule: { blocks: e.schedule?.blocks || [] },
     graphFlow: e.graphFlow || null,
     graphLayout: e.graphLayout || {},
+    workflow: Object.fromEntries(WORKFLOW_KEYS.filter(k => typeof e.schedule?.[k] === "boolean").map(k => [k, e.schedule[k]])),
+    // Lets the Guided and Club pages regroup a different roster size.
+    club: simplePlan(e),
   };
 }
 
@@ -61,6 +83,11 @@ export function readTemplate(data) {
         !Object.entries(graphFlow.stages).every(([id, meta]) => isId(Number(id)) && isObject(meta)))))) {
     throw new Error("the template has invalid flow nodes");
   }
+  if (data.workflow != null && (!isObject(data.workflow) || !Object.values(data.workflow).every(v => typeof v === "boolean")))
+    throw new Error("the template has invalid race workflow settings");
+  if (data.club != null && (!isObject(data.club) || !ORDER_KINDS.includes(data.club.kind) ||
+      !Number.isInteger(data.club.rounds) || data.club.rounds < 1 || data.club.rounds > 50))
+    throw new Error("the template has invalid group rounds");
   if (graphLayout != null && (!isObject(graphLayout) ||
       !Object.values(graphLayout).every(p => isObject(p) && Number.isFinite(p.x) && Number.isFinite(p.y)))) {
     throw new Error("the template has invalid node positions");
@@ -102,6 +129,7 @@ export function applyTemplateTo(event, template) {
   event.formats = formats;
   event.groups = groups;
   event.schedule = { ...event.schedule, blocks };
+  for (const k of WORKFLOW_KEYS) if (typeof t.workflow?.[k] === "boolean") event.schedule[k] = t.workflow[k];
   event.graphFlow = flow;
   event.graphLayout = layout;
   if (Number.isInteger(t.groupSize) && t.groupSize >= 2 && t.groupSize <= 8) event.groupSize = t.groupSize;
@@ -110,3 +138,24 @@ export function applyTemplateTo(event, template) {
   event.nextId = next;
   return (flow?.seeders || []).filter(s => (s.source || "roster") === "roster");
 }
+
+// Built-in presets for the Guided and Club pages. Each one regroups the
+// roster by groupSize and repeats the groups `club.rounds` times.
+const preset = (name, summary, art, format, club, extra = {}) => ({
+  fpvgateTemplate: TEMPLATE_VERSION, name, summary, art, builtin: true,
+  groupSize: 4, seed: "roster", formats: [{ id: 1, minLapS: 3, countdown: 0, finishGraceS: 30, ...format }],
+  groups: [], schedule: { blocks: [] }, graphFlow: null, graphLayout: {}, club, ...extra,
+});
+
+export const BUILTIN_PRESETS = [
+  preset("Club race night", "Groups of 4 race to 3 laps. Every group flies 4 rounds in turn.", "rotate",
+    { name: "3 laps", maxLaps: 3, timeLimitS: 0, win: "first_to" }, { rounds: 4, kind: "rotate" }),
+  preset("Timed practice", "2 minute heats, ranked by fastest lap. Groups of 4 take turns for 3 rounds.", "timer",
+    { name: "Practice 2m", maxLaps: 0, timeLimitS: 120, win: "fastest_lap", countdown: 0 }, { rounds: 3, kind: "rotate" }),
+  preset("Qualifying", "2 minute heats, ranked by best 3 consecutive laps. Ideal for seeding a final.", "podium",
+    { name: "Qualifier 2m", maxLaps: 0, timeLimitS: 120, win: "fastest_consecutive", countdown: 0 }, { rounds: 3, kind: "rotate" }),
+  preset("Most laps endurance", "3 minute heats. Most laps wins, ties go to the fastest total. 2 rounds.", "laps",
+    { name: "Endurance 3m", maxLaps: 0, timeLimitS: 180, win: "most_laps" }, { rounds: 2, kind: "rotate" }),
+  preset("Back-to-back heats", "Each group flies 3 heats in a row before the next group takes over. Fewer pilot swaps.", "repeat",
+    { name: "3 laps", maxLaps: 3, timeLimitS: 0, win: "first_to" }, { rounds: 3, kind: "each" }),
+];

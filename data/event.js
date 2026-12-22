@@ -42,6 +42,8 @@ const RaceEvent = (() => {
   let confirmingResults = false;
 
   const $ = (sel, root) => (root || document).querySelector(sel);
+  // "Heat 1 is" or "Heats 1-3 are": the start of every note about heats that can no longer move.
+  const fixedHeats = n => n === 1 ? "Heat 1 is" : `Heats 1-${n} are`;
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const byId = (list, id) => list.find(x => x.id === id);
   const fmtMs = ms => ms == null ? "–" : (ms / 1000).toFixed(2) + "s";
@@ -52,7 +54,7 @@ const RaceEvent = (() => {
     return {
       version: 3, name: "", nextId: 2, pilots: [], groups: [], races: [], active: null,
       seed: "roster", groupSize: 4, band: "R",
-      formats: [{ id: 1, name: "3 laps", maxLaps: 3, timeLimitS: 0, minLapS: 3, countdown: 1, win: "first_to" }],
+      formats: [{ id: 1, name: "3 laps", maxLaps: 3, timeLimitS: 0, minLapS: 3, countdown: 0, win: "first_to" }],
       schedule: { blocks: [], pos: 0, auto: true, requireReview: false, autoChannels: true },
     };
   }
@@ -526,9 +528,14 @@ const RaceEvent = (() => {
   // pilot in two groups keeps their first group's channel; where it clashes
   // in a later group that group gets an override. Returns the groups too big
   // for the band.
-  function assignChannels(event = doc) {
+  // A pilot with a locked channel keeps it in every group; the others are
+  // spread around it. `groups` limits the change to part of the event, so a
+  // mid-event rebuild leaves the finished groups' channels alone.
+  function assignChannels(event = doc, groups = event.groups) {
     const assigned = new Map(), tooBig = [];
-    for (const group of event.groups) {
+    const lockedFreq = pid => { const p = byId(event.pilots, pid); return p?.lockFreq && inRange(p.freq) ? p.freq : 0; };
+    const whole = bands().find(b => b.value === event.band)?.freqs || [];
+    for (const group of groups) {
       const ids = group.pilotIds.slice(0, SLOTS);
       if (!ids.length) continue;
       const set = bandSet(event.band, ids.length);
@@ -536,26 +543,33 @@ const RaceEvent = (() => {
         tooBig.push(group);
         continue;
       }
-      const used = new Set(), pick = new Map();
+      const pick = new Map(ids.filter(lockedFreq).map(pid => [pid, lockedFreq(pid)]));
+      const used = new Set(pick.values());
+      // Locked channels can take the band's best slots, so the rest of the
+      // band is the fallback rather than a shared channel.
+      const pool = set.concat(whole.filter(f => !set.includes(f)));
       for (const pid of ids) {
+        if (pick.has(pid)) continue;
         const f = assigned.get(pid) ?? byId(event.pilots, pid)?.freq;
         if (set.includes(f) && !used.has(f)) { pick.set(pid, f); used.add(f); }
       }
       for (const pid of ids) {
         if (pick.has(pid)) continue;
-        const f = set.find(x => !used.has(x));
+        const f = pool.find(x => !used.has(x));
+        if (f == null) { tooBig.push(group); break; }
         pick.set(pid, f);
         used.add(f);
       }
       group.overrides = {};
       for (const pid of ids) {
         const f = pick.get(pid);
+        if (f == null || lockedFreq(pid)) continue;
         if (!assigned.has(pid)) assigned.set(pid, f);
         else if (assigned.get(pid) !== f) group.overrides[pid] = f;
       }
     }
     assigned.forEach((f, pid) => { const p = byId(event.pilots, pid); if (p) p.freq = f; });
-    return tooBig;
+    return [...new Set(tooBig)];
   }
 
   const bandLabel = () => bands().find(b => b.value === doc.band)?.label || `band ${doc.band}`;
@@ -571,13 +585,8 @@ const RaceEvent = (() => {
   // Put the pilots into groups of about `size`, seeded by doc.seed: tiers of
   // similar skill race together when seeding by a rating. Existing groups
   // are reused (their races stay with them); surplus groups with no races go.
-  function buildGroups(event = doc, seedBlocks = true) {
-    const size = Math.min(SLOTS, Math.max(1, event.groupSize || 4));
-    if (!event.pilots.length) {
-      note = "Add pilots first.";
-      return;
-    }
-    if (event.races.length && !confirm("Rebuild the groups? Pilots move between groups; results so far are kept.")) return false;
+  // The roster in event.seed order: tiers of similar skill when seeding by a rating.
+  function seededOrder(event) {
     const stats = pilotStats();
     const score = id => stats.get(id) || { elo: ELO_START, best: null, best3: null };
     const order = event.pilots.slice();
@@ -591,6 +600,17 @@ const RaceEvent = (() => {
     } else if (event.seed === "best3" || event.seed === "best") {
       order.sort((a, b) => asc(score(a.id)[event.seed], score(b.id)[event.seed]));
     }
+    return order;
+  }
+
+  function buildGroups(event = doc, seedBlocks = true) {
+    const size = Math.min(SLOTS, Math.max(1, event.groupSize || 4));
+    if (!event.pilots.length) {
+      note = "Add pilots first.";
+      return;
+    }
+    if (event.races.length && !confirm("Rebuild the groups? Pilots move between groups; results so far are kept.")) return false;
+    const order = seededOrder(event);
     const count = Math.ceil(order.length / size);
     const per = Math.ceil(order.length / count);   // even groups, not one short group at the end
     for (let i = 0; i < count; i++) {
@@ -826,18 +846,181 @@ const RaceEvent = (() => {
     else render();
   }
 
-  function buildSchedule(rounds) {
+  // How many heats from the start of the schedule are fixed: raced, skipped,
+  // loaded or already passed. Their results point at their heat numbers, so
+  // mid-event changes only ever replace the heats after them.
+  function fixedCount(event = doc) {
+    let last = (event.schedule.pos || 0) - 1;
+    for (const race of event.races) if (race.step != null) last = Math.max(last, race.step);
+    for (const step of event.schedule.skipped || []) last = Math.max(last, step);
+    if (event.active?.step != null) last = Math.max(last, event.active.step);
+    return Math.max(0, Math.min(sequence(event.schedule.blocks, event).length, last + 1));
+  }
+
+  // Replace the upcoming part of a plan. Groups that raced, or that appear in
+  // the fixed heats, stay exactly as they are; makePlan adds new groups to
+  // the event and returns the heat order blocks that follow the fixed heats.
+  function replaceUpcoming(event, makePlan) {
+    const fixed = sequence(event.schedule.blocks, event).slice(0, fixedCount(event));
+    const keep = new Set([...fixed, ...event.races.map(r => r.groupId), event.active?.groupId]);
+    event.groups = event.groups.filter(g => keep.has(g.id));
+    const usedFormats = new Set([...event.groups.map(g => g.formatId), ...event.races.map(r => r.formatId)]);
+    const before = new Set(event.groups.map(g => g.id));
+    const blocks = makePlan(event, usedFormats);
+    event.schedule.blocks = (fixed.length ? blocksFor(fixed, event) : []).concat(blocks);
+    if (!fixed.length) { event.schedule.pos = 0; event.schedule.skipped = []; }
+    if (event.active && !event.races.length && !fixed.length) event.active = null;
+    return event.groups.filter(g => !before.has(g.id));
+  }
+
+  // New groups from the roster, named after the ones the event already has.
+  function rosterGroups(event, formatId) {
+    const size = Math.min(SLOTS, Math.max(1, event.groupSize || 4));
+    const order = seededOrder(event), count = Math.ceil(order.length / size), per = Math.ceil(order.length / count);
+    const made = [];
+    for (let i = 0; i < count; i++) {
+      const group = { id: event.nextId++, name: groupName(event.groups.length, event), formatId, pilotIds: order.slice(i * per, (i + 1) * per).map(p => p.id), overrides: {} };
+      event.groups.push(group);
+      made.push(group);
+    }
+    return made;
+  }
+
+  function buildSchedule(rounds, kind = "rotate") {
     if (raceRunning || pendingReview() || !doc.pilots.length) return;
-    if ((doc.groups.length || doc.schedule.blocks.length) && !confirm("Rebuild the groups and replace the heat order? Existing results are kept; group membership and future race order will change.")) return;
-    // buildGroups already asks before moving pilots who have raced.
-    if (!buildGroups()) return;
-    if (!doc.groups.length) return;
-    doc.schedule.blocks = [{ id: newId(), kind: "rotate", groupIds: doc.groups.filter(g => g.pilotIds.length).map(g => g.id), times: rounds }];
-    doc.schedule.pos = 0;
-    doc.schedule.skipped = [];
-    doc.active = null;
+    const fixed = fixedCount();
+    const ask = fixed ? `Rebuild the upcoming heats? ${fixedHeats(fixed)} finished or loaded and will not change, with their groups and results. New groups and heats are added after them.`
+      : "Rebuild the groups and replace the heat order?";
+    if ((doc.groups.length || doc.schedule.blocks.length) && !confirm(ask)) return;
+    const draft = copyEvent(doc);
+    const common = doc.groups.map(g => g.formatId).sort((a, b) => doc.groups.filter(g => g.formatId === b).length - doc.groups.filter(g => g.formatId === a).length)[0];
+    const formatId = byId(draft.formats, common) ? common : draft.formats[0].id;
+    const made = replaceUpcoming(draft, event => {
+      const groups = rosterGroups(event, formatId);
+      return [{ id: event.nextId++, kind: kind === "each" ? "each" : "rotate", groupIds: groups.map(g => g.id), times: rounds }];
+    });
+    const tooBig = draft.schedule.autoChannels === false ? [] : assignChannels(draft, made);
+    doc = draft;
+    note = `${made.length} group${made.length === 1 ? "" : "s"} of up to ${Math.max(...made.map(g => g.pilotIds.length))} pilots, seeded by ${SEEDS[doc.seed].toLowerCase()}${fixed ? `, after the ${fixed} fixed heat${fixed === 1 ? "" : "s"}` : ""}. ${doc.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig)}`;
     save();
   }
+
+  // Remove pilots from the roster and from every group. Their recorded
+  // results stay in the event.
+  function deletePilots(ids) {
+    const gone = new Set(ids);
+    if (!gone.size) return "";
+    if (pendingReview()) return "Confirm the saved results before removing pilots.";
+    if (raceRunning && doc.active?.seats.some(id => gone.has(id))) return "Some of these pilots are racing now. Remove them after the race.";
+    doc.pilots = doc.pilots.filter(p => !gone.has(p.id));
+    doc.groups.forEach(g => {
+      g.pilotIds = g.pilotIds.filter(id => !gone.has(id));
+      if (g.overrides) gone.forEach(id => { delete g.overrides[id]; });
+    });
+    note = `Removed ${gone.size} pilot${gone.size === 1 ? "" : "s"}.`;
+    save();
+    return "";
+  }
+
+  // Run the same plan again from Heat 1: results are cleared, pilots, groups
+  // and heat order stay. Race History keeps every saved race.
+  function restartEvent() {
+    if (raceRunning) return "Stop the race before restarting the event.";
+    doc.races = [];
+    doc.active = null;
+    Object.assign(doc.schedule, { pos: 0, skipped: [], reviewRaceId: null });
+    note = "Event restarted. Results are cleared; Race History still has every saved race.";
+    save();
+    return "";
+  }
+
+  // The groups a re-run from `step` adds: the heats from there to the end of
+  // the schedule, repeated until `count` heats.
+  function rerunGroups(step, count) {
+    const tail = sequence().slice(step);
+    return tail.length ? Array.from({ length: count }, (_, i) => tail[i % tail.length]) : [];
+  }
+
+  // Heat order blocks for a list of group ids: a repeating cycle of different
+  // groups is one rotate block, anything else is runs of one group.
+  function blocksFor(ids, event = doc) {
+    for (let period = 1; period <= ids.length; period++) {
+      if (ids.length % period || ids.length / period > 50) continue;
+      const cycle = ids.slice(0, period);
+      if (new Set(cycle).size !== period || !ids.every((id, i) => id === cycle[i % period])) continue;
+      return [{ id: event.nextId++, kind: period > 1 ? "rotate" : "each", groupIds: cycle, times: ids.length / period }];
+    }
+    const blocks = [];
+    for (const id of ids) {
+      const last = blocks[blocks.length - 1];
+      if (last && last.groupIds[0] === id && last.times < 50) last.times++;
+      else blocks.push({ id: event.nextId++, kind: "each", groupIds: [id], times: 1 });
+    }
+    return blocks;
+  }
+
+  // "Re-run from here": copy heats onto the end of the schedule. Recorded and
+  // skipped heats keep their numbers, so no result is ever replaced. Returns
+  // the first new heat's index.
+  function rerunFrom(step, count) {
+    const seq = sequence();
+    count = Math.max(1, Math.min(50, Math.floor(count) || 0));
+    if (conflict || !Number.isInteger(step) || step < 0 || step >= seq.length) return null;
+    const ids = rerunGroups(step, count);
+    if (!ids.length) return null;
+    doc.schedule.blocks.push(...blocksFor(ids));
+    // A finished schedule's position already points past its end, which is
+    // now the first new heat. Unfinished heats before it still run first.
+    doc.schedule.pos = Math.min(doc.schedule.pos, seq.length);
+    note = `Added ${ids.length} heat${ids.length === 1 ? "" : "s"} (Heats ${seq.length + 1}${ids.length > 1 ? `-${seq.length + ids.length}` : ""}) to the end of the schedule. Recorded results are unchanged.`;
+    save();
+    return seq.length;
+  }
+
+  // Event presets (event-templates.js) on the Guided and Club pages. A simple
+  // preset regroups whatever roster is here; a bracket plan keeps its groups
+  // and the roster fills its first stage. Pilots always stay.
+  function applyPreset(template, lib) {
+    if (raceRunning || pendingReview() || conflict) return "Stop the race and confirm results before changing the race plan.";
+    const draft = copyEvent(doc);
+    // The template is applied to a scratch event first, so its IDs are
+    // renumbered above this event's and its formats can sit beside the ones
+    // finished heats still refer to.
+    const scratch = { nextId: draft.nextId, pilots: draft.pilots, races: [], groups: [], formats: [], schedule: { ...draft.schedule, blocks: [] } };
+    const plan = template.club;
+    lib.applyTemplateTo(scratch, plan ? { ...template, groups: [], schedule: { blocks: [] }, graphFlow: null, graphLayout: {} } : template);
+    const made = replaceUpcoming(draft, (event, usedFormats) => {
+      event.nextId = scratch.nextId;
+      event.formats = event.formats.filter(f => usedFormats.has(f.id)).concat(scratch.formats);
+      for (const key of ["groupSize", "seed", "band"]) event[key] = scratch[key] ?? event[key];
+      for (const key of ["requireReview", "auto", "autoChannels"]) if (typeof scratch.schedule[key] === "boolean") event.schedule[key] = scratch.schedule[key];
+      event.graphFlow = scratch.graphFlow;
+      event.graphLayout = scratch.graphLayout;
+      if (plan) {
+        if (!event.pilots.length) return [];
+        const groups = rosterGroups(event, scratch.formats[0].id);
+        return [{ id: event.nextId++, kind: plan.kind, groupIds: groups.map(g => g.id), times: plan.rounds }];
+      }
+      // A bracket plan keeps its own groups; the roster fills its first stage.
+      event.groups.push(...scratch.groups);
+      const first = (scratch.schedule.blocks[0]?.groupIds || []).map(id => byId(scratch.groups, id)).filter(Boolean);
+      if (first.length && event.pilots.length) {
+        const order = seededOrder(event), per = Math.ceil(order.length / first.length);
+        first.forEach((g, i) => { g.pilotIds = order.slice(i * per, (i + 1) * per).map(p => p.id); });
+      }
+      return scratch.schedule.blocks;
+    });
+    const tooBig = draft.schedule.autoChannels === false ? [] : assignChannels(draft, made);
+    const fixed = fixedCount(draft);
+    doc = draft;
+    const crowded = made.some(g => g.pilotIds.length > SLOTS);
+    note = `Loaded preset "${template.name}"${fixed ? ` after the ${fixed} fixed heat${fixed === 1 ? "" : "s"}` : ""}. ` + (!doc.pilots.length ? "Add pilots, then build the groups."
+      : crowded ? "A group has more than eight pilots. Move pilots into another group."
+      : doc.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig));
+    save();
+    return "";
+  }
+
 
   // Race tab "Next Heat": skip to the following heat even if this one wasn't
   // raced. With a result awaiting review it becomes "Confirm & Next Heat", so
@@ -940,6 +1123,23 @@ const RaceEvent = (() => {
     return { cls: clashes(group).size ? "c5p-bad" : "c5p-ok", text: `${where} loaded${next} · ${formatOf(group).name}` };
   }
 
+  // Everything the Event Director pages (event-director-ui.js) need from here.
+  function uiContext(seedOpts = Object.entries(SEEDS).map(([k, v]) => `<option value="${k}"${k === doc.seed ? " selected" : ""}>${v}</option>`).join("")) {
+    return {
+      doc, running: raceRunning, sequence, render, save, loadStep, skipStep, confirmResults, refreshReviewRace, buildSchedule,
+      raceOfStep, renderHeats, renderGroups, renderPilots, renderFormats, renderLeaderboard,
+      rerunFrom, rerunGroups, applyPreset, describeOrder, pickFile, download, fileStamp,
+      deletePilots, restartEvent, fixedCount: () => fixedCount(), channelOptions,
+      stats: pilotStats, groupStandings, raceStandings, raceFormat: race => race.format || formatById(race.formatId),
+      fmt: fmtMs, resultText, consecutive: CONSECUTIVE, elo: { start: ELO_START, k: ELO_K, change: id => lastChange.get(id) },
+      seeds: SEEDS, setNote: text => { note = text; },
+      format: formatOf, frequency: seatFreq, channel: chName, bands, pilotName, winLabel: win => WIN[win] || win,
+      resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
+      advancedControls: () => `<div class="ev-actions"><label>Grouping method<select data-f="seed">${seedOpts}</select></label><button class="c5p-btn" data-act="build">Build groups</button><button class="c5p-btn" data-act="channels">Assign channels</button><button class="c5p-btn" data-act="edit-order">Edit heat order</button></div>`,
+      addPilots: names => names.forEach(name => doc.pilots.push({ id: newId(), name, phonetic: "", color: COLORS[doc.pilots.length % COLORS.length], freq: 0, enter: 0, exit: 0 })),
+    };
+  }
+
   function render() {
     renderRaceTab();
     const host = document.getElementById("eventPanel");
@@ -963,7 +1163,7 @@ const RaceEvent = (() => {
       return;
     }
     if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.nodeEditor()) {
-      renderGraph(host);
+      renderNodePage(host);
       return;
     }
     closeGraph();
@@ -985,14 +1185,7 @@ const RaceEvent = (() => {
         </div>
         <div class="c5p-status ${st.cls}"><span class="c5p-dot"></span><span class="ev-status-text">${esc(st.text)}</span><span class="c5p-save" id="evSave"></span></div>
         ${note ? `<div class="c5p-fillnote">${esc(note)}</div>` : ""}
-        ${typeof EventDirectorUI !== "undefined" ? EventDirectorUI.render({
-          doc, running: raceRunning, sequence, render, save, loadStep, skipStep, confirmResults, refreshReviewRace, buildSchedule,
-          raceOfStep, renderHeats, renderGroups, renderPilots, renderFormats, renderLeaderboard,
-          format: formatOf, frequency: seatFreq, channel: chName, bands, pilotName, winLabel: win => WIN[win] || win,
-          resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
-          advancedControls: () => `<div class="ev-actions"><label>Grouping method<select data-f="seed">${seedOpts}</select></label><button class="c5p-btn" data-act="build">Build groups</button><button class="c5p-btn" data-act="channels">Assign channels</button><button class="c5p-btn" data-act="edit-order">Edit heat order</button></div>`,
-          addPilots: names => names.forEach(name => doc.pilots.push({ id: newId(), name, phonetic: "", color: COLORS[doc.pilots.length % COLORS.length], freq: 0, enter: 0, exit: 0 })),
-        }) : `<div class="c5p-main ev-main">
+        ${typeof EventDirectorUI !== "undefined" ? EventDirectorUI.render(uiContext(seedOpts)) : `<div class="c5p-main ev-main">
           <div class="c5p-left">
             ${renderHeats()}
             ${renderGroups()}
@@ -1003,15 +1196,14 @@ const RaceEvent = (() => {
           </div>
         </div>
         ${renderFormats()}`}
-        <div class="ev-actions ev-foot">
+        ${typeof EventDirectorUI === "undefined" || EventDirectorUI.fullPage() ? `<div class="ev-actions ev-foot">
           <button class="c5p-btn c5p-small" data-act="export-results-csv"${doc.races.length ? "" : " disabled"} title="Every heat's result, one row per pilot">Results CSV</button>
-          <button class="c5p-btn c5p-small" data-act="export-fpvscores"${doc.races.length ? "" : " disabled"} title="Review confirmed heats and download them for the local FPVScores uploader. The gate sends nothing to FPVScores.">FPVScores preview</button>
           <button class="c5p-btn c5p-small" data-act="export-results-report"${doc.races.length ? "" : " disabled"} title="A page to print or share: leaderboard, groups and every heat">Results report</button>
           <button class="c5p-btn c5p-small" data-act="export-event" title="The whole event as one file: pilots, groups, formats, heat order and results">Export event</button>
           <button class="c5p-btn c5p-small" data-act="import-event" title="Replace this event with one from a file">Import event</button>
           <button class="c5p-btn c5p-small" data-act="reload-event">Reload from gate</button>
           <button class="c5p-btn c5p-small ev-danger" data-act="new-event">New event</button>
-        </div>
+        </div>` : ""}
       </div>`;
     setSaveState(saveState);
     if (orderOpen) renderOrderModal();
@@ -1099,7 +1291,7 @@ const RaceEvent = (() => {
       const rows = g.pilotIds.map(pid => {
         const p = byId(doc.pilots, pid) || { name: "(removed)", color: "#888" };
         const f = seatFreq(g, pid), over = g.overrides?.[pid];
-        return `<div class="ev-seat${clash.has(f) || !f ? " ev-seat-bad" : ""}">
+        return `<div class="ev-seat${clash.has(f) || !f ? " ev-seat-bad" : ""}" data-drag="seat" data-pid="${pid}" data-from="${g.id}">
           <span class="ev-dot" style="--c:${esc(p.color)}"></span>
           <span class="ev-seat-name">${esc(p.name || "Pilot")}</span>
           <select class="ev-ch${over ? " ev-ch-over" : ""}" data-pid="${pid}" title="${over ? "Channel in this group only" : "Pilot's channel"}">${channelOptions(f)}</select>
@@ -1112,7 +1304,7 @@ const RaceEvent = (() => {
         ? `<select class="ev-add" data-act-change="seat"><option value="">+ Pilot</option>${free.map(p => `<option value="${p.id}">${esc(p.name || "Pilot")}</option>`).join("")}</select>` : "";
       const standings = groupStandings(g);
       return `
-        <div class="ev-group${g.id === activeId ? " ev-group-on" : ""}" data-coll="groups" data-id="${g.id}">
+        <div class="ev-group${g.id === activeId ? " ev-group-on" : ""}" data-coll="groups" data-id="${g.id}" data-drop="group">
           <div class="ev-group-head">
             <input type="text" class="ev-group-name" data-f="name" maxlength="24" value="${esc(g.name)}">
             <span class="ev-group-meta">${raced ? `${raced} race${raced > 1 ? "s" : ""}` : ""}</span>
@@ -1139,7 +1331,7 @@ const RaceEvent = (() => {
     </table>`;
   }
 
-  let leaderSort = "best3";
+  let leaderSort = "best";
 
   function eloCell(r) {
     const d = lastChange.get(r.pilotId);
@@ -1208,7 +1400,7 @@ const RaceEvent = (() => {
         <label>Heat duration (seconds)<input type="number" class="c5p-mini" data-f="timeLimitS" min="0" max="1800" step="30" value="${f.timeLimitS}" title="Steps of 30 s; 0 = no time limit"></label>
         <label>Finish lap grace (seconds)<input type="number" class="c5p-mini" data-f="finishGraceS" min="0" max="120" step="5" value="${f.finishGraceS ?? 30}" title="After the heat time, each pilot's next lap counts and ends their race. 0 = stop at the horn"></label>
         <label>Ignore laps shorter than (seconds)<input type="number" class="c5p-mini" data-f="minLapS" min="1" max="20" step="0.5" value="${f.minLapS}"></label>
-        <label>Start countdown<select class="c5p-mini" data-f="countdown"><option value="1"${f.countdown == 1 ? " selected" : ""}>10 s countdown</option><option value="0"${f.countdown == 0 ? " selected" : ""}>Random 1–5 s</option></select></label>
+        <label>Start countdown<select class="c5p-mini" data-f="countdown"><option value="0"${f.countdown == 0 ? " selected" : ""}>Less than 5</option><option value="1"${f.countdown == 1 ? " selected" : ""}>10 s countdown</option></select></label>
         <span class="c5p-hint ev-frow-used">${used(f.id).length ? "Groups " + esc(used(f.id).join(", ")) : "Not used"}</span>
         <button class="ev-x" data-act="del" title="Remove format"${doc.formats.length < 2 ? " disabled" : ""}>✕</button>
       </div>`).join("");
@@ -1288,6 +1480,26 @@ const RaceEvent = (() => {
       bands: () => bands(),
       resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
       reload: async () => (await load({ force: true })) ? "" : (loadError || "Could not reload the event from the gate."),
+      // Clears results so a plan can be replaced; the canvas reloads afterwards.
+      async restart() {
+        if (conflict) return "Reload the event from the gate first.";
+        if (pendingReview()) return "Confirm the saved results first.";
+        const problem = restartEvent();
+        if (problem) return problem;
+        if (typeof EventDirectorUI !== "undefined") EventDirectorUI.resetEvent();
+        try { await flush(); } catch (error) { render(); return error.message; }
+        render();
+        return "";
+      },
+      // Opens the Re-run form above the canvas, starting at `step`.
+      rerunFrom(step) {
+        if (raceRunning) return "Stop the race before adding heats.";
+        if (pendingReview()) return "Confirm the saved results first.";
+        EventDirectorUI.openRerun(step);
+        render();
+        document.querySelector("#eventPanel .ev-node-rerun")?.scrollIntoView?.({ block: "nearest" });
+        return "";
+      },
       async apply(draft, version) {
         if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate to discard the draft and review the latest plan.";
         const lock = graphLock();
@@ -1392,6 +1604,25 @@ const RaceEvent = (() => {
     };
   }
 
+  // The Node Editor with the Event menu, and its Run and Results pages. The canvas
+  // keeps its own element so it is not rebuilt on every render.
+  function renderNodePage(host) {
+    let shell = host.querySelector(":scope > .ev-node-shell");
+    if (!shell) {
+      closeGraph();
+      host.innerHTML = `<div class="ev-node-shell"><div class="ev-node-head"></div><div class="ev-node-page" hidden></div><div class="ev-node-graph"></div></div>`;
+      shell = host.firstElementChild;
+    }
+    const page = EventDirectorUI.renderNode(uiContext());
+    const other = EventDirectorUI.nodePage();
+    shell.querySelector(".ev-node-head").innerHTML = `${page.top}${note ? `<div class="c5p-fillnote">${esc(note)}</div>` : ""}`;
+    const panel = shell.querySelector(".ev-node-page"), canvas = shell.querySelector(".ev-node-graph");
+    panel.hidden = !other;
+    canvas.hidden = other;
+    panel.innerHTML = other ? `<div class="calib-card c5p-panel ev-panel">${page.page}</div>` : "";
+    renderGraph(canvas);
+  }
+
   async function renderGraph(host) {
     if (graphController) { graphController.update(graphApi()); return; }
     if (graphHost) return;
@@ -1435,11 +1666,13 @@ const RaceEvent = (() => {
       modal.innerHTML = `<div class="settings-modal-container ev-sched-box" role="dialog" aria-modal="true" aria-labelledby="evOrderTitle"></div>`;
       document.body.appendChild(modal);
       modal.addEventListener("click", e => { if (e.target === modal) closeOrder(); });
-      modal.addEventListener("pointerdown", onDragStart);
-      modal.addEventListener("change", onOrderChange);
-      modal.addEventListener("click", onOrderClick);
+      modal.addEventListener("pointerdown", e => { snapOrder(); onDragStart(e); });
+      modal.addEventListener("change", e => { snapOrder(); onOrderChange(e); });
+      modal.addEventListener("click", e => { if (!drag?.moved) snapOrder(); onOrderClick(e); });
     }
     modal.classList.add("active");
+    orderNote = "";
+    snapOrder();
     renderOrderModal();
   }
 
@@ -1455,11 +1688,12 @@ const RaceEvent = (() => {
     if (!box) return;
     const palette = doc.groups.map(g => `<div class="ev-tile" data-drag="group" data-id="${g.id}">
         <b>${esc(shortName(g))}</b><span>${esc(g.name)} · ${g.pilotIds.length} pilots</span></div>`).join("");
-    const block = b => {
+    // Blocks are addressed by position: event files do not always give them ids.
+    const block = (b, index) => {
       const chips = b.groupIds.map(id => byId(doc.groups, id)).filter(Boolean).map(g =>
         `<span class="ev-chip">${esc(shortName(g))}<button class="ev-x" data-act="chip-x" data-group="${g.id}" title="Take out">✕</button></span>`).join("");
       const rotate = b.kind === "rotate";
-      return `<div class="ev-pblock${rotate ? " ev-pblock-rot" : ""}" data-drag="block" data-id="${b.id}"${rotate ? ` data-drop="rotate"` : ""}>
+      return `<div class="ev-pblock${rotate ? " ev-pblock-rot" : ""}" data-drag="block" data-id="${index}"${rotate ? ` data-drop="block"` : ""}>
         <span class="ev-grip" title="Drag to move">⠿</span>
         <span class="ev-pblock-kind">${rotate ? "Rotate" : "Group"}</span>
         <span class="ev-pblock-heats">${chips || `<span class="c5p-hint">Drop groups here</span>`}</span>
@@ -1470,7 +1704,6 @@ const RaceEvent = (() => {
       </div>`;
     };
     const seq = sequence();
-    const preview = seq.map((gid, i) => `<span class="ev-step${raceOfStep(i) ? " ev-step-done" : ""}" title="Heat ${i + 1}">${esc(shortName(byId(doc.groups, gid)))}</span>`).join("");
     box.innerHTML = `
       <div class="ev-sched-head"><h2 id="evOrderTitle">Heat order</h2>
         <button class="settings-close-button" data-act="close" title="Close">✕</button></div>
@@ -1483,30 +1716,104 @@ const RaceEvent = (() => {
         </div>
         <div class="ev-program" data-drop="program">
           <div class="c5p-list-head ev-sec-head"><span>Order</span><span>${seq.length} heat${seq.length === 1 ? "" : "s"}</span></div>
+          ${orderNote ? `<div class="ev-director-warning" role="alert">${esc(orderNote)}</div>` : fixedCount() ? `<div class="c5p-hint">Finished heats keep their place. Changes apply to the heats after them.</div>` : ""}
           <div class="ev-lane">${doc.schedule.blocks.map(block).join("") || `<div class="ev-empty ev-lane-empty">Drag a group or Rotate here to start.</div>`}</div>
-          <div class="ev-actions">
-            <button class="c5p-btn c5p-small" data-act="preset-rotate" title="Every group in turn, three times">Rotate all ×3</button>
-            <button class="c5p-btn c5p-small" data-act="preset-each" title="Each group three times in a row">Each group ×3</button>
-            <button class="c5p-btn c5p-small ev-danger" data-act="clear"${doc.schedule.blocks.length ? "" : " disabled"}>Clear</button>
-          </div>
+          ${renderQuickFill()}
         </div>
+        ${renderRunOrder(seq)}
       </div>
       <div class="ev-sched-foot">
-        <div class="ev-steps">${preview || `<span class="c5p-hint">The heats appear here in order.</span>`}</div>
+        <span class="c5p-hint">Changes save as you make them.</span>
         <button class="calib-wizard-btn" data-act="close">Done</button>
       </div>`;
   }
 
+  // Ready-made orders for the pop-out. Each returns the blocks for `rounds`
+  // rounds of `ids`; "rows" is the letter preview drawn on its button.
+  let fillRounds = 3;
+  const FILLS = {
+    rotate: { title: "Take turns", desc: "Every group in turn, each round", make: (ids, n) => [{ kind: "rotate", groupIds: ids, times: n }] },
+    each: { title: "Back to back", desc: "All of one group's heats, then the next", make: (ids, n) => ids.map(id => ({ kind: "each", groupIds: [id], times: n })) },
+    snake: { title: "Snake", desc: "The order flips every round, so the last group goes first next", make: (ids, n) =>
+      Array.from({ length: n }, (_, r) => ({ kind: "rotate", groupIds: r % 2 ? [...ids].reverse() : ids, times: 1 })) },
+    reverse: { title: "Reverse", desc: "Take turns, last group first", make: (ids, n) => [{ kind: "rotate", groupIds: [...ids].reverse(), times: n }] },
+  };
+
+  function fillSequence(kind, ids, n) {
+    return sequence(FILLS[kind].make(ids, n), { groups: ids.map(id => ({ id })) });
+  }
+
+  function renderQuickFill() {
+    const ids = doc.groups.map(g => g.id), sample = ids.slice(0, 3);
+    const letters = kind => fillSequence(kind, sample, 2).map(id => `<i>${esc(shortName(byId(doc.groups, id)))}</i>`).join("");
+    return `<div class="ev-quickfill">
+      <div class="ev-quickfill-head"><span class="ev-sec-label">Quick fill</span>
+        <span class="c5p-step"><button class="c5p-btn c5p-small c5p-sq" data-act="fill-rounds" data-d="-1" aria-label="Fewer rounds">−</button>
+          <input type="number" class="c5p-mini" data-f="fill-rounds" min="1" max="50" value="${fillRounds}" aria-label="Rounds">
+          <button class="c5p-btn c5p-small c5p-sq" data-act="fill-rounds" data-d="1" aria-label="More rounds">+</button><span class="c5p-ctl-l">${fillRounds === 1 ? "round" : "rounds"}</span></span></div>
+      <div class="ev-quickfill-grid">${Object.entries(FILLS).map(([kind, f]) => `<button type="button" class="ev-fill" data-act="fill" data-kind="${kind}"${ids.length ? "" : " disabled"} title="${esc(f.desc)}">
+        <span class="ev-fill-letters" aria-hidden="true">${letters(kind)}</span><strong>${f.title}</strong><small>${esc(f.desc)}</small></button>`).join("")}</div>
+      <div class="ev-quickfill-foot"><span class="c5p-hint">${fixedCount() ? "Replaces the heats after the finished ones." : "Replaces the whole order."}</span>
+        <button class="c5p-btn c5p-small ev-danger" data-act="clear"${doc.schedule.blocks.length ? "" : " disabled"}>Clear order</button></div>
+    </div>`;
+  }
+
+  // The heats in order, boxed by round (a pass of a rotate block) or by run
+  // (an each block's group), so the pattern reads at a glance.
+  function renderRunOrder(seq) {
+    if (!seq.length) return `<div class="ev-run-order"><div class="ev-run-title"><span class="ev-sec-label">Running order</span></div><p class="c5p-hint">The heats appear here in order.</p></div>`;
+    const clusters = [];
+    let step = 0, round = 0;
+    for (const b of doc.schedule.blocks) {
+      const ids = b.groupIds.filter(id => byId(doc.groups, id)), times = Math.max(1, Math.min(50, b.times || 1));
+      if (!ids.length) continue;
+      if (b.kind === "each") ids.forEach(id => { clusters.push({ label: byId(doc.groups, id).name, steps: Array.from({ length: times }, () => step++) }); });
+      else for (let t = 0; t < times; t++) clusters.push({ label: `Round ${++round}`, steps: ids.map(() => step++) });
+    }
+    const live = doc.active?.step, next = doc.schedule.pos;
+    const heat = i => {
+      const state = live === i ? "is-live" : raceOfStep(i) ? "is-done" : i === next ? "is-next" : "";
+      const text = live === i ? "loaded" : raceOfStep(i) ? "raced" : i === next ? "next" : "";
+      return `<span class="ev-run-heat ${state}" title="Heat ${i + 1} · ${esc(byId(doc.groups, seq[i])?.name || "")}${text ? ` · ${text}` : ""}"><small>${i + 1}</small><b>${esc(shortName(byId(doc.groups, seq[i])))}</b></span>`;
+    };
+    const raced = seq.filter((_, i) => raceOfStep(i)).length;
+    return `<div class="ev-run-order">
+      <div class="ev-run-title"><span class="ev-sec-label">Running order</span><span class="c5p-hint">${seq.length} heat${seq.length === 1 ? "" : "s"}${raced ? ` · ${raced} raced` : ""}</span>
+        <span class="ev-run-key"><span class="ev-run-heat is-done"></span>Raced<span class="ev-run-heat is-next"></span>Next</span></div>
+      <div class="ev-run-rounds">${clusters.map(c => `<div class="ev-run-round"><span>${esc(c.label)}</span><div>${c.steps.map(heat).join("")}</div></div>`).join("")}</div>
+    </div>`;
+  }
+
+  // Blocks as they were before the current edit, so an edit that would move
+  // a finished heat can be undone.
+  let orderBefore = null, orderNote = "";
+  const snapOrder = () => { orderBefore = copyEvent(doc.schedule.blocks); };
+
   function orderChanged() {
-    doc.schedule.pos = Math.min(doc.schedule.pos, sequence().length);
-    save();
-    renderOrderModal();
+    const fixed = orderBefore ? sequence(orderBefore).slice(0, fixedCount({ ...doc, schedule: { ...doc.schedule, blocks: orderBefore } })) : [];
+    const now = sequence();
+    const moved = fixed.findIndex((gid, step) => now[step] !== gid);
+    orderNote = "";
+    if (moved >= 0) {
+      doc.schedule.blocks = orderBefore;
+      orderNote = `${fixedHeats(fixed.length)} finished or loaded and cannot move. Change the heats after them.`;
+    } else {
+      doc.schedule.pos = Math.min(doc.schedule.pos, now.length);
+      save();
+    }
+    snapOrder();
+    render();
   }
 
   function onOrderChange(e) {
+    if (e.target.dataset.f === "fill-rounds") {
+      fillRounds = Math.max(1, Math.min(50, Math.floor(+e.target.value) || 3));
+      renderOrderModal();
+      return;
+    }
     const t = e.target, holder = t.closest("[data-drag=block]");
     if (!holder || t.dataset.f !== "times") return;
-    const b = byId(doc.schedule.blocks, +holder.dataset.id);
+    const b = doc.schedule.blocks[+holder.dataset.id];
     if (b) b.times = Math.max(1, Math.min(50, Number(t.value) || 1));
     orderChanged();
   }
@@ -1516,7 +1823,7 @@ const RaceEvent = (() => {
     const btn = e.target.closest("[data-act]");
     if (!btn) {
       // A tap on a palette tile adds it at the end, for when dragging is awkward.
-      const tile = e.target.closest(".ev-palette [data-drag]");
+      const tile = e.target.closest("[data-drop=palette] [data-drag]");
       if (!tile) return;
       doc.schedule.blocks.push(tile.dataset.drag === "rotate"
         ? { id: newId(), kind: "rotate", groupIds: [], times: 1 }
@@ -1525,7 +1832,7 @@ const RaceEvent = (() => {
       return;
     }
     const holder = btn.closest("[data-drag=block]");
-    const b = holder && byId(doc.schedule.blocks, +holder.dataset.id);
+    const b = holder && doc.schedule.blocks[+holder.dataset.id];
     switch (btn.dataset.act) {
       case "close":
         closeOrder();
@@ -1540,19 +1847,27 @@ const RaceEvent = (() => {
       case "block-x":
         doc.schedule.blocks = doc.schedule.blocks.filter(x => x !== b);
         break;
-      case "preset-rotate":
-      case "preset-each":
-        if (doc.schedule.blocks.length && !confirm("Replace the heat order?")) return;
-        doc.schedule.blocks = btn.dataset.act === "preset-each"
-          ? doc.groups.map(g => ({ id: newId(), kind: "each", groupIds: [g.id], times: 3 }))
-          : [{ id: newId(), kind: "rotate", groupIds: doc.groups.map(g => g.id), times: 3 }];
-        doc.schedule.pos = 0;
+      case "fill-rounds":
+        fillRounds = Math.max(1, Math.min(50, fillRounds + +btn.dataset.d));
+        renderOrderModal();
+        return;
+      case "fill":
+      {
+        const kind = FILLS[btn.dataset.kind] ? btn.dataset.kind : "rotate";
+        if (doc.schedule.blocks.length && !confirm(fixedCount() ? `Replace the heats after the finished ones with ${FILLS[kind].title}, ${fillRounds} round${fillRounds === 1 ? "" : "s"}?` : `Replace the heat order with ${FILLS[kind].title}, ${fillRounds} round${fillRounds === 1 ? "" : "s"}?`)) return;
+        const fixed = sequence().slice(0, fixedCount());
+        doc.schedule.blocks = blocksFor(fixed).concat(FILLS[kind].make(doc.groups.map(g => g.id), fillRounds).map(b => ({ id: newId(), ...b })));
+        if (!fixed.length) doc.schedule.pos = 0;
         break;
+      }
       case "clear":
-        if (!confirm("Clear the heat order?")) return;
-        doc.schedule.blocks = [];
-        doc.schedule.pos = 0;
+      {
+        if (!confirm(fixedCount() ? "Clear the heats after the finished ones?" : "Clear the heat order?")) return;
+        const fixed = sequence().slice(0, fixedCount());
+        doc.schedule.blocks = blocksFor(fixed);
+        if (!fixed.length) doc.schedule.pos = 0;
         break;
+      }
       default:
         return;
     }
@@ -1562,8 +1877,9 @@ const RaceEvent = (() => {
   function onDragStart(e) {
     const src = e.target.closest("[data-drag]");
     if (!src || e.button > 0 || e.target.closest("button, input, select")) return;
-    drag = { kind: src.dataset.drag, id: src.dataset.id != null ? +src.dataset.id : null, el: src,
-             startX: e.clientX, startY: e.clientY, moved: false, ghost: null };
+    const seat = src.dataset.drag === "seat";
+    drag = { kind: src.dataset.drag, id: seat ? +src.dataset.pid : src.dataset.id != null ? +src.dataset.id : null, el: src,
+             from: seat && src.dataset.from ? +src.dataset.from : null, startX: e.clientX, startY: e.clientY, moved: false, ghost: null };
     src.setPointerCapture(e.pointerId);
     src.addEventListener("pointermove", onDragMove);
     src.addEventListener("pointerup", onDragEnd, { once: true });
@@ -1575,9 +1891,15 @@ const RaceEvent = (() => {
   function dropTarget(x, y) {
     const el = document.elementFromPoint(x, y);
     if (!el) return null;
-    const rot = el.closest("[data-drop=rotate]");
-    if (rot && drag.kind === "group") return { type: "rotate", id: +rot.dataset.id, el: rot };
-    if (el.closest("[data-drop=palette]")) return drag.kind === "block" ? { type: "palette" } : null;
+    if (drag.kind === "seat") {
+      const group = el.closest("[data-drop=group]"), bench = el.closest("[data-drop=bench]");
+      if (group) return +group.dataset.id === drag.from ? null : { type: "group", id: +group.dataset.id, el: group };
+      return bench && drag.from != null ? { type: "bench", el: bench } : null;
+    }
+    const into = el.closest("[data-drop=block]");
+    if (into && drag.kind === "group") return { type: "rotate", id: +into.dataset.id, el: into };
+    const palette = el.closest("[data-drop=palette]");
+    if (palette) return drag.kind === "block" ? { type: "palette", el: palette } : null;
     const lane = el.closest("[data-drop=program]");
     if (!lane) return null;
     const blocks = [...lane.querySelectorAll(".ev-lane > [data-drag=block]")].filter(b => b !== drag.el);
@@ -1609,11 +1931,15 @@ const RaceEvent = (() => {
     }
     drag.ghost.style.left = e.clientX + 8 + "px";
     drag.ghost.style.top = e.clientY + 8 + "px";
+    // Near the top or bottom of the window, scroll so a drop target further
+    // down the page (the tray under the groups, say) can be reached.
+    const edge = 60, h = window.innerHeight || 0;
+    if (h && (e.clientY < edge || e.clientY > h - edge)) window.scrollBy(0, e.clientY < edge ? -14 : 14);
     clearDropMarks();
     const target = dropTarget(e.clientX, e.clientY);
     if (!target) return;
-    if (target.type === "rotate") target.el.classList.add("ev-drop-into");
-    else if (target.type === "palette") document.querySelector(".ev-palette").classList.add("ev-drop-out");
+    if (["rotate", "group", "bench"].includes(target.type)) target.el.classList.add("ev-drop-into");
+    else if (target.type === "palette") target.el.classList.add("ev-drop-out");
     else {
       const line = document.createElement("div");
       line.className = "ev-drop-line";
@@ -1632,14 +1958,15 @@ const RaceEvent = (() => {
     // Let the click that follows pointerup see that this was a drag.
     setTimeout(() => { drag = null; }, 0);
     if (!target) return;
+    if (d.kind === "seat") { moveSeat(d.id, d.from, target); return; }
     const blocks = doc.schedule.blocks;
     if (target.type === "rotate") {
-      const b = byId(blocks, target.id);
+      const b = blocks[target.id];
       if (b && !b.groupIds.includes(d.id)) b.groupIds.push(d.id);
     } else if (target.type === "palette") {
-      doc.schedule.blocks = blocks.filter(b => b.id !== d.id);
+      doc.schedule.blocks = blocks.filter((_, i) => i !== d.id);
     } else if (d.kind === "block") {
-      const moving = byId(blocks, d.id), rest = blocks.filter(b => b.id !== d.id);
+      const moving = blocks[d.id], rest = blocks.filter((_, i) => i !== d.id);
       rest.splice(target.index, 0, moving);
       doc.schedule.blocks = rest;
     } else {
@@ -1648,6 +1975,29 @@ const RaceEvent = (() => {
         : { id: newId(), kind: "each", groupIds: [d.id], times: 1 });
     }
     orderChanged();
+  }
+
+  // Drag a pilot between groups, or to and from the pilots not in a group.
+  // The racing group keeps its seats until the race stops.
+  function moveSeat(pid, from, target) {
+    const source = from == null ? null : byId(doc.groups, from), dest = target.type === "group" ? byId(doc.groups, target.id) : null;
+    const live = raceRunning ? doc.active?.groupId : null;
+    if (live != null && (from === live || dest?.id === live)) { note = "That group is racing. Move its pilots after the race."; render(); return; }
+    if (dest) {
+      if (dest.pilotIds.includes(pid)) return;
+      if (dest.pilotIds.length >= SLOTS) { note = `${dest.name} already has ${SLOTS} pilots.`; render(); return; }
+    }
+    if (source) {
+      source.pilotIds = source.pilotIds.filter(x => x !== pid);
+      if (source.overrides) delete source.overrides[pid];
+    }
+    if (dest) {
+      dest.pilotIds.push(pid);
+      const f = seatFreq(dest, pid), other = dest.pilotIds.find(x => x !== pid && seatFreq(dest, x) === f);
+      note = other ? `${pilotName(pid)} and ${pilotName(other)} share ${chName(f)} in ${dest.name}. Change a channel or use Reassign channels.` : "";
+    } else note = `${pilotName(pid)} is no longer in a group.`;
+    save();
+    render();
   }
 
   // ---- import and export --------------------------------------------------------------------------
@@ -2091,6 +2441,9 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
 
   function onClick(e) {
     if (!doc || graphHost?.contains(e.target)) return;
+    // A menu closes once one of its items is chosen or the click lands elsewhere.
+    const menu = e.target.closest?.(".ev-menu");
+    if (document.querySelectorAll) document.querySelectorAll("#eventPanel .ev-menu[open]").forEach(m => { if (m !== menu || e.target.closest(".ev-menu-list")) m.open = false; });
     const uiButton = e.target.closest("[data-ui-act]");
     if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.handleClick(uiButton)) return;
     const btn = e.target.closest("[data-act]");
@@ -2205,6 +2558,10 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
   if (host) {
     host.addEventListener("change", onChange);
     host.addEventListener("click", onClick);
+    host.addEventListener("pointerdown", e => {
+      if (!doc || !e.target.closest) return;
+      if (e.target.closest("[data-drag=seat]")) onDragStart(e);
+    });
   }
 
   return { show, setEnabled, raceLabel, recordRace, nextHeat, flush, pendingReview, confirmResults, refreshReviewRace, refreshRaceTab: () => { renderRaceTab(); if (graphController && doc) graphController.update(graphApi()); }, reload: load };
