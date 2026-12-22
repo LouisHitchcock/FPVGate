@@ -26,9 +26,9 @@ assert.equal(await page.locator('#historyAnalysisPanel tbody tr').count(),2);
 await page.locator('[data-rh-tab="laps"]').click();assert.equal(await page.locator('#historyAnalysisPanel tbody tr').count(),6);
 assert((await page.locator('#historyAnalysisPanel tbody tr').first().textContent()).includes('1.00s'),'Gate 1 missing');
 await page.locator('[data-rh-lapview="delta"]').click();assert((await page.locator('#historyAnalysisPanel').textContent()).includes('+1.00s'));
-await page.locator('[data-rh-tab="flow"]').click();assert.equal(await page.locator('#historyAnalysisPanel svg[role="img"]').count(),1);assert(!(await page.locator('#historyAnalysisPanel').innerHTML()).includes('NaN'));
+await page.locator('[data-rh-tab="flow"]').click();assert.equal(await page.locator('#historyAnalysisPanel .ev-plot[role="img"]').count(),1);assert(!(await page.locator('#historyAnalysisPanel').innerHTML()).includes('NaN'));
 await page.locator('#historyAnalysisPanel details').evaluate(n=>n.open=true);assert.equal(await page.locator('#historyAnalysisPanel tbody tr').count(),5);
-await page.locator('[data-rh-tab="consistency"]').click();assert.equal(await page.locator('#historyAnalysisPanel svg').count(),1);
+await page.locator('[data-rh-tab="consistency"]').click();assert.equal(await page.locator('#historyAnalysisPanel .ev-cons[role="img"]').count(),1);
 // Detail follows the approved mock-up: four tabs, the original analysis stays populated but hidden.
 assert.deepEqual(await page.locator('#history .rh-tabs [data-rh-tab]').evaluateAll(ns=>ns.map(n=>n.dataset.rhTab)),['results','laps','flow','consistency']);
 assert(!(await page.locator('#historyLegacyAnalysis').isVisible()),'Original analysis should not be shown');assert(await page.locator('#detailContent').textContent().then(s=>s.includes('Alex')),'Original analysis still populated');
@@ -37,7 +37,8 @@ assert.equal(await page.locator('#raceDetailsTitle').textContent(),'Final heat Â
 assert((await page.locator('#historyDetailNotes').textContent()).includes('A real note'),'Race notes shown');
 const summary=await page.locator('#historyFindings').innerText();assert(summary.includes('Alex won by')&&summary.includes('reached Gate 1 first'),'Summary lines: '+summary);
 assert(await page.locator('#historyFindings [data-rh-action="marshal"]').count()===1,'Review line links to Marshal');
-assert.deepEqual(await page.locator('#historyDetailActions [data-rh-action]').evaluateAll(ns=>ns.map(n=>n.textContent)),['Play race','Marshal','Edit','Download']);
+// A race without an RSSI trace offers Edit; Marshal stays reachable from the review line.
+assert.deepEqual(await page.locator('#historyDetailActions [data-rh-action]').evaluateAll(ns=>ns.map(n=>n.textContent)),['Play race','Edit','Download']);
 assert.deepEqual(await page.locator('#raceDetails .rh-detail-end button').evaluateAll(ns=>ns.map(n=>n.textContent)),['Delete','Close']);
 await page.locator('[data-rh-tab="results"]').click();
 assert.deepEqual(await page.locator('#historyAnalysisPanel thead th').evaluateAll(ns=>ns.map(n=>n.textContent)),['#','Pilot','Laps','Time','Gap','Best','Average','Spread','vs previous best']);
@@ -51,7 +52,7 @@ await page.locator('#historyDetailActions [data-rh-action="play"]').click();asse
 // Edit opens the editor on race details; Marshal opens it on the lap chart.
 await page.locator('#historyDetailActions [data-rh-action="edit"]').click();await page.waitForFunction(()=>document.getElementById('marshalModal').style.display==='flex');
 assert(await page.evaluate(()=>document.getElementById('marshalDetails').open),'Edit opens race details');await page.waitForFunction(()=>document.activeElement&&document.activeElement.id==='raceName');await page.evaluate(()=>closeMarshalModal());
-await page.locator('#historyDetailActions [data-rh-action="marshal"]').click();await page.waitForFunction(()=>document.getElementById('marshalModal').style.display==='flex');
+await page.locator('#historyFindings [data-rh-action="marshal"]').click();await page.waitForFunction(()=>document.getElementById('marshalModal').style.display==='flex');
 assert(!(await page.evaluate(()=>document.getElementById('marshalDetails').open)),'Marshal opens the lap chart');await page.evaluate(()=>closeMarshalModal());
 // Delete asks first; dismissing keeps the race.
 await page.locator('#raceDetails .rh-detail-end [data-rh-action="delete"]').click();assert.equal(await page.evaluate(()=>raceHistoryData.length),62,'Cancelled delete kept the race');

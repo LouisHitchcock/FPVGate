@@ -54,6 +54,7 @@ function race({ mode, maxLaps = 0, pilot = "Ann", sync = 0, format = "full", pho
     stopRaceButton: { disabled: false },
     setTimeout: (fn, delay) => { expect(delay).toBe(500); pending.push(fn); },
     maxLaps,
+    heatGraceActive: false,
     raceSyncMode: sync,
     lapFormat: format,
   };
@@ -315,4 +316,85 @@ test.each([
   const r = c5RaceSandbox("1lap", 0, true, { gate1Beep: true, beepEveryLap: true }, format);
   r.pass(3, 0, 1); r.pass(3, 1, 10); r.pass(3, 2, 11);
   expect(r.spoken).toEqual(["BEEP", "BEEP", first, "BEEP", second]);
+});
+
+function c5PrefixSandbox(prefix, format = "laptime", mode = "1lap") {
+  const spoken = [];
+  const racers = [
+    { slot: 0, spoken: "Louis", channel: "R1" },
+    { slot: 3, spoken: "Bea", channel: "R4" },
+  ];
+  const state = { active: true, racers, laps: {}, finished: {} };
+  const stubs = {
+    announcerSelect: { selectedIndex: 0, options: [{ value: mode }] },
+    c5Race: state,
+    lapFormat: format,
+    lapPrefix: prefix,
+    c5GateManaged: true,
+    queueSpeak: (t) => spoken.push(t.replace(/<\/?p>/g, "")),
+    beep: () => spoken.push("BEEP"),
+    announcerExtras: () => ({}),
+    i18n: { t: translated },
+    renderUnifiedRaceView: () => {},
+    updateAnalysisSectionVisibility: () => {},
+    updateRaceLeader: () => {},
+    c5RaceResync: () => {},
+    maxLaps: 0,
+    stopRaceButton: { disabled: false },
+    stopRace: () => {},
+    setTimeout: () => {},
+  };
+  const api = new Function(...Object.keys(stubs),
+    `${["lastLapsTotal", "announceC5RaceLap", "handleC5RaceLap"].map(extractBody).join("\n")}
+     return { announceC5RaceLap, handleC5RaceLap };`)(...Object.values(stubs));
+  return {
+    spoken,
+    pass: (slot, idx, seconds) => api.handleC5RaceLap({ racer: true, pilot: slot, lap: idx, lapTimeMs: seconds * 1000 }),
+  };
+}
+
+test.each([
+  [0, "laptime", "Gate 1 1.20", "race.lap_counter:1, 10.00"],
+  [0, "timeonly", "Gate 1 1.20", "10.00"],
+  [1, "laptime", "Bea Gate 1 1.20", "Bea race.lap_counter:1, 10.00"],
+  [1, "timeonly", "Bea Gate 1 1.20", "Bea, 10.00"],
+  [2, "laptime", "R4 Gate 1 1.20", "R4 race.lap_counter:1, 10.00"],
+  [2, "timeonly", "R4 Gate 1 1.20", "R4, 10.00"],
+  [3, "laptime", "Pilot 4 Gate 1 1.20", "Pilot 4 race.lap_counter:1, 10.00"],
+  [3, "timeonly", "Pilot 4 Gate 1 1.20", "Pilot 4, 10.00"],
+])("C5 lapPrefix=%p with lapFormat=%p", (prefix, format, g1, lap1) => {
+  const r = c5PrefixSandbox(prefix, format, "1lap");
+  r.pass(3, 0, 1.2);
+  r.pass(3, 1, 10);
+  expect(r.spoken).toEqual([g1, lap1]);
+});
+
+test("AudioAnnouncer speakComplexWithPilot honors passed channel/pilot over solo DOM inputs", async () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "data", "audio-announcer.js"), "utf8");
+  const webSpeechCalls = [];
+  const seqCalls = [];
+  const doc = {
+    addEventListener: () => {},
+    getElementById: (id) => (id === "pname" ? { value: "SoloPilot" } : id === "pphonetic" ? { value: "SoloPhonetic" } : null),
+  };
+  const AudioAnnouncer = new Function("window", "document", "localStorage", "navigator", "Audio", "fetch",
+    src + "\nreturn AudioAnnouncer;")(
+    { location: { origin: 'http://localhost' } },
+    doc,
+    { getItem: () => "default", setItem: () => {} },
+    {},
+    function() {},
+    () => Promise.resolve({ ok: false })
+  );
+  const a = new AudioAnnouncer();
+  a.audioEnabled = true;
+  a.webSpeechAvailable = true;
+  a.playVoiceSequence = async (files) => { seqCalls.push(files); return false; };
+  a.decodeVoiceClip = () => {};
+  a.playWebSpeech = async (text) => { webSpeechCalls.push(text); };
+
+  await a.speakComplexWithPilot("R1", 5, 12.34);
+  expect(seqCalls[0][0]).toBe("r1_lap.mp3");
+  expect(seqCalls[1][0]).toBe("ch_r1.mp3");
+  expect(webSpeechCalls[0]).toBe("R 1 Lap 5, 12.34");
 });

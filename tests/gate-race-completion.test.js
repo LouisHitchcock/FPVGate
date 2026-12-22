@@ -159,7 +159,7 @@ test('switching away from C5 retains the browser heat-time limit', async () => {
     c5MultiMode: () => false, c5RacePilotsNow: () => [], beepAudioContext: null,
     audioEnabled: false, audioAnnouncer: null, beep: () => {}, navigator: {},
     startTimer: async () => {}, startDistancePolling: () => {},
-    heatTimeoutId: null, maxHeatTime30s: 1,
+    heatTimeoutId: null, maxHeatTime30s: 1, finishGraceS: 0,
     fetch: jest.fn(async () => ({})),
     setTimeout: jest.fn((fn, delay) => { if (delay === 10500) fn(); return 1; }),
   });

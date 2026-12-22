@@ -1,5 +1,6 @@
 #include <ESPAsyncWebServer.h>
 #include <WiFi.h>
+#include <atomic>
 
 #include "battery.h"
 #include "laptimer.h"
@@ -14,8 +15,9 @@
 #include "c5racecontrol.h"
 #include "eventdirector.h"
 #include "rhlink.h"
+#include "sd_setup.h"
+#include "ntfy.h"
 
-#define WIFI_CONNECTION_TIMEOUT_MS 30000
 #define WIFI_RECONNECT_TIMEOUT_MS 500
 #define WEB_C5_SEND_TIMEOUT_MS 100   // ESP32-C5 multi-pilot view, 10 per second
 #define WEB_RSSI_SEND_TIMEOUT_MS 200
@@ -50,6 +52,8 @@ class Webserver : public TransportInterface {
     /** Disconnect and re-apply AP/STA Wi-Fi mode (public so LCD/UI callers can force a radio reinit). */
     void requestWifiStackReinit();
     void handleWebUpdate(uint32_t currentTimeMs);
+    bool takeSdMountRetry();
+    void finishSdMountRetry(bool mounted, bool busy = false);
     
     // TransportInterface implementation
     void sendLapEvent(uint32_t lapTimeMs) override;
@@ -67,6 +71,7 @@ class Webserver : public TransportInterface {
     void triggerStop();
     void triggerClearLaps();
     void triggerConfigUpdated();  // Notify web clients that config changed from LCD
+    void broadcastC5RaceSync() { pendingC5RaceSync = true; }
     
     // Pending lap/clear for LCD display (poll from main loop)
     bool consumePendingLap(uint32_t& lapMs);
@@ -94,6 +99,9 @@ class Webserver : public TransportInterface {
 
    private:
     void startServices();
+    void serviceApiEffects(uint32_t now);
+    bool queueApiEffect(const char* command, JsonVariantConst args);
+    QueueHandle_t apiEffects_ = nullptr;
 
     Config *conf;
     LapTimer *timer;
@@ -117,7 +125,7 @@ class Webserver : public TransportInterface {
     volatile wifi_mode_t changeMode = WIFI_OFF;
     volatile uint32_t changeTimeMs = 0;
     bool servicesStarted = false;
-    bool wifiConnected = false;
+    bool networkLocked() const;
 
     bool sendRssi = false;
     uint32_t rssiSentMs = 0;
@@ -128,6 +136,10 @@ class Webserver : public TransportInterface {
     
     // Pending config update SSE notification (set on core 1, consumed on core 0)
     volatile bool pendingConfigUpdate = false;
+    volatile bool pendingC5RaceSync = false;
+    // Ethernet settings saved during a race. Reconfiguring the W5500 drops
+    // the link, so the change is applied by handleWebUpdate once timing stops.
+    std::atomic<bool> pendingEthConfigure_{false};
     
     // Pending lap/clear for LCD (set by HTTP handlers, consumed by main loop)
     volatile uint32_t _pendingLcdLap = 0;
@@ -135,6 +147,11 @@ class Webserver : public TransportInterface {
     // Set by /api/system/reboot. The restart is deferred to handleWebUpdate so
     // the response is actually delivered before the device goes down; zero
     // means no reboot pending.
+    enum class SdRetry { Idle, Queued, Mounting, Mounted, Failed, Busy };
+    std::atomic<SdRetry> sdRetry_{SdRetry::Idle};
+    SdSetup sdSetup_;
+    AsyncWebServerRequest* sdSetupUpload_ = nullptr;
+    NtfyNotifier ntfy_;
     volatile uint32_t _rebootRequestedMs = 0;
     volatile bool _pendingLcdClear = false;
 
@@ -155,20 +172,20 @@ class Webserver : public TransportInterface {
     portMUX_TYPE rhPassMux_ = portMUX_INITIALIZER_UNLOCKED;
     // Since boot, for /api/system/info, so a pass missing from RotorHazard can
     // be placed on or beyond the gate. "sent" means queued for the stream.
-    // queueFull and unlinkedCleared are under rhPassMux_; the rest have one
-    // writer, parallelTask.
+    // queueFull is under rhPassMux_; the rest have one writer, parallelTask.
     struct RhPassCounts {
         volatile uint32_t sent = 0;
         volatile uint32_t discarded = 0;        // a connected client's queue refused it
         volatile uint32_t noClient = 0;         // linked, but no stream client connected
         volatile uint32_t queueFull = 0;        // rhPasses_ had no room
-        volatile uint32_t unlinkedCleared = 0;  // queued, then cleared as the link was lost
+        volatile uint32_t unlinked = 0;         // recorded for replay only, no plugin linked
         volatile uint32_t linkLost = 0;         // linked to unlinked transitions
     };
     RhPassCounts rhPassCounts_;
     bool rhWasLinked_ = false;
-    // rawPeak: the C5's 0..1023 peak, or -1 for RX5808 passes (no raw scale).
-    void sendRhPass(uint8_t slot, int64_t us, uint8_t peak, int rawPeak = -1, int64_t levelUs = -1);
+    // seq: the pass's API v1 sequence number. rawPeak: the C5's 0..1023
+    // peak, or -1 for RX5808 passes (no raw scale).
+    void sendRhPass(bool linked, uint8_t slot, int64_t us, uint8_t peak, int rawPeak = -1, int64_t levelUs = -1);
     void sendRhUpdates(uint32_t currentTimeMs);
 
     // Race director event (/api/event): written to EventDirector::UPLOAD as it
@@ -178,15 +195,40 @@ class Webserver : public TransportInterface {
     std::shared_ptr<EventDirector::Lease> eventUploadLease_;
     size_t eventUploadBytes_ = 0;
 
+    // Saved Event templates on the SD card (/api/event-templates). A save is
+    // written to TEMPLATE_UPLOAD as it arrives, then swapped in once complete.
+    int checkTemplateWrite(AsyncWebServerRequest* request, String& path, const char*& error);
+    AsyncWebServerRequest* templateUploadRequest_ = nullptr;
+    String templateUploadPath_;
+    size_t templateUploadBytes_ = 0;
+    bool templateUploadOk_ = false;
+    // Sponsor logos for the broadcast overlay (/api/sponsors), saved the same
+    // way as templates: streamed to SPONSOR_UPLOAD, then swapped in.
+    int checkSponsorWrite(AsyncWebServerRequest* request, String& path, const char*& error);
+    AsyncWebServerRequest* sponsorUploadRequest_ = nullptr;
+    String sponsorUploadPath_;
+    size_t sponsorUploadBytes_ = 0;
+    bool sponsorUploadOk_ = false;
+    // Custom overlays (/api/overlays): user pages in /overlays/<name>/ on the
+    // SD card, uploaded one file at a time the same way, served at /custom/.
+    int checkOverlayWrite(AsyncWebServerRequest* request, String& path, const char*& error);
+    AsyncWebServerRequest* overlayUploadRequest_ = nullptr;
+    String overlayUploadPath_;
+    size_t overlayUploadBytes_ = 0;
+    bool overlayUploadOk_ = false;
+
     // C5 firmware image (/api/c5/firmware), for C5Link::requestUpdate().
     struct C5Image {
         bool ok = false;
         uint32_t size = 0;
         uint8_t sha256[32] = {};
-        char version[16] = {};   // "1.0.0"
+        char version[32] = {};   // C5 app descriptor
         char board[12] = {};     // "c5zero"
         char error[48] = {};
     };
     C5Image c5Image_;
+#ifdef FPVGATE_C5MK_AIO
+    AsyncWebServerRequest *c5Upload_ = nullptr;
+#endif
     void c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t total);
 };

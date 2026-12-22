@@ -11,18 +11,32 @@
 // One lap of one C5 slot. lap 0 is Gate 1 (race start to the first pass).
 struct C5LapEvent {
     uint8_t pilot;
-    uint8_t lap;
+    uint16_t lap;
     uint32_t lapTimeMs;
     bool racer;   // the slot races (its laps count in the race result)
+    // The lap as it counts: discarded laps before it fold into its time and
+    // drop out of the numbering (RotorHazard's discard).
+    uint16_t countedLap;
+    uint32_t countedMs;
 };
 
 // One pass of one slot through the gate, unfiltered (no Gate 1 or minimum
 // lap rules), for the RotorHazard plugin: RotorHazard applies its own.
+struct C5EdgeEvent {
+    uint8_t pilot, threshold;
+    bool entering;
+    uint32_t us;
+    uint16_t raw, peak, frequency;
+};
+
 struct C5Pass {
     uint8_t pilot;
     uint32_t crossingUs;   // micros() at the middle of the pass's RSSI peak
     uint32_t levelUs;      // the same at RotorHazard's 0..255 scale (peak / 4)
     uint16_t peak;         // filtered peak, 0..1023
+    uint32_t enterUs, exitUs;
+    uint16_t frequency;
+    uint16_t floorRaw;
 };
 
 // The highest filtered value over a stretch of samples and the micros() of
@@ -73,13 +87,15 @@ public:
 
     void begin(Config *config, C5Link *link);
     // raceStartMs: millis() when the race started (LapTimer::getRaceStartMs).
-    void start(uint32_t raceStartMs);
+    void start(uint32_t raceStartMs, uint32_t heatMs = 0, uint32_t graceMs = 0);
     void stop();
     void clear();
     void update(uint32_t nowMs);
     bool running() const { return running_; }
     bool allFinished();
+    bool lapCapacityReached();
     uint8_t finishedMask();
+    bool finishedInGrace();
     uint16_t rssi(uint8_t pilot) const { return pilot < C5Link::C5_MAX_PILOTS ? filtered_[pilot] : 0; }
     uint32_t sampleTimeUs(uint8_t pilot) const { return pilot < C5Link::C5_MAX_PILOTS ? lastSampleUs_[pilot] : 0; }
 #if defined(C5_SHARED_MEDIAN_MS) && C5_SHARED_MEDIAN_MS > 0
@@ -109,6 +125,9 @@ public:
     // readers don't take each other's peaks, with the sample times of the
     // peak (see C5Peak). Safe from another task.
     C5Peak takeRhPeak(uint8_t pilot);
+    C5Peak takeV1Peak(uint8_t pilot);
+    bool takeEdge(C5EdgeEvent& event);
+    bool signalInside(uint8_t pilot) const { return inside(pilot) && !belowUs_[pilot]; }
     void takeCaptureFrame(uint8_t* values);
 
 #ifdef C5_TIMING_TRACE
@@ -132,14 +151,35 @@ public:
     // The race pilot's next gate crossing (micros(), at the RSSI peak of the
     // pass), for LapTimer::recordCrossing(). Single-racer races only.
     bool takeRaceCrossing(uint32_t &crossingUs);
-    // This race's laps so far (ms; [0] is Gate 1). Copies up to max; returns
+    // This race's laps so far as they count (ms; [0] is Gate 1): a discarded
+    // lap's time folds into the next counted lap. Copies up to max; returns
     // the count. Safe from another task.
     uint8_t copyLaps(uint8_t pilot, uint32_t *out, uint8_t max);
+    // Every recorded pass, discarded or not, and which ones are discarded
+    // (bit k = raw lap k). Safe from another task.
+    uint8_t copyRawLaps(uint8_t pilot, uint32_t *out, uint8_t max, uint64_t *discarded);
+    // Mark a lap false (or restore it). It stays recorded so the marshal can
+    // change their mind; it just stops counting. Running race only.
+    bool setLapDiscarded(uint8_t pilot, uint8_t index, bool discarded);
+    bool practiceMode() const { return practiceMode_; }
+    uint16_t totalLaps(uint8_t pilot);
+    uint32_t bestLapMs(uint8_t pilot);
+    uint32_t best3ConsecMs(uint8_t pilot);
     // A manual lap for a racing slot, timed when update() next runs and
     // exempt from the minimum lap. False if no race runs or the slot doesn't
     // race. Safe from another task.
     bool requestManualLap(uint8_t pilot);
-
+    void setMinLapMs(uint32_t ms);
+    void updateLiveRoster();
+    bool deleteLap(uint8_t pilot, uint8_t index, bool merge = false);
+    struct LapEdit {
+        uint32_t lapMs[MAX_RACE_LAPS];
+        uint64_t discarded;
+        uint8_t pilot;
+        uint8_t count;
+    };
+    uint32_t lapRevision();
+    bool replaceLapEdits(uint32_t expectedRevision, const LapEdit* edits, uint8_t count);
 private:
 #if defined(C5_SHARED_MEDIAN_MS) && C5_SHARED_MEDIAN_MS > 0
     rhusb::RssiFilter levelFilter_[C5Link::C5_MAX_PILOTS];
@@ -149,6 +189,7 @@ private:
     uint32_t filterSettleUntilMs_ = 0;
     struct Admission : rhusb::JumpState {
         bool held=false;
+        uint16_t enterValue=0;
         C5Peak jumpFull={},keptPeak={};
     } admission_[C5Link::C5_MAX_PILOTS];
     rhusb::Reject jumpConfig_;
@@ -156,15 +197,28 @@ private:
     Config *config_ = nullptr;
     C5Link *link_ = nullptr;
     volatile bool running_ = false;
-    uint32_t raceStartUs_ = 0;
+    int64_t raceStartUs_ = 0;
+    uint32_t lapRevision_ = 0;
     uint8_t maxLaps_ = 0;
     uint32_t minLapMs_ = 0;
     uint8_t finishedMask_ = 0;
+    // Separate from finishedMask_ so a lap discard cannot reopen a pilot who
+    // has already finished in the grace period.
+    uint8_t graceMask_ = 0;
+    uint32_t heatUs_ = 0;
+    uint32_t cutoffUs_ = 0;
     // Lifecycle changes wait for the current sample batch, never for SD IO.
     SemaphoreHandle_t updateMutex_ = nullptr;
     bool inside_[C5Link::C5_MAX_PILOTS] = {};
     uint16_t filtered_[C5Link::C5_MAX_PILOTS] = {};
     volatile uint16_t peakHold_[C5Link::C5_MAX_PILOTS] = {};
+    C5Peak v1Peak_[C5Link::C5_MAX_PILOTS] = {};
+    uint16_t floorRaw_[C5Link::C5_MAX_PILOTS] = {};
+    uint16_t passFloor_[C5Link::C5_MAX_PILOTS] = {};
+    uint32_t enterUs_[C5Link::C5_MAX_PILOTS] = {}, exitUs_[C5Link::C5_MAX_PILOTS] = {};
+    C5EdgeEvent edges_[32] = {};
+    uint8_t edgeRead_ = 0, edgeCount_ = 0;
+    void edge(uint8_t pilot, bool entering, uint32_t us, uint16_t raw, uint8_t threshold);
     C5Peak rhPeak_[C5Link::C5_MAX_PILOTS] = {};          // under lapMux_
     uint32_t lastSampleUs_[C5Link::C5_MAX_PILOTS] = {};
     uint16_t capturePeak_[C5Link::C5_MAX_PILOTS] = {};
@@ -172,9 +226,17 @@ private:
     C5Peak peak_[C5Link::C5_MAX_PILOTS] = {};
     // While a pass waits to end: when the RSSI went below Exit (0 = above it).
     uint32_t belowUs_[C5Link::C5_MAX_PILOTS] = {};
-    uint32_t lastCrossingUs_[C5Link::C5_MAX_PILOTS] = {};
+    int64_t lastCrossingElapsedUs_[C5Link::C5_MAX_PILOTS] = {};
     uint32_t laps_[C5Link::C5_MAX_PILOTS][MAX_RACE_LAPS] = {};
     uint8_t lapCount_[C5Link::C5_MAX_PILOTS] = {};
+    uint64_t discarded_[C5Link::C5_MAX_PILOTS] = {};   // bit k: laps_[p][k] is discarded
+    static_assert(MAX_RACE_LAPS <= 64, "discarded_ holds one bit per lap");
+    // From laps_ and discarded_: best lap, best 3 and finished. lapMux_ held.
+    void recountLocked(uint8_t pilot);
+    bool practiceMode_ = false;
+    uint16_t totalLaps_[C5Link::C5_MAX_PILOTS] = {};
+    uint32_t bestLapMs_[C5Link::C5_MAX_PILOTS] = {};
+    uint32_t best3ConsecMs_[C5Link::C5_MAX_PILOTS] = {};
     volatile uint8_t racerMask_ = 0;
     volatile uint8_t racerCount_ = 0;
     static constexpr uint8_t CROSSING_QUEUE = 8;

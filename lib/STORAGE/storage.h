@@ -1,7 +1,11 @@
 #ifndef STORAGE_H
 #define STORAGE_H
 
+#include <functional>
 #include <Arduino.h>
+#include <FS.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <vector>
 #include "config.h"
 
@@ -34,7 +38,8 @@ class Storage {
     bool appendBinaryFile(const String& path, const uint8_t* data, size_t len);
     bool readFile(const String& path, String& data);
     bool readBinaryFile(const String& path, std::vector<uint8_t>& out);
-    size_t readBinaryRange(const String& path, size_t offset, uint8_t* out, size_t len);
+    // fileSize, when given, receives the file's size from the same open.
+    size_t readBinaryRange(const String& path, size_t offset, uint8_t* out, size_t len, size_t* fileSize = nullptr);
     // Overwrite len bytes at offset without rewriting the rest of the file.
     bool patchBinaryFile(const String& path, size_t offset, const uint8_t* data, size_t len);
     bool fileSize(const String& path, size_t& out);
@@ -45,7 +50,15 @@ class Storage {
     bool recoverFile(const String& path);
     bool exists(const String& path);
     bool mkdir(const String& path);
-    bool listDir(const String& path, std::vector<String>& files);
+    // Names of the files in path, or of its subfolders when directories is set.
+    bool listDir(const String& path, std::vector<String>& files, bool directories = false);
+    // Removes an empty folder.
+    bool removeDir(const String& path);
+    // Calls fn(name) for each regular file in `path` without building a list
+    // of every name (a large /races holds thousands). The SD lock is taken
+    // per directory step, so fn may call other Storage methods. Return false
+    // from fn to stop early. Returns false if the directory cannot be read.
+    bool forEachFile(const String& path, const std::function<bool(const String&)>& fn);
     
     // Storage info
     uint64_t getTotalBytes();
@@ -57,11 +70,33 @@ class Storage {
     bool migrateSoundsToSD();
     bool copyDirectory(const String& srcPath, const String& dstPath, bool deleteSource = false);
 
+    // Keep-open streaming append helpers for high-rate captures (RaceRssiRecorder).
+    bool streamAppendOpen(File& file, const String& path);
+    bool streamAppendWrite(File& file, const uint8_t* data, size_t len, bool flushNow);
+    bool streamAppendFlush(File& file);
+    void streamAppendClose(File& file);
+
+    // Universal recursive SD mutex (active on all boards, independent of LCD_UI).
+    static bool lockSdGlobal(TickType_t timeout = pdMS_TO_TICKS(2000));
+    static void unlockSdGlobal();
+    struct SdGuard {
+        bool locked;
+        explicit SdGuard(TickType_t timeout = pdMS_TO_TICKS(2000)) : locked(lockSdGlobal(timeout)) {}
+        ~SdGuard() { if (locked) unlockSdGlobal(); }
+        SdGuard(const SdGuard&) = delete;
+        SdGuard& operator=(const SdGuard&) = delete;
+    };
+
     // Unmount SD cleanly before deep sleep / power-off (flush FAT). Safe to call if SD not mounted.
     void shutdownForPowerOff();
     
    private:
     bool sdAvailable;
+    uint64_t cachedUsedBytes = 0;
+    bool usedBytesValid = false;
+    bool usedBytesDirty = false;
+    uint32_t lastUsedRefreshMs = 0;
+    void markUsedBytesDirty();
     
 #ifdef HAS_SD_CARD_SUPPORT
     bool initSD();

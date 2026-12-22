@@ -1,273 +1,281 @@
-# FPVGate user guide
+# FPVGate user guide (v1.9.1)
 
-For `V1.9.0` / `1.9.0-alpha-5`. Start with
-[Getting started](GETTING_STARTED.md) for wiring, flashing and SD preparation.
-This guide describes current behavior rather than older release procedures.
+How to run FPVGate day to day. Start with [Getting started](GETTING_STARTED.md)
+for wiring, flashing and SD preparation. Every control is listed in the
+[Settings reference](SETTINGS_REFERENCE.md).
 
 ## Connecting to FPVGate
 
-| Connection | Address and behavior |
+| Connection | Address and behaviour |
 | --- | --- |
 | Wi-Fi access point | Join `FPVGate_XXXX`, password `fpvgate1`; open `http://192.168.4.1` |
-| Wi-Fi station | Enter your network credentials in WiFi & Connection, apply/reboot, then use the router-assigned address |
-| USB networking | Native USB on the six shipping targets; open `http://192.168.7.1` on Windows/Linux |
-| Ethernet | S3-ETH: DHCP; after 45 s without a lease, fixed `192.168.8.1/24` |
+| Wi-Fi station | **Configuration > Connections > Wi-Fi network**, apply (the gate restarts), then use the router-assigned address or `http://fpvgate.local` |
+| USB networking | Native USB on the six shipping boards; open `http://192.168.7.1` (Windows/Linux) |
+| Ethernet (S3-ETH) | DHCP; after the fallback timeout (default 45 s) `192.168.8.1/24`; or a Static IP |
 
-`http://fpvgate.local` is a convenience when mDNS works. Use IP addresses
-for several gates on one network and when a phone cannot resolve the name.
-The AP firmware sets channel 6 and permits four clients; those clients are
-viewers/controllers, not the number of timed pilots.
-
-Wi-Fi station failure on initial connection falls back to the access point.
-Saved credentials and router availability determine the startup mode. USB
-networking coexists with Wi-Fi. On S3-ETH it is suspended while the Ethernet
-link is up; direct Ethernet needs your computer set to an address such as
-`192.168.8.2/24` because the fallback is not a laptop DHCP server.
-
-### USB connection (ESP32-S3, firmware 1.8.0 and later)
-
-The supported builds expose RNDIS networking and CDC serial together.
-No COM-port selection is needed in the web page. Use a data-capable cable
-and the native USB connector. A USB-to-UART bridge is a different port.
-macOS does not provide the RNDIS support used by this firmware; use Wi-Fi
-or Ethernet. Retained LCD, LilyGO, Super Mini and Plus source targets do not
-define the USB-network flag. See [USB networking](USB_NETWORKING.md).
-
-If USB does not return after flashing, unplug/replug and check that the board
-has left its bootloader. If needed, enter BOOT recovery and flash the correct
-release again. Close serial monitors while flashing.
+`http://fpvgate.local` needs mDNS. Use IP addresses when several gates share
+a network or a phone can't resolve the name. The access point runs on Wi-Fi
+channel 6 (channel 1 with the ELRS backpack enabled) and accepts four
+clients: viewers and controllers, not timed pilots. If the gate can't join
+your Wi-Fi at startup it falls back to its access point. Full details,
+including direct-cable laptop setup: [Networking](NETWORKING.md).
 
 ## Web interface overview
 
-Race shows live standings and lap/consistency charts. Calibration sets detection
-thresholds. Race History lists saved races and the editor. Settings opens grouped
-configuration, network, interface, system and diagnostics controls. Event Mode
-adds an Event tab for C5 club sessions.
+The top bar has **Race**, **Race History**, **Calibration**, **Configuration**
+and, with Event Mode on, **Event**. Configuration opens a dialog with 13 pages
+in four groups (Race setup, Device, Interface, Maintenance); on a phone use the
+**Settings category** menu.
 
-![Alpha multi-pilot race](../images/screenshots/v1.9.0/race-multi-pilot.png)
+![Multi-pilot race](../images/screenshots/v1.9.0/race-multi-pilot.png)
 
-Settings generally save through the page. Wait for Save/Saved feedback before
-starting a heat or disconnecting. Wi-Fi application and firmware updates have
-their own reboot behavior.
+**Save Configuration** stores device values; wait for *Configuration saved*
+before racing or unplugging. Wi-Fi changes, ELRS and firmware updates have
+their own restart behaviour.
 
-## Configuration
+## Receiver and pilots
 
-### Receiver and pilot information
+- **RX5808 / Novacore**: single receiver. Set band and channel on
+  **Configuration > Pilot & channel**. Novacore adds filter controls under
+  **Receiver & battery**.
+- **ESP32-C5 Multi-Pilot**: up to eight slots, each with channel, name, spoken
+  name, colour, Enter/Exit and a Race tick. Edit them on the 8-pilot board
+  (**Pilot & channel**) or the Calibration tab. A slot without Race still scans
+  for observation; channel *Off* parks it. The C5MK AIO is fixed to the C5.
 
-RX5808 and Novacore are conventional single-receiver modes. Novacore has
-separate filter controls. ESP32-C5 provides up to eight frequency slots with
-names, spoken names, colors, Enter/Exit levels and Race participation.
-C5MK AIO forces C5 at defaults, saved-config load and attempted receiver changes.
+C5 frequencies are 5180-5917 MHz (no Boscam E7/E8). See
+[C5 multi-pilot](C5_MULTI_PILOT.md).
 
-For a C5, use Calibration's cards for each pilot. An unticked Race slot can
-still scan for observation; a frequency of Off disables that slot. Stop before
-changing participation, frequency, gain or thresholds. C5 frequencies are
-5180–5917 MHz; Boscam E7/E8 are outside that range. Choose channels appropriate
-to local RF rules and your transmitters.
+## Race setup
 
-### Race setup
+**Configuration > Race & timing**:
 
 | Setting | Meaning |
 | --- | --- |
-| Number of Laps | 0 is unlimited; page slider is 0–50 real laps |
-| Minimum Lap Time | Stored in tenths of a second, 0.1–20.0 s; default 2.0 s |
-| Maximum Heat Time | 0 unlimited; otherwise 30-second blocks up to 30 minutes |
-| Countdown | Classic "Less than 5" with randomized delay, or 10-second countdown |
+| Number of Laps | 0 = unlimited; 0-50 real laps |
+| Maximum Heat Time | 0 = unlimited; 30 s steps up to 30 minutes |
+| Minimum Lap Time | 2.0 s default; UI 1-20 s |
+| Race Countdown | *Less than 5* (spoken, random 1-5 s) or *10 Second Countdown* |
 
-Gate 1 does not count toward the lap limit. The C5 controller accepts at most
-63 real laps because the per-pilot array holds 64 crossings including Gate 1.
-Unlimited does not mean unbounded storage. A DNS pilot never reaches a lap
-limit; set a heat limit or stop manually.
+Gate 1 never counts towards the lap limit. On a C5 each pilot can log up to 63
+real laps per race. A pilot who never finishes cannot end a lap-limited race:
+set a heat limit or stop manually.
 
-### Announcer and voice settings
+### Practice Mode
 
-None, Beep, Lap Time, 2 Consecutive and 3 Consecutive control browser callouts.
-The consecutive modes use rolling totals of that pilot's last two/three real
-laps, excluding Gate 1, once enough laps exist. Pilot/Lap/Time, Lap/Time and
-Time Only control the single-pilot phrase format.
+Turn on **Configuration > User Interface > Race workflow > Practice Mode**. A
+*Practice Mode* badge appears on the Race tab. Start is immediate, and lap and
+heat limits are ignored. On a C5 the gate keeps Gate 1 plus the latest 63
+laps per pilot (older laps roll off without using more memory) while the total
+lap count, best lap and best 3 consecutive keep counting. When you stop,
+nothing is written to history; press **Save Practice Session** to keep it,
+or **Clear**.
 
-Select Sarah/default, Rachel, Adam, Antoni, Matilda, German, Spanish, French
-or Web Speech. Pre-recorded MP3s come from the selected SD voice directory;
-missing phrases can fall back to the browser's Web Speech. There is no
-bundled Piper synthesizer. C5 pilot-name/time speech can use Web Speech
-directly, so offline behavior depends on the installed browser voices.
+## Announcer and voice
 
-Tap/click Enable Audio before racing, especially on mobile. Browser volume
-and buzzer volume are independent. Speech rate is configurable (0.1–2.0);
-firmware default is 1.0, while the announcer class starts at 1.3 before config
-loads. Keep a page open for spoken announcements.
-See [voice packs](MULTI_VOICE_SETUP.md).
+**Configuration > Audio & announcer**:
+
+- **Announcer Type**: None, Beep, Lap Time, 2 or 3 Consecutive Laps Time
+  (rolling totals, Gate 1 excluded).
+- **Prefix Before Time**: None · Pilot Name ("Louis") · Channel ("R1") ·
+  Pilot Number ("Pilot 1"). Channel works well for practice and multi-pilot
+  heats.
+- **Time Detail**: *Lap # + Time* ("Lap 5, 12.34") or *Time Only* ("12.34").
+- **Sample Callout** previews the combination; **Test Callout** speaks it.
+- Beeps (style, every lap, Gate 1 beep, say lap time too) are saved per browser.
+- **Voice**: Sarah, Rachel, Adam, Antoni, Matilda, German, Spanish, French
+  packs (MP3s from the SD card) or Web Speech. Missing phrases fall back to Web
+  Speech. **Download voice pack** keeps a copy in the browser.
+- **Voice playback** must be switched on in each browser (a tap is required on
+  iOS). **Beep Volume** controls browser audio, not the gate buzzer.
+
+Keep a page open for spoken announcements. See [voice packs](MULTI_VOICE_SETUP.md).
 
 ## Calibration
 
-Use the actual antenna, transmitter power, mounting and racing environment.
-Observe background RSSI first; then record several representative passes.
+Calibrate with the real antenna, mounting, VTX power and location. Enter must
+be above the noise and below the weakest pass peak; Exit sits lower than Enter.
+The lap is timed at the peak, the moment the quad is closest.
 
-Enter must be above noise but below the pass peak. Exit should be lower than
-Enter. Test slow passes and normal-speed passes, and set a minimum lap time
-that rejects retriggers without rejecting a valid lap. Recalibrate after
-changing RF gain, antenna, power or placement.
+- RX5808/Novacore: the **Wizard** records the empty gate and your passes,
+  supports ignore regions and editable results.
+- C5: **Auto-calibrate** suggests per-pilot thresholds from distinct passes
+  and previews them before you apply.
 
-The RX5808 wizard records passes, supports ignoring noisy sections and lets
-you review calculated thresholds/minimum lap time before saving.
-C5 calibration operates per pilot and can calculate several pilots together;
-weak/no-pass captures retain their existing thresholds. Follow the
-[C5 calibration guide](C5_MULTI_PILOT.md#setting-enter-and-exit).
+Full guide with diagram: [Calibration guide](CALIBRATION_GUIDE.md).
 
-![Alpha C5 calibration](../images/screenshots/v1.9.0/calibration.png)
+![C5 calibration](../images/screenshots/v1.9.0/calibration.png)
 
 ## Racing
 
-1. Confirm receiver online, correct racers/channels, calibration, saved settings
-   and voice playback.
-2. Start and wait for the countdown.
-3. The first crossing is Gate 1; lap 1 is the next crossing minus Gate 1.
-4. Stop manually or let the applicable lap/heat limits stop the race.
-5. Wait for history persistence before Clear or power-down.
+1. Check the receiver is online, the right pilots/channels race, thresholds
+   are calibrated and voice playback works.
+2. **Start** and wait for the countdown (none in Practice Mode).
+3. The first crossing is **Gate 1**; lap 1 runs from Gate 1 to the next pass.
+4. Stop manually, or let the lap/heat limits stop the race.
+5. Wait for the save to finish before Clear or power-down.
 
-In C5 mode the S3 owns completion and history. Each pilot stops accumulating
-laps at their own limit; the race ends when all racers finish or the heat
-limit/manual Stop fires. A failed save stays in RAM and blocks Start/Clear.
-Fix storage and retry Stop. A successful HTTP stop only queues work: clients
-must wait until the gate is no longer busy and the save has completed.
+**C5 races are gate-managed:** each pilot stops at their own lap limit; the
+race ends when all racers finish, at the heat limit or on Stop; and history is
+saved by the gate even with every browser closed. A scored heat also stops
+when a pilot reaches the 64 crossings the gate can record (Gate 1 plus 63
+laps), with a banner saying why. Reopening the page picks the
+race up from the gate.
 
-Closing every browser does not stop a C5 race or its automatic save. Unreleased
-alpha source also records Event results/loads the next heat on the gate;
-published Alpha 5 images still need a page for that Event processing. Closing
-the page stops browser speech. Non-C5 race
-auto-completion/history still uses the previous browser flow. See
-[gate completion](GATE_RACE_COMPLETION.md) for limits and recovery.
+**Live editing (C5):** during a race you can adjust a pilot's Enter/Exit, name
+and the Min Lap Time from the Calibration tab, and click a pilot's name on
+the Race screen to open Visual Marshal
+on the race so far (or on the saved race, once it has stopped). Changes apply immediately and are saved to flash at Stop.
+Channels stay locked.
+See [Live mid-race editing](CALIBRATION_GUIDE.md#live-mid-race-editing-c5).
+
+**Discarding a false lap (C5):** press **✕** next to a lap in the race table.
+The lap stops counting and its time folds into the next lap, but it stays on
+record, struck through, so **Restore** brings it back. Discarded laps are
+saved with the race and shown in History and Visual Marshal. See
+[Discarding a lap](CALIBRATION_GUIDE.md#discarding-a-lap).
+
+**If the save fails** (usually the SD card), a banner offers **Retry Save** or
+**Discard & Reset**. The race stays in RAM until one succeeds; Start and Clear
+are blocked meanwhile. See [Troubleshooting](TROUBLESHOOTING.md#sd-cards).
+
+Non-C5 races keep the browser-driven completion and history save. See
+[gate race completion](GATE_RACE_COMPLETION.md).
 
 ## Race synchronization (multi-timer)
 
-Conventional receivers can use Personal, Master or Slave roles and up to five
-configured peer timers. Put them on a reachable shared network, use unique IP
-addresses and test start/stop/lap delivery before flying. Use one controlling
-master. Browser displays/announcements remain part of that workflow.
-
-C5 selection forces Multi mode, including a one-racer C5 heat. It cannot be
-used as a chained Master/Slave timer. RotorHazard is a separate plugin/API
-integration and supports C5 nodes; it is not a C5 sync role.
+RX5808/Novacore gates can link as Personal, Master or Slave with up to five
+peers (**Configuration > Connections > Linked timers**). Put them on one
+network, use unique IP addresses and test start/stop/lap delivery before
+flying. C5 gates always run in Multi mode and cannot be chained; RotorHazard
+is a separate [plugin integration](ROTORHAZARD_INTEGRATION.md).
 
 ## Event Mode
 
-Enable Event Mode under User Interface with C5 selected. Create the roster,
-assign pilot channels and calibration, define groups of up to eight, and choose
-formats. Formats include most laps/fastest time, first to a lap limit, fastest
-lap and fastest three consecutive laps.
+Enable **Configuration > User Interface > Race workflow > Event Mode** with the
+C5 selected. The **Event** tab has *Run event*, *Pilots & setup* and
+*Results*. Build a roster, groups of up to eight, formats (most laps/fastest
+time, first to the lap limit, fastest lap, fastest 3 consecutive) and a heat
+order. Seed by roster order, random, Elo, best 3 consecutive or fastest lap.
+Pick a display style (Club or Node Editor) under
+**User Interface > Event Director**.
 
-Seed by roster order, random order, Elo, best three consecutive or fastest lap.
-Build a heat order with repeated groups or rotations, then load the heat and
-check its C5 slots. Each group can have channel overrides. A saved race is
-recorded against the loaded heat; automatic progression loads the next heat.
-
-In unreleased alpha source, result recording and next-heat loading run on the
-gate without a page. Next-heat loading never starts a race automatically.
-Editing/seeding still use the director page. Stale concurrent edits are rejected;
-export unsaved work before **Reload from gate**. See the
-[Event progression/recovery contract](GATE_EVENT_PROGRESSION.md), including the
-remaining physical tests. Export the event and history before a major update.
+The gate records each saved race against its heat. **Next Heat** or **Confirm
+& Next Heat** loads the next group and clears the displayed times. Start the
+next race when the pilots are ready.
+Editing and seeding need the page. Pilots, seeding, groups and upcoming heats
+can be changed while a heat is running; the changes save when it stops (see
+[Editing during a race](EVENT_DIRECTOR_UI.md#editing-during-a-race)). Export the event and history before a major
+update. See [Event Director](EVENT_DIRECTOR_UI.md) and
+[Event progression](GATE_EVENT_PROGRESSION.md).
 
 ## Race analysis
 
-Fastest Lap and Fastest 3 Consecutive show the best eligible pilot in a C5
-race. Best 3 Laps (not necessarily consecutive) and Median Lap use the leader,
-as in legacy history summary fields. The leader is most crossings, then lowest
-elapsed time. Gate 1 is excluded from real-lap statistics.
-
-Lap Times and Consistency are chart tabs; User Interface controls their
-visibility. Use per-pilot lap columns/legend to interpret multi-pilot data.
+Fastest Lap and Fastest 3 Consecutive show the best eligible pilot; Best 3
+Laps and Median Lap use the leader (most crossings, then lowest elapsed time).
+Gate 1 is excluded. **User Interface > Race controls & charts** adds
+Consistency and Lap Times chart tabs.
 
 ## Race history
 
-History includes lap arrays, identities, notes/tags and statistics.
-Stopping an entirely empty C5 race does not create a record; other racers
-with no crossings remain in a nonempty multi-pilot result. Wait for save
-confirmation before editing or deleting.
+History stores laps, pilot identities, notes/tags and statistics. An entirely
+empty C5 race is not saved; racers without crossings remain in a non-empty
+multi-pilot result.
 
-### Marshalling mode (lap editing)
+After power-on the gate lists the races on the SD card in the background, and
+Race History says it is busy until that is done. It takes a few seconds for a
+few hundred races and grows faster than the count: about 3 minutes for 1,000
+races on a C5MK AIO, because every file lookup reads the whole races folder.
+Timing works throughout. Past a few hundred races, export your history and
+clear it to keep start-up quick. The gate lists the newest 5,000 races (300 on
+boards without PSRAM, such as the ESP32-S3 DevKit build); older files stay on
+the card but are not shown.
 
-Open a saved race and choose Edit. With a recorded trace, select the pilot
-before moving, adding, removing or recalculating crossings. Show All Channel
-Traces is a reference overlay: edits apply to the selected pilot. Switching
-pilots retains their edits, and Save Changes writes every pilot.
+### Visual Marshal (lap editing)
 
-Missing, corrupt or legacy remote-pilot traces use typed lap entry instead.
-Multi-pilot recordings use physical slots 0–7, so gaps in the roster do not
-relabel a trace. Review graphs are nominally 20 ms peak-held samples, not the
-full-rate detector input; editing from them does not preserve original
-microsecond detection precision.
+Open a race and choose **Marshal** (races with an RSSI trace) or **Edit**.
+Select the pilot, then move, add, discard or delete crossings, or adjust
+Enter/Exit/Min Lap and **Recalculate Laps** to preview. A discarded crossing
+stays on the chart, dashed and grey, and is kept with the race; a deleted one
+is removed. The race editor has the same **Discard** / **Restore** per lap.
+**Save Changes** writes every pilot's edits. **Apply to Current Pilot** copies the Enter/Exit to the matching pilot
+and channel in the current C5 setup. Review graphs are ~20 ms peak-held
+samples, so recalculated times can differ slightly from the live ones.
 
 ### Export, import and deletion
 
-Use the history export/import controls for race JSON. JSON does not include
-the binary `.rssi` sidecar; back up the SD files too if you need later visual
-marshalling. Importing JSON cannot reconstruct a missing RF trace.
-Deleting races is permanent from the device unless you kept a backup.
+Export/import race JSON from History. JSON does not include the binary
+`.rssi` traces: copy the SD card too if you want to marshal later. Deleting a
+race is permanent unless you kept a backup.
 
-## LED control
+## LEDs and gate LED controllers
 
-Board-specific LED outputs support ten presets, brightness, speed and colors.
-Manual override prevents race events from changing your selected effect.
-The LCD source target has no configured RGB LED. C5 internal pilot-specific
-crossing flashes and full LCD/overlay parity are not established by browser
-support; test the exact board/feature before relying on it.
+**Configuration > LEDs & gate control**: ten presets, brightness, speed,
+colours and Manual LED Control (race events leave the LEDs alone).
 
-Gate LED webhooks are separate HTTP requests to external controllers.
-Configure reachable controller IPs and test /Lap, /RaceStart and /RaceStop
-behavior. They do not power or directly drive a physical LED strip.
+Gate LED controllers are other gates' LED boxes, WLED strips or anything else
+that answers HTTP. Add up to ten under **Connections > LED controllers**:
+press **Find devices** to list devices on the gate's hotspot and devices that
+advertise themselves on the network, or type an IP. Click a name to rename it
+and press **Flash** to check it answers.
 
-## Advanced features
+Then, under **LEDs & gate control > Gate LED controllers**, turn on **Light
+gates on race events** and tick what each controller does: race start (2 ×
+green), race stop (2 × red), every lap (white) and leader colour. **Light**
+sends a colour or effect to one controller and **Set colour** to all of them.
+Controllers work over Wi-Fi station, the gate's hotspot or Ethernet.
 
-### OSD overlay
+## Overlays (OBS)
 
-Use the overlay controls from the interface. `/vert-OSD` serves the vertical
-OSD and `/handcamOverlay` the handcam overlay. Verify the view with your race
-mode before using it in OBS: legacy overlays primarily consume single-pilot
-events and are not an eight-pilot scoreboard.
+**Configuration > Streaming & overlays** has three groups:
 
-### Battery monitoring
+- **Multi-pilot broadcast** (`/broadcast.html`): pilot tags, clock, timing
+  tower, standings strip, callouts, lineup and results cards for a grid of up
+  to eight feeds. Pick a preset, theme and feed area; the preview at the top
+  updates as you go. Sponsor PNGs uploaded here (SD card) rotate on the clock,
+  between races or in a corner. **Demo race in OBS** adds `demo=1` so scenes
+  can be set up without flying.
+- **Single-pilot overlays**: Horizontal OSD (`/osd.html`), Vertical OSD
+  (`/vert-osd.html`) and Handcam Overlay (`/handcamOverlay`).
+- **Custom overlays**: your own pages, uploaded to the SD card and served at
+  `/custom/<name>/`. See [Custom overlays](CUSTOM_OVERLAYS.md).
 
-Use the correct divider and enable the display where the firmware includes
-the capability. Set chemistry, cells and divider ratio, then compare against
-a meter. The low-battery warning is browser-driven and requires the page open;
-it is not a pack-protection circuit. See [battery details](BATTERY_MONITORING.md).
+Add them as OBS Browser Sources at 1920 × 1080 (1080 × 1440 vertical). Check
+them with your race mode before going live.
 
-### Tracks, themes and language
+## Battery monitoring
 
-Tracks hold distance, image and notes (up to 50). Select the intended track
-before starting; C5 freezes race metadata at start. Distance/stat summary
-widgets may use the legacy leader rather than eight independent totals.
+Fit the correct divider, enable **Receiver & battery > Battery Monitoring**,
+set chemistry, cells and ratio, and compare with a meter. The low-battery
+alert is browser-driven and needs the page open. See
+[Battery monitoring](BATTERY_MONITORING.md).
 
-User Interface selects the theme, custom colors and language. English, German,
-Spanish, French and Simplified Chinese locales exist; newer Event/C5 text is
-not completely translated. Voice language and interface language are separate.
+## Tracks, themes and language
 
-### Config backup and restore
+Tracks hold distance, image and notes (up to 50). **User Interface** sets the
+theme (23 built in plus custom colours) and language (English, French,
+Spanish, German, Simplified Chinese); voice language is separate.
 
-Export device settings before changing firmware, then review restored board,
-receiver and RF values. A config export is not a race/trace/event backup.
-C5MK AIO enforces its fixed receiver even when loading older settings.
+## Backup and updates
 
-### Updates
+- **Firmware & backup > Download Config / Import Config**: a config export is
+  not a race, trace or event backup.
+- **Install Update** downloads the matching stable firmware and filesystem in
+  your browser and passes them to the gate; it shows board and versions and
+  flags downgrades. **Use my own files** uploads local images.
+- **C5 receiver firmware** updates the C5 over the link (about 30 s; no lap
+  timing meanwhile).
+- Don't update during a race; keep power stable. See
+  [release process](RELEASE_PROCESS.md).
 
-System offers device updates from a file or published firmware and C5 updates
-when the receiver supports the link update protocol. Match board identity,
-app-slot size and installed filesystem layout. Keep power stable and avoid
-updating during a race. A source branch change does not update installed
-devices or published images. See [release procedures](RELEASE_PROCESS.md).
+## Diagnostics
 
-## Diagnostics and troubleshooting
+**Configuration > Diagnostics**: Debug Mode (RSSI overlay and pop-out window),
+**Retry SD mount**, **Run System Self-Test** (18 checks, plus C5 identity),
+**Test buzzer**, **Run C5 Checks**, logs (**Save Log to SD Card**,
+**Download log.txt**), **SPI Mod Test** and the **System Monitor**. Run tests
+between heats: the self-test writes temporary files and sounds the buzzer.
 
-Diagnostics exposes logs, debug RSSI and an 18-check self-test with
-Pass/Fail/Skip. Self-test writes temporary files and tests the buzzer: run it
-between heats. Use the C5 debug window for multi-pilot traces; the legacy
-small overlay is for conventional RSSI.
-
-Check power/receiver first for missing samples, calibration/minimum lap for
-double laps, storage/save state for history failures, and the actual target
-for absent USB or speaker features. Report firmware stage, exact board,
-connection, receiver version, reproduction steps and relevant logs.
-[Hardware troubleshooting](HARDWARE_GUIDE.md#troubleshooting) gives wiring checks.
-
-
+When reporting a problem include the firmware version, exact board,
+connection type, C5 version, steps to reproduce and `log.txt`. See
+[Troubleshooting](TROUBLESHOOTING.md).

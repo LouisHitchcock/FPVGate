@@ -3,10 +3,42 @@
 #include <map>
 #include <vector>
 #include <algorithm>
+#include <functional>
 class Storage {
 public:
     std::map<std::string, std::vector<uint8_t>> files;
     bool failWrite = false, failReplace = false, failDelete = false;
+    bool sdAvailable = true;
+    bool failList = false;
+    String failRead;
+    std::function<void(const String&)> onRead;
+    bool isSDAvailable() const { return sdAvailable; }
+    bool mkdir(const String&) { return true; }
+    bool listDir(const String& dir, std::vector<String>& names) {
+        names.clear();
+        if (failList) return false;
+        const String prefix = dir + "/";
+        for (const auto& file : files) {
+            if (file.first.find(prefix) == 0) names.emplace_back(file.first.substr(prefix.size()));
+        }
+        return true;
+    }
+    bool forEachFile(const String& dir, const std::function<bool(const String&)>& fn) {
+        std::vector<String> names;
+        if (!listDir(dir, names)) return false;
+        for (const String& name : names) if (!fn(name)) break;
+        return true;
+    }
+    bool readFile(const String& path, String& out) {
+        if (onRead) onRead(path);
+        if (path == failRead || !exists(path)) return false;
+        const auto& data = files.at(path);
+        out.assign(data.begin(), data.end());
+        return true;
+    }
+    bool writeFile(const String& path, const String& data) {
+        return writeBinaryFile(path, reinterpret_cast<const uint8_t*>(data.data()), data.size());
+    }
     bool exists(const String& p) { return files.count(p); }
     bool fileSize(const String& p, size_t& n) { if (!exists(p)) return false; n = files[p].size(); return true; }
     size_t readBinaryRange(const String& p, size_t at, uint8_t* out, size_t n) {
@@ -27,5 +59,10 @@ public:
         if (failReplace || !exists(from)) return false;
         files[to] = files[from]; files.erase(from); return true;
     }
-    bool recoverFile(const String&) { return true; }
+    bool recoverFile(const String& path) {
+        const String backup = path + ".bak";
+        if (!exists(path) && exists(backup)) return replaceFileSafely(backup, path);
+        files.erase(backup);
+        return true;
+    }
 };

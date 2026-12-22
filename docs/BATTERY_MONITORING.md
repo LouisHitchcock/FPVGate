@@ -16,7 +16,7 @@ voltage shown is wrong.
 - [Troubleshooting](#troubleshooting)
 
 For the physical wiring and resistor placement, see
-[Hardware Guide - Battery Monitoring Circuit](HARDWARE_GUIDE.md#battery-monitoring-circuit).
+[Hardware Guide - Battery Monitoring Circuit](HARDWARE_GUIDE.md#power-leds-buzzer-and-battery).
 
 ---
 
@@ -24,7 +24,7 @@ For the physical wiring and resistor placement, see
 
 1. Work out the divider you need for your pack from the
    [table below](#choosing-a-divider) and fit the resistors.
-2. Open **Configuration -> System Setup -> Battery Monitoring** and enable it.
+2. Open **Configuration > Receiver & battery > Battery monitoring** and enable it.
 3. Set **Battery Type** and **Cell Count** to match your pack.
 4. Set **Voltage Divider Ratio** to the ratio of the divider you fitted.
 5. Compare the displayed voltage against a multimeter and
@@ -100,7 +100,7 @@ and are the ones to re-check.
 
 ## The settings
 
-**Configuration -> System Setup -> Battery Monitoring**
+**Configuration > Receiver & battery > Battery monitoring**
 
 | Setting | Range | What it does |
 |---|---|---|
@@ -124,22 +124,24 @@ normal initialization uses the saved `batteryVoltageDivider`. `VBAT_ADD`
 is the offset in tenths of a volt. The LCD target raises ratios below 3.2
 to 3.3 during config handling/initialization.
 
-Monitoring is compiled by default for LilyGO, LCD, bare XIAO S3, Solo and
-XIAO S3 Plus. AIO, C5MK AIO, DevKitC, Super Mini and S3-ETH do not include
-it by default; a custom build needs `ENABLE_BATTERY_TEST`. A pin definition
-alone does not enable telemetry. A bare XIAO needs an external divider.
+Monitoring (`HAS_BATTERY_MONITOR`) is compiled into the stock builds for
+**XIAO ESP32S3, XIAO S3 Plus, ESP32-S3 DevKitC-1, LilyGO
+T-Energy S3 and Waveshare LCD-2**. The DevKitC-1 gets it because
+`targets/ESP32S3.ini` sets `-DENABLE_BATTERY_TEST=1`. **FPVGate Novacore AIO, C5MK AIO,
+Super Mini and Waveshare S3-ETH** do not include it; a custom build needs
+`ENABLE_BATTERY_TEST`. A pin definition alone does not enable telemetry. A
+bare XIAO needs an external divider.
 
-| Board | ADC pin | Default ratio | Offset |
-|---|---|---|---|
-| FPVGate AIO / C5MK AIO | GPIO1 (D0) | 2.0 | +0.2 V |
-| FPVGate Solo | GPIO1 (D0) | 2.0 | +0.2 V |
-| XIAO ESP32S3 Plus | GPIO1 (D0) | 2.0 | +0.2 V |
-| Seeed XIAO ESP32S3 | GPIO1 (D0), external divider | 2.0 | +0.2 V |
-| ESP32-S3 DevKitC-1 | GPIO1 | 2.0 | +0.2 V |
-| ESP32-S3 SuperMini | GPIO0 | 2.0 | +0.2 V |
-| LilyGO T-Energy S3 | GPIO3 | 2.0 | +0.2 V |
-| Waveshare ESP32-S3-LCD-2 | GPIO5 | 3.3 | 0 V |
-| Waveshare S3-ETH | GPIO2, external divider | 2.0 | +0.2 V |
+| Board | ADC pin | Default ratio | Offset | Stock build |
+|---|---|---|---|---|
+| FPVGate Novacore AIO / C5MK AIO | GPIO1 (D0) | 2.0 | +0.2 V | Not compiled |
+| XIAO ESP32S3 Plus | GPIO1 (D0) | 2.0 | +0.2 V | Compiled |
+| Seeed XIAO ESP32S3 | GPIO1 (D0), external divider | 2.0 | +0.2 V | Compiled |
+| ESP32-S3 DevKitC-1 | GPIO1, external divider | 2.0 | +0.2 V | Compiled (`ENABLE_BATTERY_TEST=1`) |
+| ESP32-S3 SuperMini | GPIO0 | 2.0 | +0.2 V | Not compiled |
+| LilyGO T-Energy S3 | GPIO3 (built-in divider) | 2.0 | +0.2 V | Compiled |
+| Waveshare ESP32-S3-LCD-2 | GPIO5 (built in) | 3.3 | 0 V | Compiled |
+| Waveshare S3-ETH | GPIO2, external divider | 2.0 | +0.2 V | Not compiled |
 
 > **The default ratio of 2.0 suits a 1S pack only.** At 2.0 the pin reaches
 > 3.3 V when the pack is at 6.6 V, so a fully charged 2S pack at 8.4 V would put
@@ -148,7 +150,7 @@ alone does not enable telemetry. A bare XIAO needs an external divider.
 
 Boards with a divider already fitted, such as the LilyGO T-Energy S3, are covered
 in their own wiring documents — see
-[LilyGO T-Energy S3 wiring](LILYGO_TENERGY_S3_WIRING.md#battery-voltage-monitoring).
+[LilyGO T-Energy S3 wiring](wiring/LilyGO-T-Energy-S3.md#physical-board-vs-fpvgate-build).
 
 ---
 
@@ -231,7 +233,7 @@ the ratio rather than the wiring.
 
 ## Related
 
-- [Hardware Guide - Battery Monitoring Circuit](HARDWARE_GUIDE.md#battery-monitoring-circuit)
+- [Hardware Guide - Battery Monitoring Circuit](HARDWARE_GUIDE.md#power-leds-buzzer-and-battery)
 - [User Guide - Battery Monitoring](USER_GUIDE.md#battery-monitoring)
 - [Power Switch](POWER_SWITCH.md)
-- [LilyGO T-Energy S3 wiring](LILYGO_TENERGY_S3_WIRING.md#battery-voltage-monitoring)
+- [LilyGO T-Energy S3 wiring](wiring/LilyGO-T-Energy-S3.md)

@@ -61,7 +61,7 @@ class RgbLed {
     void setStatus(rgb_status_e status);
     void startCountdown();  // Start 3-2-1 countdown (deprecated, now just flashes green)
     void flashGreen();      // Flash green once for race start
-    void flashLap();        // Flash white for lap detection
+    void flashLap(CRGB color = CRGB::White);  // Flash white (or pilot color) for lap detection
     void flashReset();      // Flash red 3 times for race reset
     void off();
     
@@ -81,6 +81,8 @@ class RgbLed {
     void setManualMode(rgb_mode_e mode);
     void setRainbowWave(uint8_t speed = 5);
     void setEffectSpeed(uint8_t speed);      // Set animation speed (1-20)
+    void setLedCount(uint8_t count);         // Set active WS2812 LED count (1-MAX_RGB_LEDS)
+    uint8_t getLedCount() const { return activeLedCount; }
     void enableIdleRainbow(bool enable) { idleRainbowEnabled = enable; }
     rgb_mode_e getCurrentMode() const { return currentMode; }
     CRGB getCurrentColor() const { return targetColor; }
@@ -96,7 +98,8 @@ class RgbLed {
     bool isManualOverride() const { return manualOverride; }
 
    private:
-    CRGB leds[NUM_LEDS];
+    CRGB leds[MAX_RGB_LEDS];
+    uint8_t activeLedCount = (NUM_LEDS > MAX_RGB_LEDS) ? MAX_RGB_LEDS : ((NUM_LEDS < 1) ? 1 : NUM_LEDS);
     rgb_status_e currentStatus = STATUS_OFF;
     rgb_mode_e currentMode = RGB_OFF;
     CRGB targetColor = CRGB::Black;

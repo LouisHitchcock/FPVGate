@@ -591,7 +591,12 @@ String SelfTest::getResultsJSON() {
         JsonObject test = testsArray.add<JsonObject>();
         test["name"]     = result.name;
         test["status"]   = result.statusString();    // "pass" | "fail" | "skip"
-        test["passed"]   = result.passed();          // legacy (skip counts as not-failed)
+        if (result.skipped()) {
+            test["passed"] = nullptr;
+        } else {
+            test["passed"] = result.passed();
+        }
+        test["skipped"]  = result.skipped();
         test["details"]  = result.details;
         test["duration"] = result.duration_ms;
     }

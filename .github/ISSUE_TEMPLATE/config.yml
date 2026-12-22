@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: FPVGate Discord
+    url: https://discord.gg/XwammuWCCj
+    about: Ask informal setup questions or coordinate firmware testing.
+  - name: C5MK receiver firmware and browser tools
+    url: https://github.com/LouisHitchcock/FPVGateC5MK/issues
+    about: Report receiver, direct USB RotorHazard and C5MK dashboard issues here.

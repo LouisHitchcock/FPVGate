@@ -100,6 +100,10 @@ void LapTimer::setRssiRecorder(RaceRssiRecorder *recorder) {
     rssiRecorder = recorder;
 }
 
+void LapTimer::discardRssiPending() {
+    if (rssiRecorder) rssiRecorder->discardPending();
+}
+
 void LapTimer::start() {
     DEBUG("\n=== RACE STARTED ===\n");
     DEBUG("Current Thresholds:\n");
@@ -138,7 +142,7 @@ void LapTimer::start() {
     if (g_rgbLed) g_rgbLed->flashGreen();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStart()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerRaceStart();
     }
 
@@ -181,7 +185,7 @@ void LapTimer::stop() {
     if (g_rgbLed) g_rgbLed->flashReset();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStop()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerRaceStop();
     }
 }
@@ -325,6 +329,7 @@ void LapTimer::handleLapTimerUpdate(uint32_t currentTimeMs) {
 
     // Store final value used by lap logic
     rssi[rssiCount] = out;
+    if (sampleObserver_) sampleObserver_(out, micros());
 
     // Stream filtered RSSI to SD-backed marshal capture (batched; no large RAM buffer)
     if (state == RUNNING && rssiRecorder) {
@@ -645,7 +650,7 @@ void LapTimer::finishLap() {
     if (g_rgbLed) g_rgbLed->flashLap();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerLap();
     }
 }

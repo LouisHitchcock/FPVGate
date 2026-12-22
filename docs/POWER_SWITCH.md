@@ -1,6 +1,6 @@
 # Power button and sleep
 
-For the alpha LCD target, the power control is a **momentary active-low button
+For the Waveshare LCD-2 target, the power control is a **momentary active-low button
 on GPIO16**, not the old GPIO7 slide-switch recipe.
 
 ## Waveshare ESP32-S3-LCD-2
@@ -26,7 +26,7 @@ The board has a pull-up to 3.3 V; the button's other contact connects to ground.
 
 The pin is configured as INPUT because the external pull-up already exists.
 Do not add a toggle switch that stays LOW: the shutdown routine waits for
-HIGH before entering sleep. GPIO7 is not the alpha power-button definition.
+HIGH before entering sleep. GPIO7 is not the power-button definition.
 
 ## Building
 
@@ -37,8 +37,8 @@ pio run -e WaveshareESP32S3LCD2 -t upload
 pio run -e WaveshareESP32S3LCD2 -t uploadfs
 ```
 
-Use the matching LCD target and wiring. It is a retained custom build, not
-one of the six packaged Alpha 5 boards.
+Use the matching LCD target and wiring. It is a community/custom target,
+not one of the six shipping boards.
 [Wiring and target differences](wiring/Waveshare-ESP32-S3-LCD-2.md).
 
 ## Legacy implementation on other boards

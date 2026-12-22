@@ -40,9 +40,12 @@ struct FS {
  File open(const String&){return {&entries,0,exists,directory,""};}
 } SD,LittleFS;
 int locks=0;
-void spiMutexTake(){++locks;}
-void spiMutexGive(){--locks;}
-struct Storage {bool sdAvailable=true;bool listDir(const String&,std::vector<String>&);};
+struct Storage {
+ bool sdAvailable=true;
+ static bool lockSdGlobal(){++locks;return true;}
+ static void unlockSdGlobal(){--locks;}
+ bool listDir(const String&,std::vector<String>&);
+};
 PRODUCTION
 int main(){
  Storage storage;std::vector<String> files={"stale"};

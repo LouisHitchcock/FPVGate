@@ -1,3 +1,4 @@
+#include "c5profile.h"
 #include "c5link.h"
 #include <LittleFS.h>
 #include "debug.h"
@@ -99,9 +100,52 @@ uint8_t C5Link::enabledCount() const {
     return n;
 }
 
+#ifdef BENCH_UART_RECOVERY
+void C5Link::recoverUartIfStalled(uint32_t nowMs, int8_t rxPin, int8_t txPin, bool raceRunning) {
+    static constexpr uint32_t timeoutMs = 10000;
+    static const uint32_t startedAt = nowMs;
+    static bool attempted = false;
+    static bool verifying = false;
+    static uint32_t attemptAt = 0, startSamples = 0, startStatus = 0;
+    if (verifying) {
+        const bool freshStatus = recoveryStatusCount_ != startStatus && online(nowMs);
+        if (freshStatus && (!enabledCount() || acceptedSamples_ != startSamples)) {
+            DEBUG("[UARTRECOVERY] S3 recovered rx=%lu samples=%lu\n",
+                  (unsigned long)rxBytes_, (unsigned long)acceptedSamples_);
+            attempted = verifying = false;
+        } else if (nowMs - attemptAt >= timeoutMs) {
+            DEBUG("[UARTRECOVERY] S3 still stalled rx=%lu echoes=%lu\n",
+                  (unsigned long)rxBytes_, (unsigned long)echoLines_);
+            verifying = false;
+        }
+    }
+    const uint32_t lastValid = heardAny_ ? lastLineMs_ : startedAt;
+    if (attempted || raceRunning || !port_ || updating() || nowMs - lastValid < timeoutMs) return;
+    if (!__sync_bool_compare_and_swap(&recoveryOwner_, 0u, 1u)) return;
+    if (updating() || !__sync_bool_compare_and_swap(&storageOwner_, 0u, 1u)) {
+        __sync_lock_release(&recoveryOwner_);
+        return;
+    }
+    attempted = verifying = true;
+    attemptAt = nowMs;
+    startSamples = acceptedSamples_;
+    startStatus = recoveryStatusCount_;
+    DEBUG("[UARTRECOVERY] S3 reset t=%lu rx=%lu tx=%lu echoes=%lu frames=%lu\n",
+          (unsigned long)nowMs, (unsigned long)rxBytes_, (unsigned long)txBytes(),
+          (unsigned long)echoLines_, (unsigned long)uartFrameErrors_);
+    HardwareSerial *port = port_;
+    port->end();
+    lineLen_ = recState_ = 0;
+    slotsSent_ = cycleSeqValid_ = sampleSeqValid_ = tuningReady_ = false;
+    begin(config_, port, rxPin, txPin);
+    __sync_lock_release(&storageOwner_);
+    __sync_lock_release(&recoveryOwner_);
+}
+#endif
+
 bool C5Link::pauseForStorage(uint32_t timeoutMs) {
+    if (updating() || !__sync_bool_compare_and_swap(&storageOwner_, 0u, 1u)) return false;
     if (!port_ || !online(millis())) return true;
-    if (updating()) return false;
     storagePauseReady_ = false;
     __sync_synchronize();
     storagePauseRequested_ = true;
@@ -118,6 +162,7 @@ bool C5Link::pauseForStorage(uint32_t timeoutMs) {
 
 void C5Link::resumeAfterStorage() {
     storagePauseRequested_ = false;
+    __sync_lock_release(&storageOwner_);
 }
 
 void C5Link::tuneNext() {
@@ -142,6 +187,7 @@ void C5Link::sendPayload(const char *payload) {
     snprintf(checksum, sizeof(checksum), "%02X", xorChecksum(payload));
     written += port_->print(checksum);
     written += port_->print('\n');
+    if (!strcmp(payload, "Q") && written == 5) lastHeartbeatMs_ = millis();
     ++commandsSent_;
     commandBytesWritten_ += written;
     if (written != strlen(payload) + 4) ++commandWriteFailures_;
@@ -169,17 +215,49 @@ void C5Link::sendTune(uint8_t pilot) {
     sampleSeqValid_ = false;
 }
 
+void C5Link::setSpectrumOverride(const uint16_t freqs[C5_MAX_PILOTS]) {
+    portENTER_CRITICAL(&spectrumMux_);
+    for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) spectrumOverride_[i] = freqs[i];
+    spectrumOverrideActive_ = true;
+    portEXIT_CRITICAL(&spectrumMux_);
+}
+
+void C5Link::clearSpectrumOverride() {
+    portENTER_CRITICAL(&spectrumMux_);
+    spectrumOverrideActive_ = false;
+    for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) spectrumOverride_[i] = 0;
+    portEXIT_CRITICAL(&spectrumMux_);
+}
+
 bool C5Link::slotsChanged() const {
+    if (spectrumOverrideActive_) {
+        bool changed = false;
+        portENTER_CRITICAL(&spectrumMux_);
+        for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i)
+            if (sentSlots_[i] != spectrumOverride_[i]) { changed = true; break; }
+        portEXIT_CRITICAL(&spectrumMux_);
+        return changed;
+    }
     for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i)
         if (sentSlots_[i] != config_->getC5Frequency(i)) return true;
     return false;
 }
 
 void C5Link::sendSlots(uint32_t nowMs) {
+    uint16_t target[C5_MAX_PILOTS] = {};
+    if (spectrumOverrideActive_) {
+        portENTER_CRITICAL(&spectrumMux_);
+        for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) target[i] = spectrumOverride_[i];
+        portEXIT_CRITICAL(&spectrumMux_);
+    } else {
+        Config::TimingProfile profiles[8];
+        config_->readC5TimingProfiles(profiles);
+        for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) target[i] = profiles[i].frequency;
+    }
     char command[8 * 6 + 4] = "P";
     size_t n = 1;
     for (uint8_t i = 0; i < C5_MAX_PILOTS; ++i) {
-        sentSlots_[i] = config_->getC5Frequency(i);
+        sentSlots_[i] = target[i];
         n += snprintf(command + n, sizeof(command) - n, ",%u", sentSlots_[i]);
     }
     sendPayload(command);
@@ -228,6 +306,7 @@ bool C5Link::poll(uint32_t nowMs) {
     if (lastPollUs_ && pollUs - lastPollUs_ > 20000) traceC5Tasks("poll_gap_us", pollUs - lastPollUs_);
 #endif
     if (lastPollUs_ && pollUs - lastPollUs_ > pollGapMaxUs_) pollGapMaxUs_ = pollUs - lastPollUs_;
+    if (lastPollUs_ && pollUs - lastPollUs_ > maxPollGapUs_) maxPollGapUs_ = pollUs - lastPollUs_;
     lastPollUs_ = pollUs;
     uint32_t bytes = 0;
     // Bulk reads: a driver call per byte cost ~20 us, most of a core at the
@@ -246,6 +325,8 @@ bool C5Link::poll(uint32_t nowMs) {
             got = port_->read(chunk, (size_t)avail < sizeof(chunk) ? (size_t)avail : sizeof(chunk));
             at = 0;
             if (!got) break;
+            lastRxMs_ = nowMs;
+            rxBytes_ += got;
         }
         const uint8_t b = chunk[at++];
         ++bytes;
@@ -290,6 +371,7 @@ bool C5Link::poll(uint32_t nowMs) {
         }
     }
     if (bytes > pollBytesMax_) pollBytesMax_ = bytes;
+    checkHearing(nowMs);
     if (updateRequested_ || updateState_ != UpdateState::Idle) {
         // The transfer and the C5's restart aren't link faults: hold the
         // error counts where they were when the update started.
@@ -321,11 +403,64 @@ bool C5Link::poll(uint32_t nowMs) {
         lastSlotMs_ = nowMs;
         tuneNext();
     }
+    if (healthRequested_ && !updating()) {
+        healthRequested_ = false;
+        if (!lastHealthReqMs_ || (nowMs - lastHealthReqMs_) >= 500) {
+            lastHealthReqMs_ = nowMs ? nowMs : 1;
+            sendPayload("H");
+        }
+    }
     if ((nowMs - lastStatusMs_) >= 1000) {
         lastStatusMs_ = nowMs;
         sendPayload("Q");
+        if (firmware_ >= 3 && !updating()) sendPayload("I");
     }
     return more;
+}
+
+bool C5Link::isOwnCommand(const char *line) {
+    if (!strcmp(line, "Q") || !strcmp(line, "I") || !strcmp(line, "H") || !strcmp(line, "E") || !strcmp(line, "A")) return true;
+    return (line[0] == 'F' || line[0] == 'G' || line[0] == 'P' || line[0] == 'U') && line[1] == ',';
+}
+
+// Only reported, never acted on: recovering the link (power-cycling the C5,
+// reflashing it) can't be done from here, and during an update trial the
+// update logic already refuses an image that doesn't scan what it's sent.
+void C5Link::checkHearing(uint32_t nowMs) {
+    // Only while its counted status keeps arriving: a still count from a
+    // status that stopped coming says nothing about what the C5 hears.
+    const bool fresh = (int32_t)(nowMs - lastHeardStatusMs_) < (int32_t)ONLINE_TIMEOUT_MS;
+    const bool deaf = online(nowMs) && fresh && hearing_.deaf(commandsSent_, nowMs);
+    if (deaf && !deaf_) {
+        ++deafEvents_;
+        DEBUG("[C5] the C5 isn't hearing the S3: its count stayed at %lu while commands went out\n",
+              (unsigned long)hearing_.heard());
+    } else if (!deaf && deaf_ && online(nowMs)) {
+        DEBUG("[C5] the C5 hears the S3 again\n");
+    }
+    deaf_ = deaf;
+}
+
+C5Link::Identity C5Link::identity(uint32_t nowMs) {
+    portENTER_CRITICAL(&identityMux_);
+    Identity result = identity_;
+    if ((int32_t)(nowMs - identityStatusMs_) >= (int32_t)ONLINE_TIMEOUT_MS) result = {};
+    if ((int32_t)(nowMs - identitySerialMs_) >= (int32_t)ONLINE_TIMEOUT_MS) result.serial[0] = 0;
+    portEXIT_CRITICAL(&identityMux_);
+    return result;
+}
+
+C5Link::Health C5Link::health(uint32_t nowMs) {
+    portENTER_CRITICAL(&healthMux_);
+    Health result = health_;
+    const uint32_t age = nowMs - healthReceivedMs_;
+    if (!result.valid || (int32_t)age >= (int32_t)HEALTH_TIMEOUT_MS) {
+        result = {};
+    } else {
+        result.ageMs = age;
+    }
+    portEXIT_CRITICAL(&healthMux_);
+    return result;
 }
 
 void C5Link::parseLine(char *line, uint32_t nowMs) {
@@ -335,6 +470,58 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
     char *end = nullptr;
     unsigned long supplied = strtoul(star + 1, &end, 16);
     if (!end || *end || supplied != xorChecksum(line)) return;
+    // One of this side's own commands
+    // means the RX pin is hearing the S3's TX, not the C5: count it, and
+    // don't let it pass for the C5 being online.
+    if (isOwnCommand(line)) {
+        ++echoLines_;
+        return;
+    }
+    if (strncmp(line, "I,", 2) == 0) {
+        const char *serial = line + 2;
+        if (strcmp(serial, "ERR") == 0) {
+            portENTER_CRITICAL(&identityMux_);
+            identity_.serial[0] = 0;
+            portEXIT_CRITICAL(&identityMux_);
+            return;
+        }
+        if (strlen(serial) != sizeof(identity_.serial) - 1 || strncmp(serial, "C5MK-", 5) != 0 ||
+            strspn(serial + 5, "0123456789ABCDEF") != 12) return;
+        portENTER_CRITICAL(&identityMux_);
+        memcpy(identity_.serial, serial, sizeof(identity_.serial));
+        identitySerialMs_ = nowMs;
+        portEXIT_CRITICAL(&identityMux_);
+        return;
+    }
+    if (line[0] == 'H' && line[1] == ',') {
+        unsigned long uptimeSec = 0, freeHeap = 0, minFreeHeap = 0, largestBlock = 0;
+        int tempC10 = -999;
+        unsigned resetReason = 0;
+        unsigned long cycles = 0, aborted = 0, rfTo = 0, rfInc = 0, badLines = 0, drvErr = 0;
+        if (sscanf(line + 2, "%lu,%lu,%lu,%lu,%d,%u,%lu,%lu,%lu,%lu,%lu,%lu",
+                   &uptimeSec, &freeHeap, &minFreeHeap, &largestBlock, &tempC10, &resetReason,
+                   &cycles, &aborted, &rfTo, &rfInc, &badLines, &drvErr) == 12) {
+            portENTER_CRITICAL(&healthMux_);
+            health_.valid = true;
+            health_.uptimeSec = (uint32_t)uptimeSec;
+            health_.freeHeap = (uint32_t)freeHeap;
+            health_.minFreeHeap = (uint32_t)minFreeHeap;
+            health_.largestBlock = (uint32_t)largestBlock;
+            health_.tempC10 = (int16_t)tempC10;
+            health_.resetReason = (uint8_t)resetReason;
+            health_.cycles = (uint32_t)cycles;
+            health_.abortedCycles = (uint32_t)aborted;
+            health_.radioTimeouts = (uint32_t)rfTo;
+            health_.radioIncomplete = (uint32_t)rfInc;
+            health_.uartBadLines = (uint32_t)badLines;
+            health_.uartDriverErrors = (uint32_t)drvErr;
+            healthReceivedMs_ = nowMs;
+            portEXIT_CRITICAL(&healthMux_);
+        }
+        lastLineMs_ = nowMs;
+        heardAny_ = true;
+        return;
+    }
     lastLineMs_ = nowMs;
     heardAny_ = true;
 
@@ -372,28 +559,39 @@ void C5Link::parseLine(char *line, uint32_t nowMs) {
         updateReply(line + 2, nowMs);
     } else if (line[0] == 'S' && line[1] == ',') {
         unsigned freq = 0, gain = 0, firmware = 0;
+        unsigned long heard = 0;
         char status[12] = {};
         char version[32] = {};
         char board[12] = {};
-        // Firmware 3 adds ,<version>,<board>.
-        const int fields =
-            sscanf(line, "S,%u,%u,%11[^,],%u,%31[^,],%11[^,]", &freq, &gain, status, &firmware, version, board);
+        // Firmware 3 adds ,<version>,<board>; C5MK after 1.3.0 then adds
+        // ,<lines it has heard from us>.
+        const int fields = sscanf(line, "S,%u,%u,%11[^,],%u,%31[^,],%11[^,],%lu", &freq, &gain, status, &firmware,
+                                  version, board, &heard);
+        if (fields >= 7) {
+            hearing_.status((uint32_t)heard, commandsSent_, nowMs);
+            c5Heard_ = (uint32_t)heard;
+            lastHeardStatusMs_ = nowMs;
+        } else {
+            hearing_.forget();
+        }
+        hearingKnown_ = hearing_.known();
         if (fields >= 3) {
+#ifdef BENCH_UART_RECOVERY
+            ++recoveryStatusCount_;
+#endif
             reportedFrequency_ = (uint16_t)freq;
             reportedGain_ = (uint8_t)gain;
             strlcpy(state_, status, sizeof(state_));
             firmware_ = fields >= 4 ? (uint8_t)firmware : 1;
             strlcpy(version_, fields >= 6 ? version : "", sizeof(version_));
-            strlcpy(board_, fields >= 6 ? board : "", sizeof(board_));
-            // C5MK 1.3.0 pre-releases for the C5MK AIO's D6/D7 (UART1) wiring
-            // ("...-d6d7") still said "xiaoc5", the legacy D4/D5 wiring. Report
-            // them as the AIO board so an update over the link fetches the
-            // c5mkaio image, not the legacy one. Checked on the full version:
-            // version_ keeps only 15 characters.
-            const size_t versionLength = strlen(version);
-            if (fields >= 6 && strcmp(board, "xiaoc5") == 0 && versionLength >= 5 &&
-                strcmp(version + versionLength - 5, "-d6d7") == 0)
-                strlcpy(board_, "c5mkaio", sizeof(board_));
+            strlcpy(board_, fields >= 6 ? c5HardwareProfile(version, board) : "", sizeof(board_));
+            portENTER_CRITICAL(&identityMux_);
+            if (strcmp(identity_.version, version_) != 0 || strcmp(identity_.board, board_) != 0)
+                identity_.serial[0] = 0;
+            strlcpy(identity_.version, version_, sizeof(identity_.version));
+            strlcpy(identity_.board, board_, sizeof(identity_.board));
+            identityStatusMs_ = nowMs;
+            portEXIT_CRITICAL(&identityMux_);
             if (storagePauseSent_) {
                 storagePauseReady_ = freq == 0 && strcmp(status, "ERR_FREQ") == 0;
                 tuningReady_ = false;
@@ -488,6 +686,7 @@ void C5Link::handleRecord(uint32_t nowMs) {
         const uint16_t value = raw & 0x3FFu;
         rssi_[i] = value;
         activePilot_ = i;
+        if (spectrumOverrideActive_) continue;
         const uint8_t next = (uint8_t)((sampleHead_[i] + 1u) % SAMPLE_QUEUE_DEPTH);
         if (next == sampleTail_[i]) {
             ++sampleQueueDrops_;
@@ -509,7 +708,15 @@ bool C5Link::takeSample(uint8_t pilot, uint16_t &value, uint32_t &timestampUs) {
 }
 
 bool C5Link::requestUpdate(const char *path, uint32_t size, const uint8_t sha256[32], const char *version) {
-    if (!port_ || updating()) return false;
+#ifdef BENCH_UART_RECOVERY
+    if (!__sync_bool_compare_and_swap(&recoveryOwner_, 0u, 1u)) return false;
+#endif
+    if (!port_ || updating()) {
+#ifdef BENCH_UART_RECOVERY
+        __sync_lock_release(&recoveryOwner_);
+#endif
+        return false;
+    }
     strlcpy(updatePath_, path, sizeof(updatePath_));
     strlcpy(updateVersion_, version, sizeof(updateVersion_));
     memcpy(updateSha_, sha256, sizeof(updateSha_));
@@ -520,6 +727,9 @@ bool C5Link::requestUpdate(const char *path, uint32_t size, const uint8_t sha256
     updateState_ = UpdateState::Idle;
     __sync_synchronize();   // the fields above before the flag the C5 task reads
     updateRequested_ = true;
+#ifdef BENCH_UART_RECOVERY
+    __sync_lock_release(&recoveryOwner_);
+#endif
     return true;
 }
 
@@ -546,7 +756,9 @@ void C5Link::sendChunk(uint32_t nowMs) {
     const uint32_t offset = updateAcked_;
     memcpy(frame + 3, &offset, 4);   // little-endian on both chips
     frame[7 + n] = crc8(frame + 1, 6 + n);
-    port_->write(frame, 8 + n);
+    const size_t written = port_->write(frame, 8 + n);
+    chunkBytesWritten_ += written;
+    if (written != (size_t)(8 + n)) ++chunkWriteFailures_;
     updateSentMs_ = nowMs;
 }
 

@@ -10,4 +10,5 @@ public:
     void stop() { ++stops; running = false; }
     uint32_t getRaceStartMs() { return startMs; }
     Track* getSelectedTrack() { return &track; }
+    void discardRssiPending() {}
 };

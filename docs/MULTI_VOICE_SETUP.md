@@ -1,8 +1,11 @@
 # Voice packs and browser audio
 
-Alpha announcements use pre-recorded MP3s plus the browser's Web Speech API.
-They play through the phone/computer running the page. Stock alpha targets
-do not enable the unfinished I2S speaker feature.
+Announcements use pre-recorded MP3s plus the browser's Web Speech API.
+They play through the phone/computer running the page. No v1.9.1 target
+enables the unfinished I2S speaker feature. What is spoken before each time
+(None / Pilot Name / Channel "R1" / Pilot Number) and whether the lap number is
+included are set in **Configuration > Audio & announcer**; see the
+[Settings reference](SETTINGS_REFERENCE.md#audio--announcer).
 
 ## Supported voice selections
 

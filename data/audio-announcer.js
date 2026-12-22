@@ -868,8 +868,9 @@ class AudioAnnouncer {
             
             // Fallback: Web Speech API (for when pre-recorded files are missing)
             if (this.webSpeechAvailable) {
-                console.log('[AudioAnnouncer] Fallback: Using Web Speech API:', cleanText);
-                await this.playWebSpeech(cleanText);
+                const spokenText = cleanText.replace(/^([A-Za-z])(\d)(?=\b|[\s,])/, '$1 $2');
+                console.log('[AudioAnnouncer] Fallback: Using Web Speech API:', spokenText);
+                await this.playWebSpeech(spokenText);
             } else {
                 console.warn('[AudioAnnouncer] No audio method available for:', cleanText);
             }
@@ -951,8 +952,16 @@ class AudioAnnouncer {
      * Speak complex announcement with pilot name (e.g., "Louis Lap 5, 12.34")
      * Breaks it into pre-recorded chunks when possible
      */
+    formatSpokenPrefix(prefix) {
+        const clean = String(prefix || '').trim();
+        // Separate single-letter FPV channel codes ("R1" -> "R 1", "F4" -> "F 4") for crisp TTS pronunciation.
+        return clean.replace(/^([A-Za-z])(\d)$/, '$1 $2');
+    }
+
     async speakComplexWithPilot(pilot, lapNumber, lapTime) {
         if (!this.audioEnabled) return;
+        const passedPilot = String(pilot || '').trim();
+        const spokenPrefix = this.formatSpokenPrefix(passedPilot);
         
         // Check if Web Speech only mode is selected
         const selectedVoice = this.normalizeVoiceSelection(localStorage.getItem('selectedVoice') || 'default');
@@ -961,25 +970,28 @@ class AudioAnnouncer {
         
         // If Web Speech mode is selected, use it exclusively
         if (useWebSpeechOnly) {
-            const fullText = `${pilot} Lap ${lapNumber}, ${lapTime}`;
+            const fullText = `${spokenPrefix} Lap ${lapNumber}, ${lapTime}`;
             console.log('[AudioAnnouncer] Web Speech mode - speaking complex announcement:', fullText);
             await this.playWebSpeech(fullText);
             return;
         }
         
-        // ElevenLabs voice - try pre-recorded files first
-        const phoneticInput = document.getElementById('pphonetic');
-        const pilotNameInput = document.getElementById('pname');
-        const phoneticName = (phoneticInput?.value || pilotNameInput?.value || pilot).toLowerCase().trim();
+        // ElevenLabs voice - honor passed pilot/channel prefix BEFORE falling back to solo DOM inputs.
+        const phoneticInput = typeof document !== 'undefined' ? document.getElementById('pphonetic') : null;
+        const pilotNameInput = typeof document !== 'undefined' ? document.getElementById('pname') : null;
+        const phoneticName = (passedPilot || phoneticInput?.value || pilotNameInput?.value || '').toLowerCase().trim();
         const fileName = phoneticName.replace(/\s+/g, '_');
         
         const number = this.numberFiles(lapTime.toFixed(2));
-        if (number && await this.playVoiceSequence([`${fileName}_lap.mp3`, ...this.numberFiles(lapNumber), ...number])) return;
+        if (number) {
+            if (await this.playVoiceSequence([`${fileName}_lap.mp3`, ...this.numberFiles(lapNumber), ...number])) return;
+            if (/^[a-z]\d$/.test(fileName) && await this.playVoiceSequence([`ch_${fileName}.mp3`, 'lap.mp3', ...this.numberFiles(lapNumber), ...number])) return;
+        }
         // Pilot-specific phrases are optional; warm them for a later call.
-        if (this.audioEnabled) this.decodeVoiceClip(`${fileName}_lap.mp3`);
+        if (this.audioEnabled && fileName) this.decodeVoiceClip(`${fileName}_lap.mp3`);
 
         // Fallback: Use Web Speech API
-        const fullText = `${pilot} Lap ${lapNumber}, ${lapTime}`;
+        const fullText = `${spokenPrefix} Lap ${lapNumber}, ${lapTime}`;
         console.log('[AudioAnnouncer] Using Web Speech fallback for:', fullText);
         if (this.webSpeechAvailable) {
             await this.playWebSpeech(fullText);
@@ -987,14 +999,12 @@ class AudioAnnouncer {
     }
     
     /**
-     * Speak pilot name + time (e.g., "Louis, 12.34") - sync mode format
-     * Uses single Web Speech call for fastest announcement
+     * Speak pilot/channel prefix + time (e.g., "R 1, 12.34" or "Louis, 12.34")
      */
     async speakPilotTime(pilot, lapTime) {
         if (!this.audioEnabled) return;
-        
-        // Always use single Web Speech call for pilot+time (fastest, no file lookups)
-        const fullText = `${pilot}, ${lapTime}`;
+        const spokenPrefix = this.formatSpokenPrefix(pilot);
+        const fullText = `${spokenPrefix}, ${lapTime}`;
         console.log('[AudioAnnouncer] Speaking pilot+time:', fullText);
         if (this.webSpeechAvailable) {
             await this.playWebSpeech(fullText);

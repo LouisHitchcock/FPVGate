@@ -89,7 +89,7 @@ test('saving graph edits posts all eight pilots and leaves other results intact'
     pilots: Array.from({length: 8}, (_, slot) => ({slot, lapTimes: [1000, 2000 + slot]}))
   };
   const fetch = jest.fn().mockResolvedValue({ json: async () => ({status:'OK'}) });
-  const functions = ['saveRaceChanges', 'marshalStorePilot', 'absPassesToSegments', 'assertSaved'];
+  const functions = ['saveRaceChanges', 'marshalStorePilot', 'absPassesToSegments', 'segmentsToAbsPasses', 'countedLapTimes', 'assertSaved'];
   const save = new Function('document', 'marshalState', 'fetch', 'URLSearchParams', `
     const alert = () => {}, i18n = {t: k => k}, closeMarshalModal = () => {},
       loadRaceHistory = () => Promise.resolve(), refreshRaceHistoryViews = () => {};
@@ -105,4 +105,82 @@ test('saving graph edits posts all eight pilots and leaves other results intact'
   expect(saved.pilots[7].lapTimes).toEqual([1000, 4000]);
   expect(saved.pilots[0].lapTimes).toEqual([1000, 2000]);
   expect(saved).not.toHaveProperty('lapTimes');
+});
+
+test('live Marshal sends its lap revision and preserves discard marks on conflict', async () => {
+  document.body.innerHTML = '<button id="marshalSaveBtn"></button><span id="marshalMeta"></span>';
+  const state = {
+    isLive: true, lapRevision: 17, pilotIndex: 0, hasHistory: true,
+    absPasses: [1000, 3000, 6000], discarded: new Set([3000]), enter: 80, exit: 60,
+    pilots: [{ slot: 2, lapTimes: [1000, 2000, 3000] }],
+  };
+  const close = jest.fn();
+  const fetch = jest.fn().mockResolvedValue({
+    ok: false, status: 409, json: async () => ({ error: 'Live laps changed' }),
+  });
+  const functions = ['saveRaceChanges', 'marshalStorePilot', 'absPassesToSegments', 'segmentsToAbsPasses'];
+  const save = new Function('document', 'marshalState', 'fetch', 'closeMarshalModal', `
+    const console = {error() {}};
+    ${functions.map(extract).join('\n')}
+    return saveRaceChanges;
+  `)(document, state, fetch, close);
+
+  await save();
+  const [route, request] = fetch.mock.calls[0];
+  expect(route).toBe('/api/c5/race/setLaps');
+  expect(JSON.parse(request.body)).toEqual({
+    lapRevision: 17,
+    pilots: [{ slot: 2, lapTimes: [1000, 2000, 3000], discarded: [1] }],
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(document.getElementById('marshalSaveBtn').disabled).toBe(false);
+  expect(document.getElementById('marshalMeta').textContent).toContain('Live laps changed');
+});
+
+test('a pilot name opens the live editor while racing and the saved race once stopped', async () => {
+  const calls = [];
+  const make = (env) => new Function('env', `
+    let { raceRunning, currentRaceSessionTimestamp, c5CompletedTimestamp, raceHistoryData } = env;
+    const pendingRaceSavePromise = null, c5CompletionPromise = null, alert = env.alert;
+    let marshalState = null;
+    const openLiveMarshalEditor = slot => env.calls.push(['live', slot]);
+    const loadRaceHistory = async () => { raceHistoryData = env.later || raceHistoryData; return raceHistoryData; };
+    const openRaceEditor = index => { env.calls.push(['saved', index]); marshalState = { pilots: raceHistoryData[index].pilots }; };
+    const marshalSwitchPilot = index => env.calls.push(['pilot', index]);
+    async ${extract('openMarshalForSlot')}
+    return openMarshalForSlot;
+  `)(env);
+  await make({ calls, raceRunning: true, raceHistoryData: [] })(3);
+  expect(calls).toEqual([['live', 3]]);
+  calls.length = 0;
+  // Stopped and saved, but Race History not loaded yet: it loads, then opens on slot 5's pilot.
+  const race = { timestamp: 500, pilots: [{ slot: 1 }, { slot: 5 }] };
+  await make({ calls, raceRunning: false, currentRaceSessionTimestamp: 500, raceHistoryData: [], later: [{ timestamp: 9 }, race] })(5);
+  expect(calls).toEqual([['saved', 1], ['pilot', 1]]);
+  calls.length = 0;
+  const alert = jest.fn();
+  await make({ calls, raceRunning: false, currentRaceSessionTimestamp: null, c5CompletedTimestamp: 0, raceHistoryData: [], alert })(0);
+  expect(alert).toHaveBeenCalled();
+  expect(calls).toEqual([]);
+});
+
+test('the marshal chart marks where the heat time ran out and where the grace ends', () => {
+  const draw = (race, view) => {
+    const texts = [], lines = [];
+    const ctx = { fillRect() {}, beginPath() {}, stroke() {}, setLineDash() {}, measureText: t => ({ width: t.length * 6 }),
+      fillText: t => texts.push(t), moveTo: x => lines.push(Math.round(x)), lineTo() {} };
+    const marshalState = { race, viewStartMs: view[0], viewSpanMs: view[1] - view[0] };
+    new Function('marshalState', 'ctx', `
+      ${extract('marshalMsToX')} ${extract('formatMarshalClock')} ${extract('drawMarshalOvertime')}
+      drawMarshalOvertime(ctx, { padL: 0, padT: 0, plotW: 1000, plotH: 100 }, ${view[0]}, ${view[1]});
+    `)(marshalState, ctx);
+    return { texts, lines };
+  };
+  // A 2:00 heat with 30 s grace, viewed over 0-200 s: line at 120 s, dashed line at 150 s.
+  expect(draw({ heatMs: 120000, graceMs: 30000 }, [0, 200000])).toEqual({ texts: ['Time up 2:00', 'Grace ends'], lines: [600, 750] });
+  // Zoomed in after the horn, the shading still says so.
+  expect(draw({ heatMs: 120000, graceMs: 30000 }, [130000, 140000]).texts).toEqual(['Overtime']);
+  // Unlimited heats and races saved before rc.3 show nothing.
+  expect(draw({ heatMs: 0 }, [0, 200000]).texts).toEqual([]);
+  expect(draw({}, [0, 200000]).texts).toEqual([]);
 });

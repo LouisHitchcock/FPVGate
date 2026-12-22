@@ -264,9 +264,10 @@ bool validHeat(JsonDocument& meta, JsonObject active) {
     const double minLap = format["minLapS"] | 0.0;
     const double heat = format["timeLimitS"] | 0.0;
     const int laps = format["maxLaps"] | -1;
+    const int grace = format["finishGraceS"] | (int)Config::FINISH_GRACE_DEFAULT_S;
     if (group.isNull() || format.isNull() || seats.isNull() || !seats.size() || seats.size() > 8 ||
         !std::isfinite(minLap) || minLap < .1 || minLap > 20 || !std::isfinite(heat) || heat < 0 || heat > 1800 ||
-        laps < 0 || laps > 63 || (format["countdown"] | 1) < 0 || (format["countdown"] | 1) > 1) return false;
+        laps < 0 || laps > 63 || grace < 0 || grace > Config::FINISH_GRACE_MAX_S || (format["countdown"] | 1) < 0 || (format["countdown"] | 1) > 1) return false;
     bool tuned = false;
     for (size_t i = 0; i < seats.size(); ++i) {
         if (seats[i].isNull()) continue;
@@ -292,6 +293,7 @@ void applyHeat(Config& config, JsonDocument& meta, JsonObject active) {
     config.setRaceLimits(format["maxLaps"], (uint16_t)std::lround(format["minLapS"].as<double>() * 10),
                          (uint8_t)std::lround(format["timeLimitS"].as<double>() / 30));
     config.setRaceCountdownMode(format["countdown"] | 1);
+    config.setFinishGraceS((uint8_t)(format["finishGraceS"] | (int)Config::FINISH_GRACE_DEFAULT_S));
     config.setC5PilotCount(static_cast<uint8_t>(seats.size()));
     for (uint8_t slot = 0; slot < 8; ++slot) {
         JsonObject pilot = seats[slot].isNull() ? JsonObject() : find(meta["pilots"], seats[slot].as<uint32_t>());
@@ -304,22 +306,6 @@ void applyHeat(Config& config, JsonDocument& meta, JsonObject active) {
         config.setC5PilotIdentity(slot, pilot["name"] | "", pilot["phonetic"] | "",
             static_cast<uint32_t>(std::strtoul(color[0] == '#' ? color + 1 : color, nullptr, 16)), !pilot.isNull());
     }
-}
-
-// Find one scheduled step without allocating an expanded heat-order array.
-uint32_t scheduledGroup(JsonDocument& meta, uint32_t wanted) {
-    uint32_t pos = 0;
-    for (JsonObject block : meta["schedule"]["blocks"].as<JsonArray>()) {
-        const int times = std::max(1, std::min(50, block["times"] | 1));
-        JsonArray ids = block["groupIds"];
-        if (ids.isNull()) continue;
-        if (strcmp(block["kind"] | "rotate", "each") == 0) {
-            for (JsonVariant id : ids) if (!find(meta["groups"], id.as<uint32_t>()).isNull())
-                for (int n = 0; n < times; ++n) if (pos++ == wanted) return id.as<uint32_t>();
-        } else for (int n = 0; n < times; ++n)
-            for (JsonVariant id : ids) if (!find(meta["groups"], id.as<uint32_t>()).isNull() && pos++ == wanted) return id.as<uint32_t>();
-    }
-    return 0;
 }
 
 bool journal(Storage& storage, JsonDocument& snapshot) {
@@ -426,7 +412,7 @@ bool EventDirector::finish(const RaceSession& race) {
             return fail("Event changed during the race; result retained for recovery", 409);
         JsonDocument result;
         if (event.largestId >= UINT32_MAX - 1) return fail("Event result ID exhausted");
-        uint32_t id = std::max(event.meta["nextId"] | 1u, event.largestId + 1);
+        uint32_t id = std::max<uint32_t>(event.meta["nextId"] | 1u, event.largestId + 1);
         if (!id || id == UINT32_MAX) return fail("Event result ID exhausted");
         result["id"] = id; event.meta["nextId"] = id + 1;
         result["groupId"] = snapshot["groupId"];
@@ -457,18 +443,11 @@ bool EventDirector::finish(const RaceSession& race) {
                 }
             } while (skipped);
             event.meta["schedule"]["pos"] = next;
-            if ((event.meta["schedule"]["auto"] | true) && !(event.meta["schedule"]["reviewRaceId"] | 0u)) {
-                const uint32_t groupId = scheduledGroup(event.meta, next);
-                if (groupId) {
-                    JsonObject group = find(event.meta["groups"], groupId);
-                    JsonObject active = event.meta["active"].to<JsonObject>();
-                    active["groupId"] = groupId; active["step"] = next;
-                    JsonArray seats = active["seats"].to<JsonArray>();
-                    for (JsonVariant pid : group["pilotIds"].as<JsonArray>()) { if (seats.size() == 8) break; seats.add(pid); }
-                    // Save the completed result even if the next heat is invalid.
-                    if (!validHeat(event.meta, active)) event.meta["active"] = nullptr;
-                } else event.meta["active"] = nullptr; // Schedule exhausted: do not replay the last heat.
-            }
+            // The next group is loaded only when the director presses Next Heat
+            // (or confirms the results), so the Race tab keeps the finished
+            // heat's pilots beside its times. Unloading it means a remote start
+            // can't record the same heat twice.
+            event.meta["active"] = nullptr;
         }
         event.meta["gateRevision"] = revision + 1;
         if (result.overflowed() || !event.write(result.as<JsonVariantConst>())) return fail("Event result write failed; retry Stop");
@@ -499,7 +478,9 @@ bool EventDirector::recover() {
     JsonDocument snapshot;
     if (deserializeJson(snapshot, input) || !input.ok || !snapshot["timestamp"].is<uint32_t>()) return fail("Cannot read event recovery snapshot");
     RaceSession race;
-    if (!history_->getRaceByTimestamp(snapshot["timestamp"], race)) {
+    const auto lookup = history_->getRaceByTimestamp(snapshot["timestamp"], race);
+    if (lookup == RaceHistory::Lookup::Unavailable) return fail("Race history unavailable; retrying Event recovery");
+    if (lookup == RaceHistory::Lookup::Missing) {
         // A reboot during racing loses the unsaved race, as before. Never
         // fabricate an event result from the old detector/config state.
         if (!storage_->deleteFile(SESSION)) return fail("Cannot clear interrupted event session");
@@ -514,4 +495,19 @@ void EventDirector::update() {
     checkedAt_ = millis();
     auto lock = lease();
     if (lock) recover();
+}
+
+void EventDirector::timingHeat(String& group, int& step) {
+    bool expected = false;
+    if (!locked_.compare_exchange_strong(expected,true)) return;
+    Lease unlock(this);
+    if (snapshot_.empty()) return;
+    JsonDocument doc;
+    JsonDocument filter;
+    filter["groupName"]=true;
+    filter["step"]=true;
+    if (!deserializeJson(doc,snapshot_,DeserializationOption::Filter(filter))) {
+        group = doc["groupName"] | "";
+        step = doc["step"] | -1;
+    }
 }

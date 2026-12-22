@@ -28,9 +28,13 @@ class LapTimer {
    public:
     void init(Config *config, RX5808 *rx5808, Buzzer *buzzer, Led *l, WebhookManager *webhook = nullptr);
     void setRssiRecorder(RaceRssiRecorder *recorder);
+    RaceRssiRecorder *getRssiRecorder() const { return rssiRecorder; }
+    void discardRssiPending();
     void start();
     void stop();
     void handleLapTimerUpdate(uint32_t currentTimeMs);
+    using SampleObserver = void (*)(uint8_t, uint32_t);
+    void observeSamples(SampleObserver observer) { sampleObserver_ = observer; }
     uint8_t getRssi();
     uint32_t getLapTime();
     bool isLapAvailable();
@@ -84,6 +88,7 @@ class LapTimer {
     uint32_t getElapsedRaceTimeMs();
 
    private:
+    SampleObserver sampleObserver_ = nullptr;
     laptimer_state_e state = STOPPED;
     RX5808 *rx;
     Config *conf;

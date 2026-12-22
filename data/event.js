@@ -42,6 +42,8 @@ const RaceEvent = (() => {
   let confirmingResults = false;
 
   const $ = (sel, root) => (root || document).querySelector(sel);
+  // "Heat 1 is" or "Heats 1-3 are": the start of every note about heats that can no longer move.
+  const fixedHeats = n => n === 1 ? "Heat 1 is" : `Heats 1-${n} are`;
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const byId = (list, id) => list.find(x => x.id === id);
   const fmtMs = ms => ms == null ? "–" : (ms / 1000).toFixed(2) + "s";
@@ -52,8 +54,8 @@ const RaceEvent = (() => {
     return {
       version: 3, name: "", nextId: 2, pilots: [], groups: [], races: [], active: null,
       seed: "roster", groupSize: 4, band: "R",
-      formats: [{ id: 1, name: "3 laps", maxLaps: 3, timeLimitS: 0, minLapS: 3, countdown: 1, win: "first_to" }],
-      schedule: { blocks: [], pos: 0, auto: true, requireReview: true, autoChannels: true },
+      formats: [{ id: 1, name: "3 laps", maxLaps: 3, timeLimitS: 0, minLapS: 3, countdown: 0, win: "first_to" }],
+      schedule: { blocks: [], pos: 0, auto: true, requireReview: false, autoChannels: true },
     };
   }
 
@@ -89,7 +91,7 @@ const RaceEvent = (() => {
 
   const newId = () => doc.nextId++;
   // Group A, B, C… unless the event already numbers its groups.
-  const groupName = i => doc.groups.some(g => /^Group \d+$/.test(g.name)) ? `Group ${i + 1}` : `Group ${letter(i)}`;
+  const groupName = (i, event = doc) => event.groups.some(g => /^Group \d+$/.test(g.name)) ? `Group ${i + 1}` : `Group ${letter(i)}`;
   const shortName = g => {
     if (!g) return "?";
     const m = /^group\s+(.+)$/i.exec(g.name || "");
@@ -113,7 +115,7 @@ const RaceEvent = (() => {
     try {
       let r;
       for (let attempt = 0; attempt < 5; ++attempt) {
-        r = await fetch("/api/event");
+        r = await fetch("/api/event", { cache: "no-store" });
         if (r.status !== 503 || attempt === 4) break;
         await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
       }
@@ -132,7 +134,13 @@ const RaceEvent = (() => {
         }
       }
       if (!force && version !== editVersion) return false;
+      const prevActive = doc?.active ? JSON.stringify(doc.active) : "";
       doc = loaded;
+      const nextActive = doc?.active ? JSON.stringify(doc.active) : "";
+      if (nextActive && nextActive !== prevActive && !raceRunning && !doc.schedule?.reviewRaceId) {
+        if (typeof c5RaceReset === "function") c5RaceReset(false);
+        if (typeof renderUnifiedRaceView === "function") renderUnifiedRaceView();
+      }
       revision = +doc.gateRevision || 0;
       conflict = false;
       savedVersion = editVersion;
@@ -159,11 +167,100 @@ const RaceEvent = (() => {
     saveTimer = setTimeout(() => flush().catch(() => {}), SAVE_DELAY_MS);
   }
 
+  // The gate writes no flash while a race runs (it would drop C5 samples),
+  // so edits made mid-race are held here and saved once the race stops.
+  // The gate may have recorded the heat meanwhile: rebase onto its copy.
+  const HELD_KEYS = ["pilots", "groups", "formats", "graphLayout", "graphFlow", "name", "groupSize", "band", "seed"];
+  let heldTimer = null, resuming = null;
+
+  function holdUntilStopped() {
+    setSaveState("held");
+    if (heldTimer) return;
+    heldTimer = setInterval(() => {
+      if (raceRunning) return;
+      clearInterval(heldTimer);
+      heldTimer = null;
+      resumeHeld();
+    }, 1000);
+  }
+
+  function rebaseHeld(gate, mine) {
+    const out = copyEvent(gate);
+    for (const key of HELD_KEYS) if (key in mine) out[key] = copyEvent(mine[key]);
+    out.schedule = {
+      ...gate.schedule, blocks: copyEvent(mine.schedule.blocks),
+      auto: mine.schedule.auto, requireReview: mine.schedule.requireReview, autoChannels: mine.schedule.autoChannels,
+    };
+    // Ids made here mid-race can collide with the result id the gate gave
+    // the heat it recorded meanwhile; renumber that result.
+    const used = new Set();
+    for (const list of [mine.pilots, mine.groups, mine.formats, mine.schedule.blocks, mine.races]) {
+      (list || []).forEach(x => { if (Number.isInteger(x?.id)) used.add(x.id); });
+    }
+    let next = Math.max(gate.nextId || 1, mine.nextId || 1, ...[...used].map(id => id + 1));
+    const known = new Set((mine.races || []).map(r => r.timestamp));
+    for (const race of out.races) {
+      if (known.has(race.timestamp) || !used.has(race.id)) continue;
+      const id = next++;
+      if (out.schedule.reviewRaceId === race.id) out.schedule.reviewRaceId = id;
+      race.id = id;
+    }
+    out.nextId = next;
+    return out;
+  }
+
+  async function resumeHeld() {
+    if (resuming) return resuming;
+    resuming = (async () => {
+      // Without gate management the browser records the heat into this
+      // document itself, so there is nothing to rebase onto.
+      if (typeof c5EventManaged === "undefined" || !c5EventManaged) {
+        await flush().catch(() => {});
+        return;
+      }
+      for (let attempt = 0; attempt < 10 && !raceRunning; ++attempt) {
+        if (attempt) await new Promise(resolve => setTimeout(resolve, 1500));
+        if (editVersion === savedVersion) return;
+        const mine = copyEvent(doc);
+        try {
+          const r = await fetch("/api/event", { cache: "no-store" });
+          if (!r.ok) continue;
+          const gate = migrate(await r.json());
+          doc = rebaseHeld(gate, mine);
+          revision = +gate.gateRevision || 0;
+          conflict = false;
+          ++editVersion;
+          await flush();
+          reseatNextHeat();
+          render();
+          return;
+        } catch (e) {
+          // The gate refuses the save until it has recorded the heat, and a
+          // record landing between read and write is a revision conflict.
+          conflict = false;
+        }
+      }
+      if (raceRunning) holdUntilStopped();
+      else setSaveState("error");
+    })().finally(() => { resuming = null; });
+    return resuming;
+  }
+
+  // A restored active heat may need reseating after a mid-race edit.
+  function reseatNextHeat() {
+    const live = doc.active;
+    if (!live || live.step == null || raceRunning || pendingReview()) return;
+    const group = byId(doc.groups, sequence()[live.step]);
+    const seats = group ? group.pilotIds.slice(0, SLOTS) : [];
+    if (!group || group.id !== live.groupId || seats.some((pid, i) => live.seats[i] !== pid)) loadStep(live.step, true);
+  }
+
   async function flush() {
     clearTimeout(saveTimer);
     if (!enabled) return;
     if (loading) await loading;
     if (!doc || loadError || conflict) throw new Error("Reload the Event from the gate before saving. Export unsaved edits first.");
+    if (raceRunning) { holdUntilStopped(); return; }
     if (saving) return saving;
     saving = (async () => {
       // Serialize writes from this tab; a second edit uses the acknowledged
@@ -205,7 +302,7 @@ const RaceEvent = (() => {
     saveState = s;
     const el = $("#evSave");
     if (el) {
-      el.textContent = { pending: "Unsaved changes…", saving: "Saving…", saved: "Saved ✓", error: conflict ? "Event changed: export edits or reload from gate" : "Save failed" }[s] || "";
+      el.textContent = { pending: "Unsaved changes…", held: "Saves when the race stops", saving: "Saving…", saved: "Saved ✓", error: conflict ? "Event changed: export edits or reload from gate" : "Save failed" }[s] || "";
       el.className = "c5p-save" + (s ? " c5p-save-" + s : "");
     }
   }
@@ -431,36 +528,48 @@ const RaceEvent = (() => {
   // pilot in two groups keeps their first group's channel; where it clashes
   // in a later group that group gets an override. Returns the groups too big
   // for the band.
-  function assignChannels() {
+  // A pilot with a locked channel keeps it in every group; the others are
+  // spread around it. `groups` limits the change to part of the event, so a
+  // mid-event rebuild leaves the finished groups' channels alone.
+  function assignChannels(event = doc, groups = event.groups) {
     const assigned = new Map(), tooBig = [];
-    for (const group of doc.groups) {
+    const lockedFreq = pid => { const p = byId(event.pilots, pid); return p?.lockFreq && inRange(p.freq) ? p.freq : 0; };
+    const whole = bands().find(b => b.value === event.band)?.freqs || [];
+    for (const group of groups) {
       const ids = group.pilotIds.slice(0, SLOTS);
       if (!ids.length) continue;
-      const set = bandSet(doc.band, ids.length);
+      const set = bandSet(event.band, ids.length);
       if (!set) {
         tooBig.push(group);
         continue;
       }
-      const used = new Set(), pick = new Map();
+      const pick = new Map(ids.filter(lockedFreq).map(pid => [pid, lockedFreq(pid)]));
+      const used = new Set(pick.values());
+      // Locked channels can take the band's best slots, so the rest of the
+      // band is the fallback rather than a shared channel.
+      const pool = set.concat(whole.filter(f => !set.includes(f)));
       for (const pid of ids) {
-        const f = assigned.get(pid) ?? byId(doc.pilots, pid)?.freq;
+        if (pick.has(pid)) continue;
+        const f = assigned.get(pid) ?? byId(event.pilots, pid)?.freq;
         if (set.includes(f) && !used.has(f)) { pick.set(pid, f); used.add(f); }
       }
       for (const pid of ids) {
         if (pick.has(pid)) continue;
-        const f = set.find(x => !used.has(x));
+        const f = pool.find(x => !used.has(x));
+        if (f == null) { tooBig.push(group); break; }
         pick.set(pid, f);
         used.add(f);
       }
       group.overrides = {};
       for (const pid of ids) {
         const f = pick.get(pid);
+        if (f == null || lockedFreq(pid)) continue;
         if (!assigned.has(pid)) assigned.set(pid, f);
         else if (assigned.get(pid) !== f) group.overrides[pid] = f;
       }
     }
-    assigned.forEach((f, pid) => { const p = byId(doc.pilots, pid); if (p) p.freq = f; });
-    return tooBig;
+    assigned.forEach((f, pid) => { const p = byId(event.pilots, pid); if (p) p.freq = f; });
+    return [...new Set(tooBig)];
   }
 
   const bandLabel = () => bands().find(b => b.value === doc.band)?.label || `band ${doc.band}`;
@@ -476,40 +585,48 @@ const RaceEvent = (() => {
   // Put the pilots into groups of about `size`, seeded by doc.seed: tiers of
   // similar skill race together when seeding by a rating. Existing groups
   // are reused (their races stay with them); surplus groups with no races go.
-  function buildGroups() {
-    const size = Math.min(SLOTS, Math.max(1, doc.groupSize || 4));
-    if (!doc.pilots.length) {
-      note = "Add pilots first.";
-      return;
-    }
-    if (doc.races.length && !confirm("Rebuild the groups? Pilots move between groups; results so far are kept.")) return false;
+  // The roster in event.seed order: tiers of similar skill when seeding by a rating.
+  function seededOrder(event) {
     const stats = pilotStats();
-    const order = doc.pilots.slice();
-    if (doc.seed === "random") {
+    const score = id => stats.get(id) || { elo: ELO_START, best: null, best3: null };
+    const order = event.pilots.slice();
+    if (event.seed === "random") {
       for (let i = order.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
-    } else if (doc.seed === "elo") {
-      order.sort((a, b) => stats.get(b.id).elo - stats.get(a.id).elo);
-    } else if (doc.seed === "best3" || doc.seed === "best") {
-      order.sort((a, b) => asc(stats.get(a.id)[doc.seed], stats.get(b.id)[doc.seed]));
+    } else if (event.seed === "elo") {
+      order.sort((a, b) => score(b.id).elo - score(a.id).elo);
+    } else if (event.seed === "best3" || event.seed === "best") {
+      order.sort((a, b) => asc(score(a.id)[event.seed], score(b.id)[event.seed]));
     }
+    return order;
+  }
+
+  function buildGroups(event = doc, seedBlocks = true) {
+    const size = Math.min(SLOTS, Math.max(1, event.groupSize || 4));
+    if (!event.pilots.length) {
+      note = "Add pilots first.";
+      return;
+    }
+    if (event.races.length && !confirm("Rebuild the groups? Pilots move between groups; results so far are kept.")) return false;
+    const order = seededOrder(event);
     const count = Math.ceil(order.length / size);
     const per = Math.ceil(order.length / count);   // even groups, not one short group at the end
     for (let i = 0; i < count; i++) {
       const pilotIds = order.slice(i * per, (i + 1) * per).map(p => p.id);
-      if (doc.groups[i]) doc.groups[i].pilotIds = pilotIds;
-      else doc.groups.push({ id: newId(), name: groupName(i), formatId: doc.formats[0].id, pilotIds, overrides: {} });
+      if (event.groups[i]) event.groups[i].pilotIds = pilotIds;
+      else event.groups.push({ id: event.nextId++, name: groupName(i, event), formatId: event.formats[0].id, pilotIds, overrides: {} });
     }
-    doc.groups = doc.groups.filter((g, i) => i < count || racesOf(g).length);
-    doc.groups.slice(count).forEach(g => { g.pilotIds = []; });
-    const tooBig = doc.schedule.autoChannels === false ? [] : assignChannels();
-    if (!doc.schedule.blocks.length) {
-      doc.schedule.blocks.push({ id: newId(), kind: "rotate", groupIds: doc.groups.slice(0, count).map(g => g.id), times: 3 });
-      doc.schedule.pos = 0;
+    // A group with results, or the heat on the track, stays (emptied).
+    event.groups = event.groups.filter((g, i) => i < count || racesOf(g).length || event.active?.groupId === g.id);
+    event.groups.slice(count).forEach(g => { g.pilotIds = []; });
+    const tooBig = event.schedule.autoChannels === false ? [] : assignChannels(event);
+    if (seedBlocks && !event.schedule.blocks.length) {
+      event.schedule.blocks.push({ id: event.nextId++, kind: "rotate", groupIds: event.groups.slice(0, count).map(g => g.id), times: 3 });
+      event.schedule.pos = 0;
     }
-    note = `${count} group${count > 1 ? "s" : ""} of up to ${per} pilots, seeded by ${SEEDS[doc.seed].toLowerCase()}. ${doc.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig)}`;
+    if (event === doc) note = `${count} group${count > 1 ? "s" : ""} of up to ${per} pilots, seeded by ${SEEDS[event.seed].toLowerCase()}. ${event.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig)}`;
     return true;
   }
 
@@ -517,10 +634,10 @@ const RaceEvent = (() => {
 
   // The heats in order, as group ids: "each" runs every chosen group N times
   // in a row, "rotate" cycles through them N times.
-  function sequence() {
+  function sequence(blocks = doc.schedule.blocks, event = doc) {
     const seq = [];
-    for (const b of doc.schedule.blocks) {
-      const groups = b.groupIds.filter(id => byId(doc.groups, id));
+    for (const b of blocks) {
+      const groups = b.groupIds.filter(id => byId(event.groups, id));
       const times = Math.max(1, Math.min(50, b.times || 1));
       if (b.kind === "each") groups.forEach(id => { for (let t = 0; t < times; t++) seq.push(id); });
       else for (let t = 0; t < times; t++) groups.forEach(id => seq.push(id));
@@ -538,6 +655,8 @@ const RaceEvent = (() => {
   function applyFormat(f) {
     setRange("maxLaps", f.maxLaps, updateMaxLaps);
     setRange("maxHeatTime", Math.round(f.timeLimitS / 30), updateMaxHeatTime);
+    // Formats saved before the grace setting use the 30 s default.
+    if (typeof updateFinishGrace === "function") setRange("finishGrace", f.finishGraceS ?? 30, updateFinishGrace);
     setRange("minLap", f.minLapS, updateMinLap);
     const cd = document.getElementById("raceCountdownMode");
     if (cd) {
@@ -576,7 +695,10 @@ const RaceEvent = (() => {
 
   // Load a group into the slots. step is the heat it runs as, or null for a
   // race outside the heat order.
-  function loadGroup(groupId, step, quiet) {
+  let loadingHeat = false;
+
+  async function loadGroup(groupId, step, quiet) {
+    if (loadingHeat) return false;
     if (doc.schedule.reviewRaceId) {
       if (!quiet) alert("Confirm the saved Event results before preparing another race.");
       return false;
@@ -596,6 +718,17 @@ const RaceEvent = (() => {
       return false;
     }
     syncFromSlots();
+    if (typeof hasRaceLaps === "function" && hasRaceLaps()) {
+      const event = doc;
+      loadingHeat = true;
+      renderRaceTab();
+      try {
+        if (!await clearLaps({ beforeHeat: true }) || doc !== event || raceRunning || pendingReview()) return false;
+      } finally {
+        loadingHeat = false;
+        renderRaceTab();
+      }
+    }
     const seats = Array(SLOTS).fill(null);
     group.pilotIds.slice(0, SLOTS).forEach((pid, i) => {
       const p = byId(doc.pilots, pid);
@@ -618,7 +751,7 @@ const RaceEvent = (() => {
     return true;
   }
 
-  function loadStep(step, quiet) {
+  async function loadStep(step, quiet) {
     const seq = sequence();
     if (!Number.isInteger(step) || step < 0) return false;
     if (step >= seq.length) {
@@ -626,7 +759,7 @@ const RaceEvent = (() => {
       render();
       return false;
     }
-    const loaded = loadGroup(seq[step], step, quiet);
+    const loaded = await loadGroup(seq[step], step, quiet);
     if (loaded && doc.schedule.skipped?.includes(step)) {
       doc.schedule.skipped = doc.schedule.skipped.filter(value => value !== step);
       save();
@@ -669,7 +802,7 @@ const RaceEvent = (() => {
     render(); return true;
   }
 
-  async function confirmResults() {
+  async function confirmResults(loadNext = doc?.schedule.auto) {
     if (!pendingReview() || raceRunning || confirmingResults) return;
     const race = byId(doc.races, doc.schedule.reviewRaceId);
     if (!race) { note = "The result awaiting review is missing. Reload from gate before continuing."; render(); return; }
@@ -683,9 +816,16 @@ const RaceEvent = (() => {
       save();
       await flush();
       if (typeof EventDirectorUI !== "undefined") EventDirectorUI.select(null);
-      if (doc.schedule.auto && doc.schedule.pos < sequence().length) loadStep(doc.schedule.pos);
-      else if (doc.schedule.auto) { doc.active = null; save(); }
-      note = "Results confirmed. Start the next race when the pilots are ready.";
+      note = "Results confirmed.";
+      // Keep the confirmation even if preparing the next heat fails.
+      if (loadNext && doc.schedule.pos < sequence().length) {
+        const loaded = await loadStep(doc.schedule.pos).catch(() => false);
+        note = loaded
+          ? "Results confirmed. Start the next race when the pilots are ready."
+          : `Results confirmed, but Heat ${doc.schedule.pos + 1} could not be loaded. Press Next Heat to retry.`;
+      } else if (loadNext && typeof hasRaceLaps === "function" && hasRaceLaps()) {
+        await clearLaps({ beforeHeat: true }).catch(() => false);
+      }
     } catch (error) {
       doc.schedule.reviewRaceId = reviewId;
       note = `${error.message} Results remain pending. Retry, or export your edits and reload from gate.`;
@@ -706,23 +846,199 @@ const RaceEvent = (() => {
     else render();
   }
 
-  function buildSchedule(rounds) {
+  // How many heats from the start of the schedule are fixed: raced, skipped,
+  // loaded or already passed. Their results point at their heat numbers, so
+  // mid-event changes only ever replace the heats after them.
+  function fixedCount(event = doc) {
+    let last = (event.schedule.pos || 0) - 1;
+    for (const race of event.races) if (race.step != null) last = Math.max(last, race.step);
+    for (const step of event.schedule.skipped || []) last = Math.max(last, step);
+    if (event.active?.step != null) last = Math.max(last, event.active.step);
+    return Math.max(0, Math.min(sequence(event.schedule.blocks, event).length, last + 1));
+  }
+
+  // Replace the upcoming part of a plan. Groups that raced, or that appear in
+  // the fixed heats, stay exactly as they are; makePlan adds new groups to
+  // the event and returns the heat order blocks that follow the fixed heats.
+  function replaceUpcoming(event, makePlan) {
+    const fixed = sequence(event.schedule.blocks, event).slice(0, fixedCount(event));
+    const keep = new Set([...fixed, ...event.races.map(r => r.groupId), event.active?.groupId]);
+    event.groups = event.groups.filter(g => keep.has(g.id));
+    const usedFormats = new Set([...event.groups.map(g => g.formatId), ...event.races.map(r => r.formatId)]);
+    const before = new Set(event.groups.map(g => g.id));
+    const blocks = makePlan(event, usedFormats);
+    event.schedule.blocks = (fixed.length ? blocksFor(fixed, event) : []).concat(blocks);
+    if (!fixed.length) { event.schedule.pos = 0; event.schedule.skipped = []; }
+    if (event.active && !event.races.length && !fixed.length) event.active = null;
+    return event.groups.filter(g => !before.has(g.id));
+  }
+
+  // New groups from the roster, named after the ones the event already has.
+  function rosterGroups(event, formatId) {
+    const size = Math.min(SLOTS, Math.max(1, event.groupSize || 4));
+    const order = seededOrder(event), count = Math.ceil(order.length / size), per = Math.ceil(order.length / count);
+    const made = [];
+    for (let i = 0; i < count; i++) {
+      const group = { id: event.nextId++, name: groupName(event.groups.length, event), formatId, pilotIds: order.slice(i * per, (i + 1) * per).map(p => p.id), overrides: {} };
+      event.groups.push(group);
+      made.push(group);
+    }
+    return made;
+  }
+
+  function buildSchedule(rounds, kind = "rotate") {
     if (raceRunning || pendingReview() || !doc.pilots.length) return;
-    if ((doc.groups.length || doc.schedule.blocks.length) && !confirm("Rebuild the groups and replace the heat order? Existing results are kept; group membership and future race order will change.")) return;
-    // buildGroups already asks before moving pilots who have raced.
-    if (!buildGroups()) return;
-    if (!doc.groups.length) return;
-    doc.schedule.blocks = [{ id: newId(), kind: "rotate", groupIds: doc.groups.filter(g => g.pilotIds.length).map(g => g.id), times: rounds }];
-    doc.schedule.pos = 0;
-    doc.schedule.skipped = [];
-    doc.active = null;
+    const fixed = fixedCount();
+    const ask = fixed ? `Rebuild the upcoming heats? ${fixedHeats(fixed)} finished or loaded and will not change, with their groups and results. New groups and heats are added after them.`
+      : "Rebuild the groups and replace the heat order?";
+    if ((doc.groups.length || doc.schedule.blocks.length) && !confirm(ask)) return;
+    const draft = copyEvent(doc);
+    const common = doc.groups.map(g => g.formatId).sort((a, b) => doc.groups.filter(g => g.formatId === b).length - doc.groups.filter(g => g.formatId === a).length)[0];
+    const formatId = byId(draft.formats, common) ? common : draft.formats[0].id;
+    const made = replaceUpcoming(draft, event => {
+      const groups = rosterGroups(event, formatId);
+      return [{ id: event.nextId++, kind: kind === "each" ? "each" : "rotate", groupIds: groups.map(g => g.id), times: rounds }];
+    });
+    const tooBig = draft.schedule.autoChannels === false ? [] : assignChannels(draft, made);
+    doc = draft;
+    note = `${made.length} group${made.length === 1 ? "" : "s"} of up to ${Math.max(...made.map(g => g.pilotIds.length))} pilots, seeded by ${SEEDS[doc.seed].toLowerCase()}${fixed ? `, after the ${fixed} fixed heat${fixed === 1 ? "" : "s"}` : ""}. ${doc.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig)}`;
     save();
   }
 
-  // Race tab "Next Heat": skip to the following heat even if this one wasn't raced.
-  function nextHeat() {
-    if (!doc || raceRunning) return;
-    loadStep(nextStep());
+  // Remove pilots from the roster and from every group. Their recorded
+  // results stay in the event.
+  function deletePilots(ids) {
+    const gone = new Set(ids);
+    if (!gone.size) return "";
+    if (pendingReview()) return "Confirm the saved results before removing pilots.";
+    if (raceRunning && doc.active?.seats.some(id => gone.has(id))) return "Some of these pilots are racing now. Remove them after the race.";
+    doc.pilots = doc.pilots.filter(p => !gone.has(p.id));
+    doc.groups.forEach(g => {
+      g.pilotIds = g.pilotIds.filter(id => !gone.has(id));
+      if (g.overrides) gone.forEach(id => { delete g.overrides[id]; });
+    });
+    note = `Removed ${gone.size} pilot${gone.size === 1 ? "" : "s"}.`;
+    save();
+    return "";
+  }
+
+  // Run the same plan again from Heat 1: results are cleared, pilots, groups
+  // and heat order stay. Race History keeps every saved race.
+  function restartEvent() {
+    if (raceRunning) return "Stop the race before restarting the event.";
+    doc.races = [];
+    doc.active = null;
+    Object.assign(doc.schedule, { pos: 0, skipped: [], reviewRaceId: null });
+    note = "Event restarted. Results are cleared; Race History still has every saved race.";
+    save();
+    return "";
+  }
+
+  // The groups a re-run from `step` adds: the heats from there to the end of
+  // the schedule, repeated until `count` heats.
+  function rerunGroups(step, count) {
+    const tail = sequence().slice(step);
+    return tail.length ? Array.from({ length: count }, (_, i) => tail[i % tail.length]) : [];
+  }
+
+  // Heat order blocks for a list of group ids: a repeating cycle of different
+  // groups is one rotate block, anything else is runs of one group.
+  function blocksFor(ids, event = doc) {
+    for (let period = 1; period <= ids.length; period++) {
+      if (ids.length % period || ids.length / period > 50) continue;
+      const cycle = ids.slice(0, period);
+      if (new Set(cycle).size !== period || !ids.every((id, i) => id === cycle[i % period])) continue;
+      return [{ id: event.nextId++, kind: period > 1 ? "rotate" : "each", groupIds: cycle, times: ids.length / period }];
+    }
+    const blocks = [];
+    for (const id of ids) {
+      const last = blocks[blocks.length - 1];
+      if (last && last.groupIds[0] === id && last.times < 50) last.times++;
+      else blocks.push({ id: event.nextId++, kind: "each", groupIds: [id], times: 1 });
+    }
+    return blocks;
+  }
+
+  // "Re-run from here": copy heats onto the end of the schedule. Recorded and
+  // skipped heats keep their numbers, so no result is ever replaced. Returns
+  // the first new heat's index.
+  function rerunFrom(step, count) {
+    const seq = sequence();
+    count = Math.max(1, Math.min(50, Math.floor(count) || 0));
+    if (conflict || !Number.isInteger(step) || step < 0 || step >= seq.length) return null;
+    const ids = rerunGroups(step, count);
+    if (!ids.length) return null;
+    doc.schedule.blocks.push(...blocksFor(ids));
+    // A finished schedule's position already points past its end, which is
+    // now the first new heat. Unfinished heats before it still run first.
+    doc.schedule.pos = Math.min(doc.schedule.pos, seq.length);
+    note = `Added ${ids.length} heat${ids.length === 1 ? "" : "s"} (Heats ${seq.length + 1}${ids.length > 1 ? `-${seq.length + ids.length}` : ""}) to the end of the schedule. Recorded results are unchanged.`;
+    save();
+    return seq.length;
+  }
+
+  // Event presets (event-templates.js) on the Club pages. A simple
+  // preset regroups whatever roster is here; a bracket plan keeps its groups
+  // and the roster fills its first stage. Pilots always stay.
+  function applyPreset(template, lib) {
+    if (raceRunning || pendingReview() || conflict) return "Stop the race and confirm results before changing the race plan.";
+    const draft = copyEvent(doc);
+    // The template is applied to a scratch event first, so its IDs are
+    // renumbered above this event's and its formats can sit beside the ones
+    // finished heats still refer to.
+    const scratch = { nextId: draft.nextId, pilots: draft.pilots, races: [], groups: [], formats: [], schedule: { ...draft.schedule, blocks: [] } };
+    const plan = template.club;
+    lib.applyTemplateTo(scratch, plan ? { ...template, groups: [], schedule: { blocks: [] }, graphFlow: null, graphLayout: {} } : template);
+    const made = replaceUpcoming(draft, (event, usedFormats) => {
+      event.nextId = scratch.nextId;
+      event.formats = event.formats.filter(f => usedFormats.has(f.id)).concat(scratch.formats);
+      for (const key of ["groupSize", "seed", "band"]) event[key] = scratch[key] ?? event[key];
+      for (const key of ["requireReview", "auto", "autoChannels"]) if (typeof scratch.schedule[key] === "boolean") event.schedule[key] = scratch.schedule[key];
+      event.graphFlow = scratch.graphFlow;
+      event.graphLayout = scratch.graphLayout;
+      if (plan) {
+        if (!event.pilots.length) return [];
+        const groups = rosterGroups(event, scratch.formats[0].id);
+        return [{ id: event.nextId++, kind: plan.kind, groupIds: groups.map(g => g.id), times: plan.rounds }];
+      }
+      // A bracket plan keeps its own groups; the roster fills its first stage.
+      event.groups.push(...scratch.groups);
+      const first = (scratch.schedule.blocks[0]?.groupIds || []).map(id => byId(scratch.groups, id)).filter(Boolean);
+      if (first.length && event.pilots.length) {
+        const order = seededOrder(event), per = Math.ceil(order.length / first.length);
+        first.forEach((g, i) => { g.pilotIds = order.slice(i * per, (i + 1) * per).map(p => p.id); });
+      }
+      return scratch.schedule.blocks;
+    });
+    const tooBig = draft.schedule.autoChannels === false ? [] : assignChannels(draft, made);
+    const fixed = fixedCount(draft);
+    doc = draft;
+    const crowded = made.some(g => g.pilotIds.length > SLOTS);
+    note = `Loaded preset "${template.name}"${fixed ? ` after the ${fixed} fixed heat${fixed === 1 ? "" : "s"}` : ""}. ` + (!doc.pilots.length ? "Add pilots, then build the groups."
+      : crowded ? "A group has more than eight pilots. Move pilots into another group."
+      : doc.schedule.autoChannels === false ? "Pilot channels kept. Review them before racing." : channelNote(tooBig));
+    save();
+    return "";
+  }
+
+
+  // Race tab "Next Heat": skip to the following heat even if this one wasn't
+  // raced. With a result awaiting review it becomes "Confirm & Next Heat", so
+  // racers never need the Event tab just to move on.
+  async function nextHeat() {
+    if (!doc || raceRunning || confirmingResults || loadingHeat) return;
+    if (pendingReview()) {
+      const race = byId(doc.races, doc.schedule.reviewRaceId);
+      if (!race) { confirmResults(); return; }
+      const seq = sequence(), n = nextStep();
+      const lines = raceStandings(race).map((r, i) =>
+        `${i + 1}. ${pilotName(r.pilotId)}: ${r.lapCount} lap${r.lapCount === 1 ? "" : "s"}${r.lapCount ? ", " + fmtMs(r.total) : ""}`);
+      const then = n < seq.length ? `\n\nThen load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name}).` : "";
+      if (!confirm(`Confirm these results?\n\n${lines.join("\n")}${then}`)) return;
+      await confirmResults(true);
+      return;
+    }
+    await loadStep(nextStep());
   }
 
   // ---- race tab hooks ---------------------------------------------------------------------------
@@ -740,14 +1056,15 @@ const RaceEvent = (() => {
     return { name: heatLabel(), tag: doc.name || "Event" };
   }
 
-  // After a race is saved: record it as the loaded heat's result, move to
-  // the next heat and, with auto on, load it.
+  // After a race is saved: record it as the loaded heat's result and move
+  // the schedule on. The next heat loads when the director presses Next Heat.
   function recordRace(raceData) {
     if (typeof c5EventManaged !== "undefined" && c5EventManaged) {
       // The gate already recorded the frozen heat and advanced its schedule.
       // Replaying this through browser recordRace would associate it with the
       // newly loaded heat or send an obsolete document over the gate's result.
-      return load();
+      // Edits held during the race are rebased onto the gate's copy instead.
+      return editVersion !== savedVersion ? resumeHeld() : load();
     }
     const group = enabled && activeGroup();
     if (doc && doc.races.some(r => r.timestamp === raceData.timestamp)) return;
@@ -763,17 +1080,10 @@ const RaceEvent = (() => {
     if (doc.schedule.requireReview) doc.schedule.reviewRaceId = resultId;
     if (step != null) {
       doc.schedule.pos = nextAvailable(step + 1);
-      const seq = sequence();
-      if (doc.schedule.auto && !pendingReview() && doc.schedule.pos < seq.length) {
-        save();
-        render();
-        // The C5 reports the race over a moment after the stop.
-        let tries = 0;
-        const next = () => { if (!loadStep(doc.schedule.pos, true) && ++tries < 5 && raceRunning === false) setTimeout(next, 1000); };
-        setTimeout(next, 500);
-        return;
-      }
-      if (doc.schedule.pos >= seq.length) note = "Every heat has been raced.";
+      // As on the gate: the finished heat's pilots and times stay on the Race
+      // tab until Next Heat, and the heat is unloaded so it can't be raced twice.
+      doc.active = null;
+      if (doc.schedule.pos >= sequence().length) note = "Every heat has been raced.";
     }
     save();
     render();
@@ -797,12 +1107,12 @@ const RaceEvent = (() => {
   }
 
   function statusLine() {
-    if (doc.schedule.reviewRaceId) return { cls: "c5p-warn", text: "Race saved. Review and confirm results in Event before preparing another race." };
+    if (doc.schedule.reviewRaceId) return { cls: "c5p-warn", text: "Race saved. Check the results, then press Confirm & Next Heat (or confirm them in Event)." };
     const group = activeGroup();
     const seq = sequence();
     if (!group) {
       const pos = doc.schedule.pos;
-      if (seq.length && pos < seq.length) return { cls: "c5p-warn", text: `No heat loaded. Next: Heat ${pos + 1} (${byId(doc.groups, seq[pos])?.name}). Click it to load.` };
+      if (seq.length && pos < seq.length) return { cls: "c5p-warn", text: `${doc.races.length ? "Results saved." : "No heat loaded."} Next: Heat ${pos + 1} (${byId(doc.groups, seq[pos])?.name}). Press Next Heat on the Race tab, or click the heat to load it.` };
       if (seq.length) return { cls: "", text: "Every heat has been raced." };
       return { cls: "", text: doc.groups.length ? "Set the heat order, then click a heat to load it." : "Add pilots, then build groups." };
     }
@@ -813,11 +1123,29 @@ const RaceEvent = (() => {
     return { cls: clashes(group).size ? "c5p-bad" : "c5p-ok", text: `${where} loaded${next} · ${formatOf(group).name}` };
   }
 
+  // Everything the Event Director pages (event-director-ui.js) need from here.
+  function uiContext(seedOpts = Object.entries(SEEDS).map(([k, v]) => `<option value="${k}"${k === doc.seed ? " selected" : ""}>${v}</option>`).join("")) {
+    return {
+      doc, running: raceRunning, sequence, render, save, loadStep, skipStep, confirmResults, refreshReviewRace, buildSchedule,
+      raceOfStep, renderHeats, renderGroups, renderPilots, renderFormats, renderLeaderboard,
+      rerunFrom, rerunGroups, applyPreset, describeOrder, pickFile, download, fileStamp,
+      deletePilots, restartEvent, fixedCount: () => fixedCount(), channelOptions,
+      stats: pilotStats, groupStandings, raceStandings, raceFormat: race => race.format || formatById(race.formatId),
+      fmt: fmtMs, resultText, consecutive: CONSECUTIVE, elo: { start: ELO_START, k: ELO_K, change: id => lastChange.get(id) },
+      seeds: SEEDS, setNote: text => { note = text; },
+      format: formatOf, frequency: seatFreq, channel: chName, bands, pilotName, winLabel: win => WIN[win] || win,
+      resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
+      advancedControls: () => `<div class="ev-actions"><label>Grouping method<select data-f="seed">${seedOpts}</select></label><button class="c5p-btn" data-act="build">Build groups</button><button class="c5p-btn" data-act="channels">Assign channels</button><button class="c5p-btn" data-act="edit-order">Edit heat order</button></div>`,
+      addPilots: names => names.forEach(name => doc.pilots.push({ id: newId(), name, phonetic: "", color: COLORS[doc.pilots.length % COLORS.length], freq: 0, enter: 0, exit: 0 })),
+    };
+  }
+
   function render() {
     renderRaceTab();
     const host = document.getElementById("eventPanel");
     if (!host) return;
     if (!doc) {
+      closeGraph();
       host.innerHTML = `<div class="calib-card"><p>${esc(loadError || "Loading the event…")}</p>
         <div class="ev-actions"><button class="c5p-btn c5p-small" id="evRetry">Retry</button>
         ${damaged ? `<a class="c5p-btn c5p-small" href="/api/event" download="event-damaged.json">Download</a>
@@ -834,6 +1162,11 @@ const RaceEvent = (() => {
       };
       return;
     }
+    if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.nodeEditor()) {
+      renderNodePage(host);
+      return;
+    }
+    closeGraph();
     const st = statusLine();
     const seedOpts = Object.entries(SEEDS).map(([k, v]) => `<option value="${k}"${k === doc.seed ? " selected" : ""}>${v}</option>`).join("");
     const sizeOpts = [2, 3, 4, 5, 6, 7, 8].map(n => `<option value="${n}"${n === doc.groupSize ? " selected" : ""}>${n} per group</option>`).join("");
@@ -852,14 +1185,7 @@ const RaceEvent = (() => {
         </div>
         <div class="c5p-status ${st.cls}"><span class="c5p-dot"></span><span class="ev-status-text">${esc(st.text)}</span><span class="c5p-save" id="evSave"></span></div>
         ${note ? `<div class="c5p-fillnote">${esc(note)}</div>` : ""}
-        ${typeof EventDirectorUI !== "undefined" ? EventDirectorUI.render({
-          doc, running: raceRunning, sequence, render, save, loadStep, skipStep, confirmResults, refreshReviewRace, buildSchedule,
-          raceOfStep, renderHeats, renderGroups, renderPilots, renderFormats, renderLeaderboard,
-          format: formatOf, frequency: seatFreq, channel: chName, bands, pilotName, winLabel: win => WIN[win] || win,
-          resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
-          advancedControls: () => `<div class="ev-actions"><label>Grouping method<select data-f="seed">${seedOpts}</select></label><button class="c5p-btn" data-act="build">Build groups</button><button class="c5p-btn" data-act="channels">Assign channels</button><button class="c5p-btn" data-act="edit-order">Edit heat order</button></div>`,
-          addPilots: names => names.forEach(name => doc.pilots.push({ id: newId(), name, phonetic: "", color: COLORS[doc.pilots.length % COLORS.length], freq: 0, enter: 0, exit: 0 })),
-        }) : `<div class="c5p-main ev-main">
+        ${typeof EventDirectorUI !== "undefined" ? EventDirectorUI.render(uiContext(seedOpts)) : `<div class="c5p-main ev-main">
           <div class="c5p-left">
             ${renderHeats()}
             ${renderGroups()}
@@ -870,14 +1196,14 @@ const RaceEvent = (() => {
           </div>
         </div>
         ${renderFormats()}`}
-        <div class="ev-actions ev-foot">
+        ${typeof EventDirectorUI === "undefined" || EventDirectorUI.fullPage() ? `<div class="ev-actions ev-foot">
           <button class="c5p-btn c5p-small" data-act="export-results-csv"${doc.races.length ? "" : " disabled"} title="Every heat's result, one row per pilot">Results CSV</button>
           <button class="c5p-btn c5p-small" data-act="export-results-report"${doc.races.length ? "" : " disabled"} title="A page to print or share: leaderboard, groups and every heat">Results report</button>
           <button class="c5p-btn c5p-small" data-act="export-event" title="The whole event as one file: pilots, groups, formats, heat order and results">Export event</button>
           <button class="c5p-btn c5p-small" data-act="import-event" title="Replace this event with one from a file">Import event</button>
           <button class="c5p-btn c5p-small" data-act="reload-event">Reload from gate</button>
           <button class="c5p-btn c5p-small ev-danger" data-act="new-event">New event</button>
-        </div>
+        </div>` : ""}
       </div>`;
     setSaveState(saveState);
     if (orderOpen) renderOrderModal();
@@ -891,9 +1217,12 @@ const RaceEvent = (() => {
     if (nextBtn) {
       const seq = doc && enabled ? sequence() : [];
       const n = doc && enabled ? nextStep() : 0;
+      const review = pendingReview();
       nextBtn.style.display = seq.length ? "" : "none";
-      nextBtn.disabled = raceRunning || pendingReview() || n >= seq.length;
-      nextBtn.title = n < seq.length ? `Load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name})` : "Every heat has been raced";
+      nextBtn.textContent = review ? "Confirm & Next Heat" : "Next Heat";
+      nextBtn.disabled = raceRunning || confirmingResults || loadingHeat || (!review && n >= seq.length);
+      nextBtn.title = review ? "Confirm the saved results, then load the next heat"
+        : n < seq.length ? `Load Heat ${n + 1} (${byId(doc.groups, seq[n])?.name})` : "Every heat has been raced";
     }
     if (!el) return;
     if (!group) {
@@ -944,7 +1273,7 @@ const RaceEvent = (() => {
         </span></div>
       ${seq.length ? `<div class="c5p-hint">${esc(describeOrder())}</div><div class="ev-heats">${rows}</div>`
         : `<div class="ev-empty">${doc.groups.length ? "No heats yet. Open Heat order to set which groups race and how often." : "Build groups first, then set the heat order."}</div>`}
-      ${seq.length ? `<label class="c5p-check"><input type="checkbox" data-f="auto"${doc.schedule.auto ? " checked" : ""}> Load the next heat after each race</label>` : ""}
+      ${seq.length && doc.schedule.requireReview ? `<label class="c5p-check"><input type="checkbox" data-f="auto"${doc.schedule.auto ? " checked" : ""}> Load the next heat when results are confirmed</label>` : ""}
     </div>`;
   }
 
@@ -962,7 +1291,7 @@ const RaceEvent = (() => {
       const rows = g.pilotIds.map(pid => {
         const p = byId(doc.pilots, pid) || { name: "(removed)", color: "#888" };
         const f = seatFreq(g, pid), over = g.overrides?.[pid];
-        return `<div class="ev-seat${clash.has(f) || !f ? " ev-seat-bad" : ""}">
+        return `<div class="ev-seat${clash.has(f) || !f ? " ev-seat-bad" : ""}" data-drag="seat" data-pid="${pid}" data-from="${g.id}">
           <span class="ev-dot" style="--c:${esc(p.color)}"></span>
           <span class="ev-seat-name">${esc(p.name || "Pilot")}</span>
           <select class="ev-ch${over ? " ev-ch-over" : ""}" data-pid="${pid}" title="${over ? "Channel in this group only" : "Pilot's channel"}">${channelOptions(f)}</select>
@@ -975,7 +1304,7 @@ const RaceEvent = (() => {
         ? `<select class="ev-add" data-act-change="seat"><option value="">+ Pilot</option>${free.map(p => `<option value="${p.id}">${esc(p.name || "Pilot")}</option>`).join("")}</select>` : "";
       const standings = groupStandings(g);
       return `
-        <div class="ev-group${g.id === activeId ? " ev-group-on" : ""}" data-coll="groups" data-id="${g.id}">
+        <div class="ev-group${g.id === activeId ? " ev-group-on" : ""}" data-coll="groups" data-id="${g.id}" data-drop="group">
           <div class="ev-group-head">
             <input type="text" class="ev-group-name" data-f="name" maxlength="24" value="${esc(g.name)}">
             <span class="ev-group-meta">${raced ? `${raced} race${raced > 1 ? "s" : ""}` : ""}</span>
@@ -1002,7 +1331,7 @@ const RaceEvent = (() => {
     </table>`;
   }
 
-  let leaderSort = "best3";
+  let leaderSort = "best";
 
   function eloCell(r) {
     const d = lastChange.get(r.pilotId);
@@ -1069,8 +1398,9 @@ const RaceEvent = (() => {
         <label>Rank results by<select class="c5p-mini" data-f="win">${winOpts(f.win)}</select></label>
         <label>Lap target<input type="number" class="c5p-mini" data-f="maxLaps" min="0" max="50" value="${f.maxLaps}" title="0 = no lap limit"></label>
         <label>Heat duration (seconds)<input type="number" class="c5p-mini" data-f="timeLimitS" min="0" max="1800" step="30" value="${f.timeLimitS}" title="Steps of 30 s; 0 = no time limit"></label>
+        <label>Finish lap grace (seconds)<input type="number" class="c5p-mini" data-f="finishGraceS" min="0" max="120" step="5" value="${f.finishGraceS ?? 30}" title="After the heat time, each pilot's next lap counts and ends their race. 0 = stop at the horn"></label>
         <label>Ignore laps shorter than (seconds)<input type="number" class="c5p-mini" data-f="minLapS" min="1" max="20" step="0.5" value="${f.minLapS}"></label>
-        <label>Start countdown<select class="c5p-mini" data-f="countdown"><option value="1"${f.countdown == 1 ? " selected" : ""}>10 s countdown</option><option value="0"${f.countdown == 0 ? " selected" : ""}>Random 1–5 s</option></select></label>
+        <label>Start countdown<select class="c5p-mini" data-f="countdown"><option value="0"${f.countdown == 0 ? " selected" : ""}>Less than 5</option><option value="1"${f.countdown == 1 ? " selected" : ""}>10 s countdown</option></select></label>
         <span class="c5p-hint ev-frow-used">${used(f.id).length ? "Groups " + esc(used(f.id).join(", ")) : "Not used"}</span>
         <button class="ev-x" data-act="del" title="Remove format"${doc.formats.length < 2 ? " disabled" : ""}>✕</button>
       </div>`).join("");
@@ -1100,7 +1430,231 @@ const RaceEvent = (() => {
   }
 
   let orderOpen = false;
+  let graphController = null, graphHost = null;
+  // An unapplied Node Editor draft, kept in this tab across Experience switches.
+  let graphDraft = null;
   let drag = null;   // { kind: "group" | "rotate" | "block", id, el, ghost, startX, startY, moved }
+
+  function graphLock() {
+    if (conflict) return "Reload the event from the gate before editing.";
+    return "";
+  }
+
+  // Nodes and seeding can change at any time, but heats already raced,
+  // skipped or loaded must keep their group at the same place in the order.
+  function scheduleConflict(next) {
+    const oldSeq = sequence(doc.schedule.blocks, doc), newSeq = sequence(next.schedule.blocks, next);
+    const fixed = new Set([...doc.races.filter(r => r.step != null).map(r => r.step), ...(doc.schedule.skipped || [])]);
+    if (doc.active?.step != null) fixed.add(doc.active.step);
+    for (const step of fixed) {
+      if (step < oldSeq.length && oldSeq[step] !== newSeq[step]) return `Heat ${step + 1} is raced, skipped or loaded; keep its group in that place in the order.`;
+    }
+    if (doc.active && !byId(next.groups, doc.active.groupId)) return "The loaded heat's group can't be removed while it is loaded.";
+    return "";
+  }
+
+  const graphVersion = () => revision + "/" + editVersion;
+  const copyEvent = value => JSON.parse(JSON.stringify(value));
+
+  function closeGraph() {
+    graphController?.destroy?.();
+    graphController = graphHost = null;
+  }
+
+  function graphApi() {
+    return {
+      event: copyEvent(doc), version: graphVersion(), locked: graphLock(), running: raceRunning ? "Race running: changes apply to upcoming heats and save when it stops." : "",
+      canProgress: !conflict && !raceRunning && !doc.active && !pendingReview(),
+      kept: graphDraft, keep: value => { graphDraft = value; },
+      channelOptions, sequence, importPilots, importEvent, pickFile, channelName: freq => freq ? chName(freq) : "",
+      hasRaces: groupId => doc.races.some(race => race.groupId === groupId),
+      podium: race => raceStandings(race).slice(0, 3).map(row => pilotName(row.pilotId)),
+      addPilots(event, names) {
+        for (const value of names) {
+          const name = value.trim().slice(0, 20);
+          if (name) event.pilots.push({ id: event.nextId++, name, phonetic: "", color: COLORS[event.pilots.length % COLORS.length], freq: 0, enter: 0, exit: 0 });
+        }
+      },
+      buildGroups: event => buildGroups(event, false),
+      assignChannels: event => assignChannels(event),
+      bands: () => bands(),
+      resultsTable: race => standingsTable(raceStandings(race), (race.format || formatById(race.formatId)).win),
+      reload: async () => (await load({ force: true })) ? "" : (loadError || "Could not reload the event from the gate."),
+      // Clears results so a plan can be replaced; the canvas reloads afterwards.
+      async restart() {
+        if (conflict) return "Reload the event from the gate first.";
+        if (pendingReview()) return "Confirm the saved results first.";
+        const problem = restartEvent();
+        if (problem) return problem;
+        if (typeof EventDirectorUI !== "undefined") EventDirectorUI.resetEvent();
+        try { await flush(); } catch (error) { render(); return error.message; }
+        render();
+        return "";
+      },
+      // Opens the Re-run form above the canvas, starting at `step`.
+      rerunFrom(step) {
+        if (raceRunning) return "Stop the race before adding heats.";
+        if (pendingReview()) return "Confirm the saved results first.";
+        EventDirectorUI.openRerun(step);
+        render();
+        document.querySelector("#eventPanel .ev-node-rerun")?.scrollIntoView?.({ block: "nearest" });
+        return "";
+      },
+      async apply(draft, version) {
+        if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate to discard the draft and review the latest plan.";
+        const lock = graphLock();
+        if (lock) return lock;
+        if (saving || loading) return "The event is syncing. Apply again after it finishes.";
+        const original = doc;
+        const updated = { ...doc, schedule: { ...doc.schedule, blocks: draft.schedule.blocks } };
+        for (const key of ["pilots", "groups", "formats", "nextId", "graphLayout", "graphFlow", "name", "groupSize", "band", "seed"]) {
+          if (key in draft) updated[key] = draft[key];
+        }
+        const shifted = scheduleConflict(updated);
+        if (shifted) return shifted;
+        doc = copyEvent(updated);
+        const applied = doc, originalVersion = editVersion;
+        save();
+        try { await flush(); }
+        catch (error) {
+          if (doc === applied && editVersion === originalVersion + 1) {
+            doc = original;
+            editVersion = originalVersion;
+          }
+          render();
+          return conflict ? "Another browser changed the event. Reload from gate to discard the draft and inspect its plan." : error.message;
+        }
+        render();
+        return "";
+      },
+      async saveLayout(layout, version) {
+        if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate to review the latest layout.";
+        if (saving || loading) return "The event is syncing. Try again in a moment.";
+        const original = doc;
+        const updated = copyEvent(doc);
+        updated.graphLayout = layout && typeof layout === "object" ? copyEvent(layout) : {};
+        doc = updated;
+        const applied = doc, originalVersion = editVersion;
+        save();
+        try { await flush(); }
+        catch (error) {
+          if (doc === applied && editVersion === originalVersion + 1) {
+            doc = original;
+            editVersion = originalVersion;
+          }
+          render();
+          return conflict ? "Another browser changed the event. Reload from gate to inspect its layout." : error.message;
+        }
+        render();
+        return "";
+      },
+      async progress(nextDraft, version) {
+        if (!enabled || !doc || graphVersion() !== version || conflict) return "The event changed. Reload from gate first.";
+        if (raceRunning || doc.active || pendingReview()) return "Finish or clear the active heat before advancing the bracket.";
+        if (saving || loading) return "The event is syncing. Try again in a moment.";
+        const original = doc;
+        const updated = copyEvent(doc);
+        const recordedSteps = new Set(doc.races.filter(r => r.step != null).map(r => r.step));
+        const oldSeq = sequence(doc.schedule.blocks, doc);
+        const newSeq = sequence(nextDraft.schedule.blocks, nextDraft);
+        for (const s of recordedSteps) {
+          if (oldSeq[s] !== newSeq[s]) return "Cannot shift already-recorded heats.";
+        }
+        updated.schedule.blocks = nextDraft.schedule.blocks;
+        const racedGroups = new Set(doc.races.map(r => r.groupId));
+        for (const g of updated.groups) {
+          if (racedGroups.has(g.id)) continue;
+          const ng = nextDraft.groups.find(x => x.id === g.id);
+          if (ng) { g.pilotIds = ng.pilotIds; g.overrides = ng.overrides || {}; }
+        }
+        for (const p of updated.pilots) {
+          const np = nextDraft.pilots.find(x => x.id === p.id);
+          if (np && np.freq) p.freq = np.freq;
+        }
+        if ("graphFlow" in nextDraft) updated.graphFlow = nextDraft.graphFlow;
+        if ("graphLayout" in nextDraft) updated.graphLayout = nextDraft.graphLayout;
+        doc = copyEvent(updated);
+        const applied = doc, originalVersion = editVersion;
+        save();
+        try { await flush(); }
+        catch (error) {
+          if (doc === applied && editVersion === originalVersion + 1) { doc = original; editVersion = originalVersion; }
+          render();
+          return conflict ? "Another browser changed the event. Reload from gate." : error.message;
+        }
+        render();
+        return "";
+      },
+      async prepare(step, version) {
+        if (!enabled || !doc || version !== graphVersion() || conflict || saving || loading) return "The event changed or is syncing. Reload the gate before preparing.";
+        if (editVersion !== savedVersion) return "Wait for the event to save before preparing.";
+        // Read the authoritative revision before sending any settings to the slots.
+        const gate = await fetch("/api/event", { cache: "no-store" });
+        if (!gate.ok || +(await gate.json()).gateRevision !== revision || graphVersion() !== version || !enabled || !EventDirectorUI.nodeEditor()) {
+          return "The event changed. Reload the gate before preparing.";
+        }
+        const group = byId(doc.groups, sequence()[step]);
+        if (!group || group.pilotIds.length > SLOTS || group.pilotIds.some(id => !byId(doc.pilots, id)?.name.trim() || !inRange(seatFreq(group, id))) || clashes(group).size) return "Review the pilots and channels in this group before preparing.";
+        if (raceOfStep(step) && !confirm("Prepare this completed race again? Its saved results will be kept.")) return "Preparation cancelled.";
+        if (!await loadStep(step)) return "This heat could not be prepared.";
+        await flush();
+        render();
+        return "";
+      },
+    };
+  }
+
+  // The Node Editor with the Event menu, and its Run and Results pages. The canvas
+  // keeps its own element so it is not rebuilt on every render.
+  function renderNodePage(host) {
+    let shell = host.querySelector(":scope > .ev-node-shell");
+    if (!shell) {
+      closeGraph();
+      host.innerHTML = `<div class="ev-node-shell"><div class="ev-node-head"></div><div class="ev-node-page" hidden></div><div class="ev-node-graph"></div></div>`;
+      shell = host.firstElementChild;
+    }
+    const page = EventDirectorUI.renderNode(uiContext());
+    const other = EventDirectorUI.nodePage();
+    shell.querySelector(".ev-node-head").innerHTML = `${page.top}${note ? `<div class="c5p-fillnote">${esc(note)}</div>` : ""}`;
+    const panel = shell.querySelector(".ev-node-page"), canvas = shell.querySelector(".ev-node-graph");
+    panel.hidden = !other;
+    canvas.hidden = other;
+    panel.innerHTML = other ? `<div class="calib-card c5p-panel ev-panel">${page.page}</div>` : "";
+    renderGraph(canvas);
+  }
+
+  async function renderGraph(host) {
+    if (graphController) { graphController.update(graphApi()); return; }
+    if (graphHost) return;
+    const root = document.createElement("section");
+    root.textContent = "Opening Node Editor?";
+    host.replaceChildren(root);
+    graphHost = root;
+    try {
+      const cssReady = (() => {
+        let link = document.querySelector("link[data-node-graph]");
+        if (link) return link.sheet ? Promise.resolve() : new Promise(r => { link.addEventListener("load", r, { once: true }); setTimeout(r, 1500); });
+        link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = "event-graph.css";
+        link.dataset.nodeGraph = "";
+        const p = new Promise(r => { link.addEventListener("load", r, { once: true }); link.addEventListener("error", r, { once: true }); setTimeout(r, 1500); });
+        document.head.append(link);
+        return p;
+      })();
+      const [{ mountEventGraph }] = await Promise.all([import("./event-graph.js"), cssReady]);
+      if (graphHost === root) graphController = mountEventGraph(root, graphApi());
+    } catch (error) {
+      if (graphHost !== root) return;
+      graphHost = null;
+      root.textContent = "Could not load Node Editor. ";
+      const retry = document.createElement("button");
+      retry.textContent = "Retry";
+      retry.onclick = render;
+      root.append(retry);
+      console.warn("[Event] Node Editor", error);
+    }
+  }
 
   function openOrder() {
     orderOpen = true;
@@ -1112,11 +1666,13 @@ const RaceEvent = (() => {
       modal.innerHTML = `<div class="settings-modal-container ev-sched-box" role="dialog" aria-modal="true" aria-labelledby="evOrderTitle"></div>`;
       document.body.appendChild(modal);
       modal.addEventListener("click", e => { if (e.target === modal) closeOrder(); });
-      modal.addEventListener("pointerdown", onDragStart);
-      modal.addEventListener("change", onOrderChange);
-      modal.addEventListener("click", onOrderClick);
+      modal.addEventListener("pointerdown", e => { snapOrder(); onDragStart(e); });
+      modal.addEventListener("change", e => { snapOrder(); onOrderChange(e); });
+      modal.addEventListener("click", e => { if (!drag?.moved) snapOrder(); onOrderClick(e); });
     }
     modal.classList.add("active");
+    orderNote = "";
+    snapOrder();
     renderOrderModal();
   }
 
@@ -1132,11 +1688,12 @@ const RaceEvent = (() => {
     if (!box) return;
     const palette = doc.groups.map(g => `<div class="ev-tile" data-drag="group" data-id="${g.id}">
         <b>${esc(shortName(g))}</b><span>${esc(g.name)} · ${g.pilotIds.length} pilots</span></div>`).join("");
-    const block = b => {
+    // Blocks are addressed by position: event files do not always give them ids.
+    const block = (b, index) => {
       const chips = b.groupIds.map(id => byId(doc.groups, id)).filter(Boolean).map(g =>
         `<span class="ev-chip">${esc(shortName(g))}<button class="ev-x" data-act="chip-x" data-group="${g.id}" title="Take out">✕</button></span>`).join("");
       const rotate = b.kind === "rotate";
-      return `<div class="ev-pblock${rotate ? " ev-pblock-rot" : ""}" data-drag="block" data-id="${b.id}"${rotate ? ` data-drop="rotate"` : ""}>
+      return `<div class="ev-pblock${rotate ? " ev-pblock-rot" : ""}" data-drag="block" data-id="${index}"${rotate ? ` data-drop="block"` : ""}>
         <span class="ev-grip" title="Drag to move">⠿</span>
         <span class="ev-pblock-kind">${rotate ? "Rotate" : "Group"}</span>
         <span class="ev-pblock-heats">${chips || `<span class="c5p-hint">Drop groups here</span>`}</span>
@@ -1147,7 +1704,6 @@ const RaceEvent = (() => {
       </div>`;
     };
     const seq = sequence();
-    const preview = seq.map((gid, i) => `<span class="ev-step${raceOfStep(i) ? " ev-step-done" : ""}" title="Heat ${i + 1}">${esc(shortName(byId(doc.groups, gid)))}</span>`).join("");
     box.innerHTML = `
       <div class="ev-sched-head"><h2 id="evOrderTitle">Heat order</h2>
         <button class="settings-close-button" data-act="close" title="Close">✕</button></div>
@@ -1160,30 +1716,104 @@ const RaceEvent = (() => {
         </div>
         <div class="ev-program" data-drop="program">
           <div class="c5p-list-head ev-sec-head"><span>Order</span><span>${seq.length} heat${seq.length === 1 ? "" : "s"}</span></div>
+          ${orderNote ? `<div class="ev-director-warning" role="alert">${esc(orderNote)}</div>` : fixedCount() ? `<div class="c5p-hint">Finished heats keep their place. Changes apply to the heats after them.</div>` : ""}
           <div class="ev-lane">${doc.schedule.blocks.map(block).join("") || `<div class="ev-empty ev-lane-empty">Drag a group or Rotate here to start.</div>`}</div>
-          <div class="ev-actions">
-            <button class="c5p-btn c5p-small" data-act="preset-rotate" title="Every group in turn, three times">Rotate all ×3</button>
-            <button class="c5p-btn c5p-small" data-act="preset-each" title="Each group three times in a row">Each group ×3</button>
-            <button class="c5p-btn c5p-small ev-danger" data-act="clear"${doc.schedule.blocks.length ? "" : " disabled"}>Clear</button>
-          </div>
+          ${renderQuickFill()}
         </div>
+        ${renderRunOrder(seq)}
       </div>
       <div class="ev-sched-foot">
-        <div class="ev-steps">${preview || `<span class="c5p-hint">The heats appear here in order.</span>`}</div>
+        <span class="c5p-hint">Changes save as you make them.</span>
         <button class="calib-wizard-btn" data-act="close">Done</button>
       </div>`;
   }
 
+  // Ready-made orders for the pop-out. Each returns the blocks for `rounds`
+  // rounds of `ids`; "rows" is the letter preview drawn on its button.
+  let fillRounds = 3;
+  const FILLS = {
+    rotate: { title: "Take turns", desc: "Every group in turn, each round", make: (ids, n) => [{ kind: "rotate", groupIds: ids, times: n }] },
+    each: { title: "Back to back", desc: "All of one group's heats, then the next", make: (ids, n) => ids.map(id => ({ kind: "each", groupIds: [id], times: n })) },
+    snake: { title: "Snake", desc: "The order flips every round, so the last group goes first next", make: (ids, n) =>
+      Array.from({ length: n }, (_, r) => ({ kind: "rotate", groupIds: r % 2 ? [...ids].reverse() : ids, times: 1 })) },
+    reverse: { title: "Reverse", desc: "Take turns, last group first", make: (ids, n) => [{ kind: "rotate", groupIds: [...ids].reverse(), times: n }] },
+  };
+
+  function fillSequence(kind, ids, n) {
+    return sequence(FILLS[kind].make(ids, n), { groups: ids.map(id => ({ id })) });
+  }
+
+  function renderQuickFill() {
+    const ids = doc.groups.map(g => g.id), sample = ids.slice(0, 3);
+    const letters = kind => fillSequence(kind, sample, 2).map(id => `<i>${esc(shortName(byId(doc.groups, id)))}</i>`).join("");
+    return `<div class="ev-quickfill">
+      <div class="ev-quickfill-head"><span class="ev-sec-label">Quick fill</span>
+        <span class="c5p-step"><button class="c5p-btn c5p-small c5p-sq" data-act="fill-rounds" data-d="-1" aria-label="Fewer rounds">−</button>
+          <input type="number" class="c5p-mini" data-f="fill-rounds" min="1" max="50" value="${fillRounds}" aria-label="Rounds">
+          <button class="c5p-btn c5p-small c5p-sq" data-act="fill-rounds" data-d="1" aria-label="More rounds">+</button><span class="c5p-ctl-l">${fillRounds === 1 ? "round" : "rounds"}</span></span></div>
+      <div class="ev-quickfill-grid">${Object.entries(FILLS).map(([kind, f]) => `<button type="button" class="ev-fill" data-act="fill" data-kind="${kind}"${ids.length ? "" : " disabled"} title="${esc(f.desc)}">
+        <span class="ev-fill-letters" aria-hidden="true">${letters(kind)}</span><strong>${f.title}</strong><small>${esc(f.desc)}</small></button>`).join("")}</div>
+      <div class="ev-quickfill-foot"><span class="c5p-hint">${fixedCount() ? "Replaces the heats after the finished ones." : "Replaces the whole order."}</span>
+        <button class="c5p-btn c5p-small ev-danger" data-act="clear"${doc.schedule.blocks.length ? "" : " disabled"}>Clear order</button></div>
+    </div>`;
+  }
+
+  // The heats in order, boxed by round (a pass of a rotate block) or by run
+  // (an each block's group), so the pattern reads at a glance.
+  function renderRunOrder(seq) {
+    if (!seq.length) return `<div class="ev-run-order"><div class="ev-run-title"><span class="ev-sec-label">Running order</span></div><p class="c5p-hint">The heats appear here in order.</p></div>`;
+    const clusters = [];
+    let step = 0, round = 0;
+    for (const b of doc.schedule.blocks) {
+      const ids = b.groupIds.filter(id => byId(doc.groups, id)), times = Math.max(1, Math.min(50, b.times || 1));
+      if (!ids.length) continue;
+      if (b.kind === "each") ids.forEach(id => { clusters.push({ label: byId(doc.groups, id).name, steps: Array.from({ length: times }, () => step++) }); });
+      else for (let t = 0; t < times; t++) clusters.push({ label: `Round ${++round}`, steps: ids.map(() => step++) });
+    }
+    const live = doc.active?.step, next = doc.schedule.pos;
+    const heat = i => {
+      const state = live === i ? "is-live" : raceOfStep(i) ? "is-done" : i === next ? "is-next" : "";
+      const text = live === i ? "loaded" : raceOfStep(i) ? "raced" : i === next ? "next" : "";
+      return `<span class="ev-run-heat ${state}" title="Heat ${i + 1} · ${esc(byId(doc.groups, seq[i])?.name || "")}${text ? ` · ${text}` : ""}"><small>${i + 1}</small><b>${esc(shortName(byId(doc.groups, seq[i])))}</b></span>`;
+    };
+    const raced = seq.filter((_, i) => raceOfStep(i)).length;
+    return `<div class="ev-run-order">
+      <div class="ev-run-title"><span class="ev-sec-label">Running order</span><span class="c5p-hint">${seq.length} heat${seq.length === 1 ? "" : "s"}${raced ? ` · ${raced} raced` : ""}</span>
+        <span class="ev-run-key"><span class="ev-run-heat is-done"></span>Raced<span class="ev-run-heat is-next"></span>Next</span></div>
+      <div class="ev-run-rounds">${clusters.map(c => `<div class="ev-run-round"><span>${esc(c.label)}</span><div>${c.steps.map(heat).join("")}</div></div>`).join("")}</div>
+    </div>`;
+  }
+
+  // Blocks as they were before the current edit, so an edit that would move
+  // a finished heat can be undone.
+  let orderBefore = null, orderNote = "";
+  const snapOrder = () => { orderBefore = copyEvent(doc.schedule.blocks); };
+
   function orderChanged() {
-    doc.schedule.pos = Math.min(doc.schedule.pos, sequence().length);
-    save();
-    renderOrderModal();
+    const fixed = orderBefore ? sequence(orderBefore).slice(0, fixedCount({ ...doc, schedule: { ...doc.schedule, blocks: orderBefore } })) : [];
+    const now = sequence();
+    const moved = fixed.findIndex((gid, step) => now[step] !== gid);
+    orderNote = "";
+    if (moved >= 0) {
+      doc.schedule.blocks = orderBefore;
+      orderNote = `${fixedHeats(fixed.length)} finished or loaded and cannot move. Change the heats after them.`;
+    } else {
+      doc.schedule.pos = Math.min(doc.schedule.pos, now.length);
+      save();
+    }
+    snapOrder();
+    render();
   }
 
   function onOrderChange(e) {
+    if (e.target.dataset.f === "fill-rounds") {
+      fillRounds = Math.max(1, Math.min(50, Math.floor(+e.target.value) || 3));
+      renderOrderModal();
+      return;
+    }
     const t = e.target, holder = t.closest("[data-drag=block]");
     if (!holder || t.dataset.f !== "times") return;
-    const b = byId(doc.schedule.blocks, +holder.dataset.id);
+    const b = doc.schedule.blocks[+holder.dataset.id];
     if (b) b.times = Math.max(1, Math.min(50, Number(t.value) || 1));
     orderChanged();
   }
@@ -1193,7 +1823,7 @@ const RaceEvent = (() => {
     const btn = e.target.closest("[data-act]");
     if (!btn) {
       // A tap on a palette tile adds it at the end, for when dragging is awkward.
-      const tile = e.target.closest(".ev-palette [data-drag]");
+      const tile = e.target.closest("[data-drop=palette] [data-drag]");
       if (!tile) return;
       doc.schedule.blocks.push(tile.dataset.drag === "rotate"
         ? { id: newId(), kind: "rotate", groupIds: [], times: 1 }
@@ -1202,7 +1832,7 @@ const RaceEvent = (() => {
       return;
     }
     const holder = btn.closest("[data-drag=block]");
-    const b = holder && byId(doc.schedule.blocks, +holder.dataset.id);
+    const b = holder && doc.schedule.blocks[+holder.dataset.id];
     switch (btn.dataset.act) {
       case "close":
         closeOrder();
@@ -1217,19 +1847,27 @@ const RaceEvent = (() => {
       case "block-x":
         doc.schedule.blocks = doc.schedule.blocks.filter(x => x !== b);
         break;
-      case "preset-rotate":
-      case "preset-each":
-        if (doc.schedule.blocks.length && !confirm("Replace the heat order?")) return;
-        doc.schedule.blocks = btn.dataset.act === "preset-each"
-          ? doc.groups.map(g => ({ id: newId(), kind: "each", groupIds: [g.id], times: 3 }))
-          : [{ id: newId(), kind: "rotate", groupIds: doc.groups.map(g => g.id), times: 3 }];
-        doc.schedule.pos = 0;
+      case "fill-rounds":
+        fillRounds = Math.max(1, Math.min(50, fillRounds + +btn.dataset.d));
+        renderOrderModal();
+        return;
+      case "fill":
+      {
+        const kind = FILLS[btn.dataset.kind] ? btn.dataset.kind : "rotate";
+        if (doc.schedule.blocks.length && !confirm(fixedCount() ? `Replace the heats after the finished ones with ${FILLS[kind].title}, ${fillRounds} round${fillRounds === 1 ? "" : "s"}?` : `Replace the heat order with ${FILLS[kind].title}, ${fillRounds} round${fillRounds === 1 ? "" : "s"}?`)) return;
+        const fixed = sequence().slice(0, fixedCount());
+        doc.schedule.blocks = blocksFor(fixed).concat(FILLS[kind].make(doc.groups.map(g => g.id), fillRounds).map(b => ({ id: newId(), ...b })));
+        if (!fixed.length) doc.schedule.pos = 0;
         break;
+      }
       case "clear":
-        if (!confirm("Clear the heat order?")) return;
-        doc.schedule.blocks = [];
-        doc.schedule.pos = 0;
+      {
+        if (!confirm(fixedCount() ? "Clear the heats after the finished ones?" : "Clear the heat order?")) return;
+        const fixed = sequence().slice(0, fixedCount());
+        doc.schedule.blocks = blocksFor(fixed);
+        if (!fixed.length) doc.schedule.pos = 0;
         break;
+      }
       default:
         return;
     }
@@ -1239,8 +1877,9 @@ const RaceEvent = (() => {
   function onDragStart(e) {
     const src = e.target.closest("[data-drag]");
     if (!src || e.button > 0 || e.target.closest("button, input, select")) return;
-    drag = { kind: src.dataset.drag, id: src.dataset.id != null ? +src.dataset.id : null, el: src,
-             startX: e.clientX, startY: e.clientY, moved: false, ghost: null };
+    const seat = src.dataset.drag === "seat";
+    drag = { kind: src.dataset.drag, id: seat ? +src.dataset.pid : src.dataset.id != null ? +src.dataset.id : null, el: src,
+             from: seat && src.dataset.from ? +src.dataset.from : null, startX: e.clientX, startY: e.clientY, moved: false, ghost: null };
     src.setPointerCapture(e.pointerId);
     src.addEventListener("pointermove", onDragMove);
     src.addEventListener("pointerup", onDragEnd, { once: true });
@@ -1252,9 +1891,15 @@ const RaceEvent = (() => {
   function dropTarget(x, y) {
     const el = document.elementFromPoint(x, y);
     if (!el) return null;
-    const rot = el.closest("[data-drop=rotate]");
-    if (rot && drag.kind === "group") return { type: "rotate", id: +rot.dataset.id, el: rot };
-    if (el.closest("[data-drop=palette]")) return drag.kind === "block" ? { type: "palette" } : null;
+    if (drag.kind === "seat") {
+      const group = el.closest("[data-drop=group]"), bench = el.closest("[data-drop=bench]");
+      if (group) return +group.dataset.id === drag.from ? null : { type: "group", id: +group.dataset.id, el: group };
+      return bench && drag.from != null ? { type: "bench", el: bench } : null;
+    }
+    const into = el.closest("[data-drop=block]");
+    if (into && drag.kind === "group") return { type: "rotate", id: +into.dataset.id, el: into };
+    const palette = el.closest("[data-drop=palette]");
+    if (palette) return drag.kind === "block" ? { type: "palette", el: palette } : null;
     const lane = el.closest("[data-drop=program]");
     if (!lane) return null;
     const blocks = [...lane.querySelectorAll(".ev-lane > [data-drag=block]")].filter(b => b !== drag.el);
@@ -1286,11 +1931,15 @@ const RaceEvent = (() => {
     }
     drag.ghost.style.left = e.clientX + 8 + "px";
     drag.ghost.style.top = e.clientY + 8 + "px";
+    // Near the top or bottom of the window, scroll so a drop target further
+    // down the page (the tray under the groups, say) can be reached.
+    const edge = 60, h = window.innerHeight || 0;
+    if (h && (e.clientY < edge || e.clientY > h - edge)) window.scrollBy(0, e.clientY < edge ? -14 : 14);
     clearDropMarks();
     const target = dropTarget(e.clientX, e.clientY);
     if (!target) return;
-    if (target.type === "rotate") target.el.classList.add("ev-drop-into");
-    else if (target.type === "palette") document.querySelector(".ev-palette").classList.add("ev-drop-out");
+    if (["rotate", "group", "bench"].includes(target.type)) target.el.classList.add("ev-drop-into");
+    else if (target.type === "palette") target.el.classList.add("ev-drop-out");
     else {
       const line = document.createElement("div");
       line.className = "ev-drop-line";
@@ -1309,14 +1958,15 @@ const RaceEvent = (() => {
     // Let the click that follows pointerup see that this was a drag.
     setTimeout(() => { drag = null; }, 0);
     if (!target) return;
+    if (d.kind === "seat") { moveSeat(d.id, d.from, target); return; }
     const blocks = doc.schedule.blocks;
     if (target.type === "rotate") {
-      const b = byId(blocks, target.id);
+      const b = blocks[target.id];
       if (b && !b.groupIds.includes(d.id)) b.groupIds.push(d.id);
     } else if (target.type === "palette") {
-      doc.schedule.blocks = blocks.filter(b => b.id !== d.id);
+      doc.schedule.blocks = blocks.filter((_, i) => i !== d.id);
     } else if (d.kind === "block") {
-      const moving = byId(blocks, d.id), rest = blocks.filter(b => b.id !== d.id);
+      const moving = blocks[d.id], rest = blocks.filter((_, i) => i !== d.id);
       rest.splice(target.index, 0, moving);
       doc.schedule.blocks = rest;
     } else {
@@ -1325,6 +1975,29 @@ const RaceEvent = (() => {
         : { id: newId(), kind: "each", groupIds: [d.id], times: 1 });
     }
     orderChanged();
+  }
+
+  // Drag a pilot between groups, or to and from the pilots not in a group.
+  // The racing group keeps its seats until the race stops.
+  function moveSeat(pid, from, target) {
+    const source = from == null ? null : byId(doc.groups, from), dest = target.type === "group" ? byId(doc.groups, target.id) : null;
+    const live = raceRunning ? doc.active?.groupId : null;
+    if (live != null && (from === live || dest?.id === live)) { note = "That group is racing. Move its pilots after the race."; render(); return; }
+    if (dest) {
+      if (dest.pilotIds.includes(pid)) return;
+      if (dest.pilotIds.length >= SLOTS) { note = `${dest.name} already has ${SLOTS} pilots.`; render(); return; }
+    }
+    if (source) {
+      source.pilotIds = source.pilotIds.filter(x => x !== pid);
+      if (source.overrides) delete source.overrides[pid];
+    }
+    if (dest) {
+      dest.pilotIds.push(pid);
+      const f = seatFreq(dest, pid), other = dest.pilotIds.find(x => x !== pid && seatFreq(dest, x) === f);
+      note = other ? `${pilotName(pid)} and ${pilotName(other)} share ${chName(f)} in ${dest.name}. Change a channel or use Reassign channels.` : "";
+    } else note = `${pilotName(pid)} is no longer in a group.`;
+    save();
+    render();
   }
 
   // ---- import and export --------------------------------------------------------------------------
@@ -1362,6 +2035,7 @@ const RaceEvent = (() => {
         if (!file) return resolve(null);
         file.text().then(text => resolve({ name: file.name, text }), () => resolve(null));
       };
+      input.oncancel = () => resolve(null);
       input.click();
     });
   }
@@ -1415,9 +2089,10 @@ const RaceEvent = (() => {
 
   // New pilots are added; a pilot already in the event (same name) is
   // updated from the file's non-empty fields.
-  async function importPilots() {
+  async function importPilots(draft) {
     const file = await pickFile(".csv,.json,text/csv,application/json");
     if (!file) return;
+    const event = draft || doc;
     let incoming = [];
     try {
       if (/^\s*[[{]/.test(file.text)) {
@@ -1437,6 +2112,7 @@ const RaceEvent = (() => {
           enter: iEnter >= 0 ? +r[iEnter] || 0 : 0, exit: iExit >= 0 ? +r[iExit] || 0 : 0 }));
       }
     } catch (e) {
+      if (draft) throw e;
       note = `Couldn't read ${file.name}: ${e.message}. Use a CSV with a Name column (as exported here) or a pilots JSON file.`;
       render();
       return;
@@ -1446,7 +2122,7 @@ const RaceEvent = (() => {
       const name = String(x.name || "").trim().slice(0, 20);
       if (!name) continue;
       const color = /^#[0-9a-f]{6}$/i.test(String(x.color || "").trim()) ? x.color.trim() : null;
-      const p = doc.pilots.find(q => q.name.toLowerCase() === name.toLowerCase());
+      const p = event.pilots.find(q => q.name.toLowerCase() === name.toLowerCase());
       if (p) {
         if (x.phonetic) p.phonetic = String(x.phonetic).trim().slice(0, 20);
         if (color) p.color = color;
@@ -1454,12 +2130,13 @@ const RaceEvent = (() => {
         if (x.enter > 0) { p.enter = x.enter; p.exit = x.exit; }
         updated++;
       } else {
-        doc.pilots.push({ id: newId(), name, phonetic: String(x.phonetic || "").trim().slice(0, 20),
-                          color: color || COLORS[doc.pilots.length % COLORS.length], freq: x.freq || 0,
+        event.pilots.push({ id: event.nextId++, name, phonetic: String(x.phonetic || "").trim().slice(0, 20),
+                          color: color || COLORS[event.pilots.length % COLORS.length], freq: x.freq || 0,
                           enter: x.enter > 0 ? x.enter : 0, exit: x.enter > 0 ? x.exit : 0 });
         added++;
       }
     }
+    if (draft) return;
     note = `${file.name}: ${added} pilot${added === 1 ? "" : "s"} added, ${updated} updated.`;
     save();
     render();
@@ -1470,14 +2147,24 @@ const RaceEvent = (() => {
     download(`${fileStamp()}-event.json`, "application/json", JSON.stringify({ fpvgateEvent: 1, exported: new Date().toISOString(), ...doc }, null, 2));
   }
 
-  async function importEvent() {
+  async function importEvent(beforeReplace) {
+    const original = doc;
     const file = await pickFile(".json,application/json");
-    if (!file) return;
+    if (!file || doc !== original) return;
+    if (raceRunning || pendingReview() || conflict || saving || loading || loadingHeat) {
+      note = "Finish race review and wait for the event to finish syncing before importing.";
+      render();
+      return;
+    }
     let incoming;
     try {
       const data = JSON.parse(file.text);
       if (!data || !Array.isArray(data.pilots)) throw new Error("not an FPVGate event");
       incoming = migrate(data);
+      if (!Array.isArray(incoming.groups) || !Array.isArray(incoming.races) ||
+          !Array.isArray(incoming.formats) || !incoming.formats.length || !Array.isArray(incoming.schedule?.blocks)) {
+        throw new Error("event is missing groups, results, formats or heat order");
+      }
     } catch (e) {
       note = `Couldn't read ${file.name}: ${e.message}.`;
       render();
@@ -1486,7 +2173,11 @@ const RaceEvent = (() => {
     if (!confirm(`Replace the current event with "${incoming.name || file.name}"? ${incoming.pilots.length} pilots, ${incoming.groups.length} groups, ${incoming.races.length} races. Export the current one first if you want to keep it.`)) return;
     delete incoming.fpvgateEvent;
     delete incoming.exported;
-    incoming.active = null;   // the gate's slots hold whatever was loaded before
+    delete incoming.gateRevision;
+    incoming.active = null;
+    // A review points to a separate Race History file on the exporting gate.
+    incoming.schedule.reviewRaceId = null;
+    beforeReplace?.();
     doc = incoming;
     note = `Imported ${file.name}. Click a heat to load it into the gate.`;
     save();
@@ -1504,6 +2195,114 @@ const RaceEvent = (() => {
         heat, group: group ? group.name : "", time: new Date(race.timestamp * 1000), position: i + 1,
         pilot: pilotName(r.pilotId), result: resultText(r, format.win), format: format.name, r }));
     });
+  }
+
+  // FPVScores review export. The gate never contacts FPVScores: this builds a
+  // file for the local uploader (tools/fpvscores_uploader.py) once the director
+  // has reviewed it. Every confirmed heat is joined to its saved race by the
+  // timestamp recorded with the result, and each pilot by the recorded slot.
+  // Positions come from the same row/compare ranking the Event tab shows.
+  let preparingFpvscores = false;
+
+  async function exportFpvscores() {
+    if (preparingFpvscores || !doc?.races.length) return;
+    if (raceRunning || doc.schedule.reviewRaceId) {
+      note = "Stop the race and confirm its results before preparing an FPVScores export.";
+      render();
+      return;
+    }
+    preparingFpvscores = true;
+    const snapshot = JSON.stringify(doc);
+    const event = JSON.parse(snapshot);
+    const eventRevision = revision;
+    try {
+      const pending = new Set(event.races.map(race => race.timestamp));
+      if (pending.size !== event.races.length || [...pending].some(t => !Number.isSafeInteger(t) || t <= 0)) {
+        throw new Error("The event has missing or duplicate saved-race timestamps.");
+      }
+
+      const info = await fetch("/api/v1/info", { cache: "no-store" });
+      if (!info.ok) throw new Error("Could not identify the source gate.");
+      const { gateId } = await info.json();
+      if (!gateId) throw new Error("The source gate did not provide its ID.");
+
+      // Newest first, four per page. One walk, no automatic retry: a busy
+      // history (HTTP 503) is reported and the director tries again.
+      const saved = new Map();
+      let before = Math.max(...pending) + 1;
+      while (pending.size) {
+        const response = await fetch(`/api/v1/race-results?before=${before}`, { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not read Race History. Try again when storage is idle.");
+        const page = await response.json();
+        for (const race of page.races || []) {
+          if (pending.delete(race.timestamp)) saved.set(race.timestamp, race);
+        }
+        if (!page.hasMore || !Number.isSafeInteger(page.nextBefore) || page.nextBefore >= before) break;
+        before = page.nextBefore;
+      }
+      if (pending.size) throw new Error(`${pending.size} event heat(s) are missing from Race History.`);
+
+      const scheduled = sequence(event.schedule.blocks, event);
+      const heats = [...event.races].sort((a, b) => a.timestamp - b.timestamp).map(race => {
+        const runs = saved.get(race.timestamp).runs || [];
+        const group = byId(event.groups, race.groupId);
+        const format = race.format || byId(event.formats, race.formatId);
+        if (!format) throw new Error(`The format for heat ${race.id} is missing.`);
+        if (!race.results.length) throw new Error(`Heat ${race.id} has no pilots.`);
+        let changed = false;
+        const pilots = race.results.map(result => {
+          const pilot = byId(event.pilots, result.pilotId);
+          const matches = runs.filter(run => run.slot != null && run.slot === result.slot);
+          if (!pilot || matches.length !== 1) throw new Error(`Pilot or slot mapping is incomplete for heat ${race.id}.`);
+          const run = matches[0];
+          const laps = run.gate1Ms == null ? [] : [run.gate1Ms, ...(run.lapTimesMs || [])];
+          if (laps.some(ms => !Number.isSafeInteger(ms) || ms < 0)) throw new Error(`Invalid lap times in heat ${race.id}.`);
+          if (JSON.stringify(laps) !== JSON.stringify(result.laps || [])) changed = true;
+          return { ...row(pilot.id, laps, format), slot: result.slot, name: pilot.name || "",
+                   historyCallsign: run.callsign || run.name || "", frequencyMhz: run.frequencyMhz ?? null };
+        }).sort(compare(format.win));
+        if (new Set(pilots.map(p => p.slot)).size !== pilots.length ||
+            new Set(pilots.map(p => p.pilotId)).size !== pilots.length) {
+          throw new Error(`Duplicate slots or pilots in heat ${race.id}.`);
+        }
+        const label = race.step != null && scheduled[race.step] === race.groupId ? `Heat ${race.step + 1}` : `Heat ${race.id}`;
+        return {
+          eventRaceId: race.id, timestamp: race.timestamp, label, step: race.step ?? null,
+          group: group?.name || "", groupId: race.groupId ?? null, changedSinceConfirm: changed,
+          format: { name: format.name || "", win: format.win || "most_laps", maxLaps: format.maxLaps || 0, timeLimitS: format.timeLimitS || 0 },
+          pilots: pilots.map((p, index) => ({
+            position: index + 1, eventPilotId: p.pilotId, slot: p.slot, name: p.name, historyCallsign: p.historyCallsign,
+            frequencyMhz: p.frequencyMhz, lapsMs: p.laps, lapCount: p.lapCount, totalMs: p.total,
+            toTargetMs: p.toTarget, bestLapMs: p.best, best3Ms: p.best3, result: resultText(p, format.win),
+          })),
+        };
+      });
+      if (JSON.stringify(doc) !== snapshot || raceRunning || doc.schedule.reviewRaceId) {
+        throw new Error("The event changed during preparation. Review the latest results and try again.");
+      }
+      const preview = heats.map(heat => `${heat.label} - ${heat.group} - ${heat.format.name}` +
+        (heat.changedSinceConfirm ? " (changed in Race History since confirmation)" : "") + "\n" +
+        heat.pilots.map(p => `  ${p.position}. ${p.name || "?"} (slot ${p.slot + 1}) - ${p.result}`).join("\n")).join("\n\n");
+      if (!confirm(`${event.name || "Event"}\n\n${preview}\n\nDownload these results for the local FPVScores uploader? Nothing is sent from the gate.`)) {
+        note = "FPVScores export cancelled. Nothing was downloaded.";
+        render();
+        return;
+      }
+      const racedIds = new Set(heats.flatMap(heat => heat.pilots.map(p => p.eventPilotId)));
+      download(`${fileStamp()}-fpvscores-review.json`, "application/json", JSON.stringify({
+        format: "fpvgate-fpvscores-review", schemaVersion: 1, gateId, eventName: event.name || "",
+        eventRevision, preparedAt: new Date().toISOString(),
+        pilots: event.pilots.filter(p => racedIds.has(p.id)).map(p => ({ eventPilotId: p.id, name: p.name || "" })),
+        heats,
+      }, null, 2));
+      note = "FPVScores review file downloaded. Map FPVScores pilots and upload it with the local uploader.";
+      render();
+    } catch (error) {
+      note = `FPVScores preview failed. ${error.message}`;
+      render();
+    } finally {
+      preparingFpvscores = false;
+    }
   }
 
   function exportResultsCsv() {
@@ -1556,7 +2355,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
 
   // ---- editing ---------------------------------------------------------------------------------
 
-  const NUMERIC = new Set(["maxLaps", "timeLimitS", "minLapS", "countdown", "formatId", "freq", "groupSize"]);
+  const NUMERIC = new Set(["maxLaps", "timeLimitS", "finishGraceS", "minLapS", "countdown", "formatId", "freq", "groupSize"]);
 
   // Which field has focus, by what it edits, so it survives a re-render.
   function focusKey(el) {
@@ -1582,10 +2381,9 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
   }
 
   function onChange(e) {
-    if (!doc) return;
+    if (!doc || graphHost?.contains(e.target)) return;
     const t = e.target;
     if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.handleChange(t)) return;
-    if (raceRunning) { note = "Stop and save the race before editing the event."; render(); return; }
     const holder = t.closest("[data-coll]");
     if (!holder) {
       // Header and heat settings.
@@ -1622,13 +2420,30 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
     } else if (t.dataset.f) {
       item[t.dataset.f] = NUMERIC.has(t.dataset.f) ? Number(t.value) || 0 : t.value.trim();
       if (t.dataset.f === "timeLimitS") item.timeLimitS = Math.round(item.timeLimitS / 30) * 30;
+      if (t.dataset.f === "finishGraceS") item.finishGraceS = Math.min(Math.max(Math.round(item.finishGraceS), 0), 120);
     }
     save();
     renderKeepingFocus();
   }
 
+  // Whole-event and result actions still wait for the stop, as does removing
+  // the group or a pilot of the heat that is on the track.
+  const MID_RACE_BLOCKED = ["new-event", "import-event", "reload-event", "restart", "del-race", "race-now"];
+  function midRaceBlock(act, coll, id, pid) {
+    if (MID_RACE_BLOCKED.includes(act)) return "Stop and save the race first.";
+    const live = doc.active;
+    if (act === "del" && coll === "groups" && (racesOf(byId(doc.groups, id) || {}).length || live?.groupId === id))
+      return "Remove this group after the race; it has results or is on the track.";
+    if (act === "del" && coll === "pilots" && live?.seats.includes(id))
+      return "This pilot is racing now. Remove them after the race.";
+    return "";
+  }
+
   function onClick(e) {
-    if (!doc) return;
+    if (!doc || graphHost?.contains(e.target)) return;
+    // A menu closes once one of its items is chosen or the click lands elsewhere.
+    const menu = e.target.closest?.(".ev-menu");
+    if (document.querySelectorAll) document.querySelectorAll("#eventPanel .ev-menu[open]").forEach(m => { if (m !== menu || e.target.closest(".ev-menu-list")) m.open = false; });
     const uiButton = e.target.closest("[data-ui-act]");
     if (typeof EventDirectorUI !== "undefined" && EventDirectorUI.handleClick(uiButton)) return;
     const btn = e.target.closest("[data-act]");
@@ -1641,8 +2456,11 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
     }
     const holder = e.target.closest("[data-coll]");
     const coll = holder && holder.dataset.coll, id = holder && +holder.dataset.id;
-    if (raceRunning && !["export-pilots", "export-event", "export-results-csv", "export-results-report", "sort", "elo-info"].includes(btn.dataset.act)) {
-      note = "Stop and save the race before editing the event."; render(); return;
+    // Pilots, groups, formats and seeding can change mid-race; the running
+    // heat keeps the seats it started with and the save waits for the stop.
+    if (raceRunning) {
+      const why = midRaceBlock(btn.dataset.act, coll, id, +btn.dataset.pid);
+      if (why) { note = why; render(); return; }
     }
     if (pendingReview() && ["new-event", "import-event", "restart", "del-race", "del", "build", "race-now"].includes(btn.dataset.act)) {
       note = "Confirm the saved results before changing the event or schedule."; render(); return;
@@ -1680,6 +2498,7 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
         if (!saving) load({ force: true });
         return;
       case "import-event": importEvent(); return;
+      case "export-fpvscores": exportFpvscores(); return;
       case "export-results-csv": exportResultsCsv(); return;
       case "export-results-report": exportResultsReport(); return;
       case "restart":
@@ -1739,7 +2558,11 @@ ${groups ? `<h2>Groups</h2>${groups}` : ""}
   if (host) {
     host.addEventListener("change", onChange);
     host.addEventListener("click", onClick);
+    host.addEventListener("pointerdown", e => {
+      if (!doc || !e.target.closest) return;
+      if (e.target.closest("[data-drag=seat]")) onDragStart(e);
+    });
   }
 
-  return { show, setEnabled, raceLabel, recordRace, nextHeat, flush, pendingReview, confirmResults, refreshReviewRace, refreshRaceTab: renderRaceTab, reload: load };
+  return { show, setEnabled, raceLabel, recordRace, nextHeat, flush, pendingReview, confirmResults, refreshReviewRace, refreshRaceTab: () => { renderRaceTab(); if (graphController && doc) graphController.update(graphApi()); }, reload: load };
 })();

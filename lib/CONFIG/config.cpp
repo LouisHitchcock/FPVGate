@@ -1,3 +1,4 @@
+#include "wifi_policy.h"
 #include "config.h"
 
 #include <EEPROM.h>
@@ -8,6 +9,19 @@
 #include "history_snapshot.h"
 
 static SemaphoreHandle_t configWriteMutex = nullptr;
+static SemaphoreHandle_t configStateMutex = nullptr;
+
+// A config patch can call setters. Keep the patch and the persisted
+// snapshot coherent without holding this lock through EEPROM or SD I/O.
+class ConfigStateLock {
+public:
+    ConfigStateLock() {
+        if (configStateMutex) xSemaphoreTakeRecursive(configStateMutex, portMAX_DELAY);
+    }
+    ~ConfigStateLock() {
+        if (configStateMutex) xSemaphoreGiveRecursive(configStateMutex);
+    }
+};
 
 static float sanitizeBatteryDivider(float ratio) {
 #if defined(WAVESHARE_ESP32S3_LCD2)
@@ -48,6 +62,7 @@ static const char* normalizeSelectedVoiceValue(const char* voiceValue) {
 #endif
 
 #define CONFIG_BACKUP_PATH "/config_backup.bin"
+#define CONFIG_BACKUP_TEMP_PATH "/config_backup.bin.tmp"
 
 // Frequency lookup table (same as frontend script.js)
 const uint16_t freqLookup[][8] = {
@@ -95,6 +110,7 @@ static void getBandChannelFromFreq(uint16_t freq, int8_t* bandIndex, int8_t* cha
 
 void Config::init(void) {
     if (!configWriteMutex) configWriteMutex = xSemaphoreCreateMutex();
+    if (!configStateMutex) configStateMutex = xSemaphoreCreateRecursiveMutex();
     if (sizeof(laptimer_config_t) > EEPROM_RESERVED_SIZE) {
         DEBUG("Config size too big, adjust reserved EEPROM size\n");
         return;
@@ -125,6 +141,8 @@ void Config::load(void) {
         // The v24 fields sit in bytes the old 832-byte EEPROM didn't have
         // (they read back as 0xFF), so every migration path fills them.
         if (version >= 10 && version < 24) initC5PilotIdentity();
+        if (version >= 10 && version < 25) initV25Fields();
+        if (version >= 10 && version < 26) initV26Fields();
 
         // Migration from version 21 to 22: reinterpret maxHeatTime field from
         // minutes to 30-second blocks. Storage layout unchanged (both uint8_t
@@ -151,8 +169,20 @@ void Config::load(void) {
             write();
             DEBUG("Migration complete, config preserved\n");
         }
+        else if (version == 25) {
+            DEBUG("Migrating config from v25 to v26 (per-controller gate LED events and names)\n");
+            conf.version = CONFIG_VERSION | CONFIG_MAGIC;
+            modified = true;
+            write();
+        }
+        else if (version == 24) {
+            DEBUG("Migrating config from v24 to v25 (Ethernet static IP, gateName, lapPrefix, practiceMode)\n");
+            conf.version = CONFIG_VERSION | CONFIG_MAGIC;
+            modified = true;
+            write();
+        }
         else if (version == 23) {
-            DEBUG("Migrating config from v23 to v24 (C5 pilot names, colours, race slots)\n");
+            DEBUG("Migrating config from v23 to v25 (C5 pilot names + v25 fields)\n");
             conf.version = CONFIG_VERSION | CONFIG_MAGIC;
             modified = true;
             write();
@@ -364,6 +394,15 @@ void Config::load(void) {
         }
     }
 
+    // Sanity: ledCount was added at the end of the v25 struct without a
+    // version bump, so upgraded boards read erased EEPROM (0xFF) there.
+    // 0 means "board default NUM_LEDS".
+    if (conf.ledCount > MAX_RGB_LEDS) {
+        DEBUG("Invalid ledCount=%u; using board default\n", conf.ledCount);
+        conf.ledCount = 0;
+        modified = true;
+    }
+
     // Sanity: announcerRate stored as x10 (1–20). If invalid, reset to default (10).
     if (conf.announcerRate < 1 || conf.announcerRate > 20) {
         DEBUG("Invalid announcerRate=%u; resetting to default 10\n", conf.announcerRate);
@@ -469,29 +508,36 @@ void Config::load(void) {
 }
 
 bool Config::write(void) {
-    if (!configWriteMutex || xSemaphoreTake(configWriteMutex, portMAX_DELAY) != pdTRUE) return false;
+    if (!configStateMutex || !configWriteMutex ||
+        xSemaphoreTake(configWriteMutex, portMAX_DELAY) != pdTRUE) return false;
     if (!modified) { xSemaphoreGive(configWriteMutex); return true; }
     if (beforeWrite_ && !beforeWrite_()) { xSemaphoreGive(configWriteMutex); return false; }
 
-    DEBUG("Writing to EEPROM (timerNumber=%d)\n", conf.timerNumber);
-
-    EEPROM.put(0, conf);
+    laptimer_config_t snapshot;
+    {
+        ConfigStateLock lock;
+        snapshot = conf;
+        modified = false;
+    }
+    DEBUG("Writing to EEPROM (timerNumber=%d)\n", snapshot.timerNumber);
+    EEPROM.put(0, snapshot);
     const bool committed = EEPROM.commit();
+    if (!committed) modified = true;
 
     DEBUG("Writing to EEPROM done\n");
-    
+
     // Also backup to SD card if available
-    if (committed && saveToSD()) {
+    if (committed && saveToSD(snapshot)) {
         DEBUG("Config backed up to SD card\n");
     }
 
-    if (committed) modified = false;
     if (afterWrite_) afterWrite_();
     xSemaphoreGive(configWriteMutex);
     return committed;
 }
 
 void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMonitor) {
+    ConfigStateLock stateLock;
     config["freq"] = conf.frequency;
     
     // Use stored band/channel indices if valid, otherwise compute from frequency
@@ -521,6 +567,7 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
     config["ledColor"] = conf.ledColor;
     config["ledPreset"] = conf.ledPreset;
     config["ledSpeed"] = conf.ledSpeed;
+    config["ledCount"] = getLedCount();
     config["ledFadeColor"] = conf.ledFadeColor;
     config["ledStrobeColor"] = conf.ledStrobeColor;
     config["ledManualOverride"] = conf.ledManualOverride;
@@ -537,6 +584,12 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
     config["webhookRaceStart"] = conf.webhookRaceStart;
     config["webhookRaceStop"] = conf.webhookRaceStop;
     config["webhookLap"] = conf.webhookLap;
+    JsonArray webhookEvents = config["webhookEvents"].to<JsonArray>();
+    JsonArray webhookNames = config["webhookNames"].to<JsonArray>();
+    for (uint8_t i = 0; i < conf.webhookCount; i++) {
+        webhookEvents.add(conf.webhookEvents[i]);
+        webhookNames.add(conf.webhookNames[i]);
+    }
     config["name"] = conf.pilotName;
     config["pilotCallsign"] = conf.pilotCallsign;
     config["pilotPhonetic"] = conf.pilotPhonetic;
@@ -544,6 +597,10 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
     config["theme"] = conf.theme;
     config["selectedVoice"] = conf.selectedVoice;
     config["lapFormat"] = conf.lapFormat;
+    config["wifiPolicy"] = GateWifi::Policy(wifiPolicy()).word;
+    config["wifiLimit"] = GateWifi::limit;
+    config["wifiRegion"] = GateWifi::regions[wifiRegion()].id;
+    config["finishGraceS"] = getFinishGraceS();
     config["ssid"] = conf.ssid;
     config["pwd"] = conf.password;
     config["batteryType"] = conf.batteryType;
@@ -587,6 +644,20 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
     }
     config["c5Gain"] = conf.c5Gain;
     config["eventMode"] = getEventMode();
+    config["ethStaticEnabled"] = conf.ethStaticEnabled ? 1 : 0;
+    char ipBuf[16];
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethIp[0], conf.ethIp[1], conf.ethIp[2], conf.ethIp[3]);
+    config["ethIp"] = ipBuf;
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethSubnet[0], conf.ethSubnet[1], conf.ethSubnet[2], conf.ethSubnet[3]);
+    config["ethSubnet"] = ipBuf;
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethGateway[0], conf.ethGateway[1], conf.ethGateway[2], conf.ethGateway[3]);
+    config["ethGateway"] = ipBuf;
+    snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", conf.ethDns[0], conf.ethDns[1], conf.ethDns[2], conf.ethDns[3]);
+    config["ethDns"] = ipBuf;
+    config["ethDhcpTimeoutSec"] = getEthDhcpTimeoutSec();
+    config["gateName"] = conf.gateName;
+    config["lapPrefix"] = getLapPrefix();
+    config["practiceMode"] = getPracticeMode();
 
     // Novacore filter config
     config["novaFilterKalman"] = conf.novaFilterKalman;
@@ -605,6 +676,12 @@ void Config::writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMo
 #else
     config["hasI2SAudio"] = 0;
 #endif
+#ifdef FPVGATE_ETH_W5500
+    config["hasEthernet"] = 1;  // Tell WebUI this build has wired Ethernet hardware
+#else
+    config["hasEthernet"] = 0;
+#endif
+    config["board"] = FPVGATE_BOARD_ID;
 
     // Pre-race countdown mode (0=Less than 5, 1=10 Second Countdown)
     config["raceCountdownMode"] = conf.raceCountdownMode;
@@ -646,6 +723,7 @@ bool Config::tryToJsonSnapshot(std::shared_ptr<char>& output, size_t& length, Ba
 }
 
 void Config::toJsonString(AsyncResponseStream& destination) {
+    ConfigStateLock stateLock;
     static HistorySnapshotAllocator configJsonAllocator;
     JsonDocument config(&configJsonAllocator);
     config["freq"] = conf.frequency;
@@ -661,6 +739,7 @@ void Config::toJsonString(AsyncResponseStream& destination) {
     config["ledColor"] = conf.ledColor;
     config["ledPreset"] = conf.ledPreset;
     config["ledSpeed"] = conf.ledSpeed;
+    config["ledCount"] = getLedCount();
     config["ledFadeColor"] = conf.ledFadeColor;
     config["ledStrobeColor"] = conf.ledStrobeColor;
     config["ledManualOverride"] = conf.ledManualOverride;
@@ -668,12 +747,18 @@ void Config::toJsonString(AsyncResponseStream& destination) {
     config["tracksEnabled"] = conf.tracksEnabled;
     config["selectedTrackId"] = conf.selectedTrackId;
     config["name"] = conf.pilotName;
+    config["wifiPolicy"] = GateWifi::Policy(wifiPolicy()).word;
+    config["wifiLimit"] = GateWifi::limit;
+    config["wifiRegion"] = GateWifi::regions[wifiRegion()].id;
+    config["finishGraceS"] = getFinishGraceS();
     config["ssid"] = conf.ssid;
     config["pwd"] = conf.password;
     serializeJsonPretty(config, destination);
 }
 
 void Config::fromJson(JsonObject source) {
+    ConfigStateLock stateLock;
+    if (source["freq"].is<JsonVariant>() || source["enterRssi"].is<JsonVariant>() || source["exitRssi"].is<JsonVariant>()) timingActive_[8] = false;
     // Ensure version is always set correctly when modifying config
     if ((conf.version & CONFIG_MAGIC_MASK) != CONFIG_MAGIC) {
         conf.version = CONFIG_VERSION | CONFIG_MAGIC;
@@ -771,6 +856,15 @@ void Config::fromJson(JsonObject source) {
         conf.ledSpeed = source["ledSpeed"];
         modified = true;
     }
+    if (!source["ledCount"].isNull()) {
+        uint8_t cnt = source["ledCount"].as<uint8_t>();
+        if (cnt < 1) cnt = 1;
+        if (cnt > MAX_RGB_LEDS) cnt = MAX_RGB_LEDS;
+        if (conf.ledCount != cnt) {
+            conf.ledCount = cnt;
+            modified = true;
+        }
+    }
     if (!source["ledFadeColor"].isNull() && source["ledFadeColor"] != conf.ledFadeColor) {
         conf.ledFadeColor = source["ledFadeColor"];
         modified = true;
@@ -841,14 +935,42 @@ void Config::fromJson(JsonObject source) {
             memset(conf.webhookIPs, 0, sizeof(conf.webhookIPs));
             conf.webhookCount = 0;
 
+            // A backup from before v26 has no per-controller events: give
+            // every controller the old gate-wide Race start/stop/Lap choices.
+            const uint8_t legacy = (conf.webhookRaceStart ? WEBHOOK_EV_START : 0) |
+                                   (conf.webhookRaceStop ? WEBHOOK_EV_STOP : 0) |
+                                   (conf.webhookLap ? WEBHOOK_EV_LAP : 0) | WEBHOOK_EV_LEADER;
+            memset(conf.webhookNames, 0, sizeof(conf.webhookNames));
             for (JsonVariant ip : webhookArray) {
                 if (conf.webhookCount < 10) {
                     const char* ipStr = ip.as<const char*>() ? ip.as<const char*>() : "";
                     strlcpy(conf.webhookIPs[conf.webhookCount], ipStr, 16);
+                    conf.webhookEvents[conf.webhookCount] = legacy;
                     conf.webhookCount++;
                 }
             }
             modified = true;
+        }
+    }
+    if (!source["webhookEvents"].isNull()) {
+        uint8_t i = 0;
+        for (JsonVariant v : source["webhookEvents"].as<JsonArray>()) {
+            if (i >= conf.webhookCount) break;
+            const uint8_t ev = (uint8_t)(v.as<unsigned>() & WEBHOOK_EV_ALL);
+            if (conf.webhookEvents[i] != ev) { conf.webhookEvents[i] = ev; modified = true; }
+            i++;
+        }
+    }
+    if (!source["webhookNames"].isNull()) {
+        uint8_t i = 0;
+        for (JsonVariant v : source["webhookNames"].as<JsonArray>()) {
+            if (i >= conf.webhookCount) break;
+            const char* name = v.as<const char*>() ? v.as<const char*>() : "";
+            if (strncmp(conf.webhookNames[i], name, WEBHOOK_NAME_LEN - 1) != 0) {
+                strlcpy(conf.webhookNames[i], name, WEBHOOK_NAME_LEN);
+                modified = true;
+            }
+            i++;
         }
     }
 
@@ -886,6 +1008,12 @@ void Config::fromJson(JsonObject source) {
     if (!source["lapFormat"].isNull() && source["lapFormat"] != conf.lapFormat) {
         strlcpy(conf.lapFormat, source["lapFormat"] | "full", sizeof(conf.lapFormat));
         modified = true;
+    }
+    if (source["wifiPolicy"].is<uint16_t>()) setWifiPolicy(source["wifiPolicy"].as<uint16_t>());
+    if (source["finishGraceS"].is<uint8_t>()) setFinishGraceS(source["finishGraceS"].as<uint8_t>());
+    if (source["wifiRegion"].is<const char*>()) {
+        const int region = GateWifi::regionFromId(source["wifiRegion"].as<const char*>());
+        if (region >= 0) setWifiRegion(region);
     }
     if (!source["ssid"].isNull()) {
         const char* v = source["ssid"] | "";
@@ -1018,6 +1146,64 @@ void Config::fromJson(JsonObject source) {
         const uint8_t on = source["eventMode"].as<uint8_t>() ? 1 : 0;
         if (conf.eventMode != on) { conf.eventMode = on; modified = true; }
     }
+    auto parseIpv4 = [](const char* text, uint8_t out[4]) -> bool {
+        if (!text || !text[0]) return false;
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        char trail = 0;
+        if (sscanf(text, "%u.%u.%u.%u%c", &a, &b, &c, &d, &trail) != 4) return false;
+        if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+        out[0] = (uint8_t)a; out[1] = (uint8_t)b; out[2] = (uint8_t)c; out[3] = (uint8_t)d;
+        return true;
+    };
+    if (!source["ethStaticEnabled"].isNull()) {
+        const uint8_t on = source["ethStaticEnabled"].as<uint8_t>() ? 1 : 0;
+        if (conf.ethStaticEnabled != on) { conf.ethStaticEnabled = on; modified = true; }
+    }
+    if (!source["ethIp"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethIp"].as<const char*>(), parsed) && memcmp(conf.ethIp, parsed, 4) != 0) {
+            memcpy(conf.ethIp, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethSubnet"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethSubnet"].as<const char*>(), parsed) && memcmp(conf.ethSubnet, parsed, 4) != 0) {
+            memcpy(conf.ethSubnet, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethGateway"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethGateway"].as<const char*>(), parsed) && memcmp(conf.ethGateway, parsed, 4) != 0) {
+            memcpy(conf.ethGateway, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethDns"].isNull()) {
+        uint8_t parsed[4];
+        if (parseIpv4(source["ethDns"].as<const char*>(), parsed) && memcmp(conf.ethDns, parsed, 4) != 0) {
+            memcpy(conf.ethDns, parsed, 4); modified = true;
+        }
+    }
+    if (!source["ethDhcpTimeoutSec"].isNull()) {
+        int secs = source["ethDhcpTimeoutSec"].as<int>();
+        if (secs < 5) secs = 5;
+        if (secs > 120) secs = 120;
+        if (conf.ethDhcpTimeoutSec != (uint8_t)secs) { conf.ethDhcpTimeoutSec = (uint8_t)secs; modified = true; }
+    }
+    if (!source["gateName"].isNull()) {
+        const char* gn = source["gateName"] | "";
+        char clean[sizeof(conf.gateName)];
+        strlcpy(clean, gn, sizeof(clean));
+        if (strcmp(conf.gateName, clean) != 0) { strlcpy(conf.gateName, clean, sizeof(conf.gateName)); modified = true; }
+    }
+    if (!source["lapPrefix"].isNull()) {
+        uint8_t pfx = source["lapPrefix"].as<uint8_t>();
+        if (pfx > 3) pfx = 0;
+        if (conf.lapPrefix != pfx) { conf.lapPrefix = pfx; modified = true; }
+    }
+    if (!source["practiceMode"].isNull()) {
+        const uint8_t on = source["practiceMode"].as<uint8_t>() ? 1 : 0;
+        if (conf.practiceMode != on) { conf.practiceMode = on; modified = true; }
+    }
     if (!source["c5Pilots"].isNull()) {
         // The list is the complete set of 8 slots: a slot that isn't in it
         // (or has frequency 0) is switched off, so clearing a pilot sticks.
@@ -1118,7 +1304,7 @@ uint16_t Config::getFrequency() {
     // TODO: Remove this once CH1 pin is fixed and revert to: return conf.frequency;
     // return 5658;
     // === END TEMPORARY HARDCODE ===
-    return conf.frequency;
+    return timingActive_[8] ? timingOverlay_[8].frequency : conf.frequency;
 }
 
 uint32_t Config::getMinLapMs() {
@@ -1130,11 +1316,30 @@ uint8_t Config::getAlarmThreshold() {
 }
 
 uint8_t Config::getEnterRssi() {
-    return conf.enterRssi;
+    return timingActive_[8] ? timingOverlay_[8].enter : conf.enterRssi;
 }
 
 uint8_t Config::getExitRssi() {
-    return conf.exitRssi;
+    return timingActive_[8] ? timingOverlay_[8].exit : conf.exitRssi;
+}
+
+void Config::setWifiPolicy(uint16_t value) {
+    ConfigStateLock stateLock;
+    if (!GateWifi::valid(value) || value == wifiPolicy()) return;
+    conf._reservedELRS[0] = value & 255;
+    conf._reservedELRS[1] = 0xa0 | (value >> 8);
+    modified = true;
+}
+
+unsigned Config::wifiRegion() const {
+    return GateWifi::decodeRegion(conf._reservedC5[0]);
+}
+
+void Config::setWifiRegion(unsigned region) {
+    ConfigStateLock stateLock;
+    if (region >= GateWifi::RegionCount || region == wifiRegion()) return;
+    conf._reservedC5[0] = GateWifi::encodeRegion(region);
+    modified = true;
 }
 
 char* Config::getSsid() {
@@ -1150,6 +1355,7 @@ uint8_t Config::getMaxLaps() {
 }
 
 bool Config::setRaceLimits(uint8_t laps, uint16_t minLapTenths, uint8_t heatBlocks) {
+    ConfigStateLock stateLock;
     if (laps > 63 || minLapTenths < 1 || minLapTenths > 200 || heatBlocks > 60) return false;
     if (conf.maxLaps != laps || conf.minLap != minLapTenths || conf.maxHeatTime30s != heatBlocks) {
         conf.maxLaps = laps;
@@ -1178,6 +1384,16 @@ uint8_t Config::getLedPreset() {
 
 uint8_t Config::getLedSpeed() {
     return conf.ledSpeed;
+}
+
+uint8_t Config::getLedCount() {
+#if defined(NUM_LEDS) && (NUM_LEDS > 0)
+    const uint8_t def = (NUM_LEDS > MAX_RGB_LEDS) ? MAX_RGB_LEDS : NUM_LEDS;
+#else
+    const uint8_t def = 1;
+#endif
+    if (conf.ledCount == 0) return def;
+    return (conf.ledCount > MAX_RGB_LEDS) ? MAX_RGB_LEDS : conf.ledCount;
 }
 
 uint32_t Config::getLedFadeColor() {
@@ -1236,7 +1452,7 @@ uint8_t Config::getWebhookLap() {
 }
 
 char* Config::getPilotName() {
-    return conf.pilotName;
+    return timingActive_[8] ? timingOverlay_[8].name : conf.pilotName;
 }
 
 char* Config::getPilotCallsign() {
@@ -1244,11 +1460,11 @@ char* Config::getPilotCallsign() {
 }
 
 char* Config::getPilotPhonetic() {
-    return conf.pilotPhonetic;
+    return timingActive_[8] ? timingOverlay_[8].phonetic : conf.pilotPhonetic;
 }
 
 uint32_t Config::getPilotColor() {
-    return conf.pilotColor;
+    return timingActive_[8] ? timingOverlay_[8].color : conf.pilotColor;
 }
 
 char* Config::getTheme() {
@@ -1273,6 +1489,7 @@ uint8_t Config::getChannelIndex() {
 }
 
 void Config::setBandIndex(uint8_t idx) {
+    ConfigStateLock stateLock;
     if (conf.bandIndex != idx) {
         conf.bandIndex = idx;
         modified = true;
@@ -1280,6 +1497,7 @@ void Config::setBandIndex(uint8_t idx) {
 }
 
 void Config::setChannelIndex(uint8_t idx) {
+    ConfigStateLock stateLock;
     if (conf.channelIndex != idx) {
         conf.channelIndex = idx;
         modified = true;
@@ -1297,6 +1515,8 @@ uint16_t Config::getFrequencyForBandChannel(uint8_t bandIdx, uint8_t channelIdx)
 
 // Setters for RotorHazard node mode
 void Config::setFrequency(uint16_t freq) {
+    ConfigStateLock stateLock;
+    timingActive_[8] = false;
     if (conf.frequency != freq) {
         conf.frequency = freq;
         modified = true;
@@ -1304,6 +1524,8 @@ void Config::setFrequency(uint16_t freq) {
 }
 
 void Config::setEnterRssi(uint8_t rssi) {
+    ConfigStateLock stateLock;
+    timingActive_[8] = false;
     if (conf.enterRssi != rssi) {
         conf.enterRssi = rssi;
         modified = true;
@@ -1311,6 +1533,8 @@ void Config::setEnterRssi(uint8_t rssi) {
 }
 
 void Config::setExitRssi(uint8_t rssi) {
+    ConfigStateLock stateLock;
+    timingActive_[8] = false;
     if (conf.exitRssi != rssi) {
         conf.exitRssi = rssi;
         modified = true;
@@ -1318,6 +1542,7 @@ void Config::setExitRssi(uint8_t rssi) {
 }
 
 void Config::setOperationMode(uint8_t mode) {
+    ConfigStateLock stateLock;
     if (conf.operationMode != mode) {
         conf.operationMode = mode;
         modified = true;
@@ -1325,6 +1550,7 @@ void Config::setOperationMode(uint8_t mode) {
 }
 
 void Config::setLedPreset(uint8_t preset) {
+    ConfigStateLock stateLock;
     if (conf.ledPreset != preset) {
         conf.ledPreset = preset;
         modified = true;
@@ -1332,6 +1558,7 @@ void Config::setLedPreset(uint8_t preset) {
 }
 
 void Config::setLedBrightness(uint8_t brightness) {
+    ConfigStateLock stateLock;
     if (conf.ledBrightness != brightness) {
         conf.ledBrightness = brightness;
         modified = true;
@@ -1339,13 +1566,25 @@ void Config::setLedBrightness(uint8_t brightness) {
 }
 
 void Config::setLedSpeed(uint8_t speed) {
+    ConfigStateLock stateLock;
     if (conf.ledSpeed != speed) {
         conf.ledSpeed = speed;
         modified = true;
     }
 }
 
+void Config::setLedCount(uint8_t count) {
+    ConfigStateLock stateLock;
+    if (count < 1) count = 1;
+    if (count > MAX_RGB_LEDS) count = MAX_RGB_LEDS;
+    if (conf.ledCount != count) {
+        conf.ledCount = count;
+        modified = true;
+    }
+}
+
 void Config::setLedColor(uint32_t color) {
+    ConfigStateLock stateLock;
     if (conf.ledColor != color) {
         conf.ledColor = color;
         modified = true;
@@ -1353,6 +1592,7 @@ void Config::setLedColor(uint32_t color) {
 }
 
 void Config::setLedFadeColor(uint32_t color) {
+    ConfigStateLock stateLock;
     if (conf.ledFadeColor != color) {
         conf.ledFadeColor = color;
         modified = true;
@@ -1360,6 +1600,7 @@ void Config::setLedFadeColor(uint32_t color) {
 }
 
 void Config::setLedStrobeColor(uint32_t color) {
+    ConfigStateLock stateLock;
     if (conf.ledStrobeColor != color) {
         conf.ledStrobeColor = color;
         modified = true;
@@ -1367,6 +1608,7 @@ void Config::setLedStrobeColor(uint32_t color) {
 }
 
 void Config::setLedManualOverride(uint8_t override) {
+    ConfigStateLock stateLock;
     if (conf.ledManualOverride != override) {
         conf.ledManualOverride = override;
         modified = true;
@@ -1374,6 +1616,7 @@ void Config::setLedManualOverride(uint8_t override) {
 }
 
 void Config::setTracksEnabled(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (conf.tracksEnabled != enabled) {
         conf.tracksEnabled = enabled;
         modified = true;
@@ -1381,6 +1624,7 @@ void Config::setTracksEnabled(uint8_t enabled) {
 }
 
 void Config::setSelectedTrackId(uint32_t trackId) {
+    ConfigStateLock stateLock;
     if (conf.selectedTrackId != trackId) {
         conf.selectedTrackId = trackId;
         modified = true;
@@ -1388,13 +1632,15 @@ void Config::setSelectedTrackId(uint32_t trackId) {
 }
 
 void Config::setWebhooksEnabled(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (conf.webhooksEnabled != enabled) {
         conf.webhooksEnabled = enabled;
         modified = true;
     }
 }
 
-bool Config::addWebhookIP(const char* ip) {
+bool Config::addWebhookIP(const char* ip, const char* name, uint8_t events) {
+    ConfigStateLock stateLock;
     if (conf.webhookCount >= 10) {
         DEBUG("Max webhooks reached\n");
         return false;
@@ -1409,20 +1655,52 @@ bool Config::addWebhookIP(const char* ip) {
     }
     
     strlcpy(conf.webhookIPs[conf.webhookCount], ip, 16);
+    strlcpy(conf.webhookNames[conf.webhookCount], name ? name : "", WEBHOOK_NAME_LEN);
+    conf.webhookEvents[conf.webhookCount] = events & WEBHOOK_EV_ALL;
     conf.webhookCount++;
     modified = true;
     return true;
 }
 
+bool Config::setWebhookMeta(const char* ip, const char* name, int16_t events) {
+    ConfigStateLock stateLock;
+    for (uint8_t i = 0; i < conf.webhookCount; i++) {
+        if (strcmp(conf.webhookIPs[i], ip) != 0) continue;
+        if (name && strncmp(conf.webhookNames[i], name, WEBHOOK_NAME_LEN - 1) != 0) {
+            strlcpy(conf.webhookNames[i], name, WEBHOOK_NAME_LEN);
+            modified = true;
+        }
+        if (events >= 0 && conf.webhookEvents[i] != (uint8_t)(events & WEBHOOK_EV_ALL)) {
+            conf.webhookEvents[i] = (uint8_t)(events & WEBHOOK_EV_ALL);
+            modified = true;
+        }
+        return true;
+    }
+    return false;
+}
+
+uint8_t Config::getWebhookEvents(uint8_t index) {
+    return index < conf.webhookCount ? conf.webhookEvents[index] : 0;
+}
+
+const char* Config::getWebhookName(uint8_t index) {
+    return index < conf.webhookCount ? conf.webhookNames[index] : "";
+}
+
 bool Config::removeWebhookIP(const char* ip) {
+    ConfigStateLock stateLock;
     for (uint8_t i = 0; i < conf.webhookCount; i++) {
         if (strcmp(conf.webhookIPs[i], ip) == 0) {
             // Shift remaining IPs down
             for (uint8_t j = i; j < conf.webhookCount - 1; j++) {
                 strlcpy(conf.webhookIPs[j], conf.webhookIPs[j + 1], 16);
+                memcpy(conf.webhookNames[j], conf.webhookNames[j + 1], WEBHOOK_NAME_LEN);
+                conf.webhookEvents[j] = conf.webhookEvents[j + 1];
             }
             conf.webhookCount--;
             memset(conf.webhookIPs[conf.webhookCount], 0, 16);  // Clear last entry
+            memset(conf.webhookNames[conf.webhookCount], 0, WEBHOOK_NAME_LEN);
+            conf.webhookEvents[conf.webhookCount] = 0;
             modified = true;
             return true;
         }
@@ -1431,12 +1709,16 @@ bool Config::removeWebhookIP(const char* ip) {
 }
 
 void Config::clearWebhookIPs() {
+    ConfigStateLock stateLock;
     memset(conf.webhookIPs, 0, sizeof(conf.webhookIPs));
+    memset(conf.webhookNames, 0, sizeof(conf.webhookNames));
+    memset(conf.webhookEvents, 0, sizeof(conf.webhookEvents));
     conf.webhookCount = 0;
     modified = true;
 }
 
 void Config::setGateLEDsEnabled(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (conf.gateLEDsEnabled != enabled) {
         conf.gateLEDsEnabled = enabled;
         modified = true;
@@ -1444,6 +1726,7 @@ void Config::setGateLEDsEnabled(uint8_t enabled) {
 }
 
 void Config::setWebhookRaceStart(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (conf.webhookRaceStart != enabled) {
         conf.webhookRaceStart = enabled;
         modified = true;
@@ -1451,6 +1734,7 @@ void Config::setWebhookRaceStart(uint8_t enabled) {
 }
 
 void Config::setWebhookRaceStop(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (conf.webhookRaceStop != enabled) {
         conf.webhookRaceStop = enabled;
         modified = true;
@@ -1458,6 +1742,7 @@ void Config::setWebhookRaceStop(uint8_t enabled) {
 }
 
 void Config::setWebhookLap(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (conf.webhookLap != enabled) {
         conf.webhookLap = enabled;
         modified = true;
@@ -1469,6 +1754,7 @@ uint8_t Config::getBatteryType() {
 }
 
 void Config::setBatteryType(uint8_t type) {
+    ConfigStateLock stateLock;
     if (conf.batteryType != type) {
         conf.batteryType = type;
         modified = true;
@@ -1480,6 +1766,7 @@ uint8_t Config::getBatteryCells() {
 }
 
 void Config::setBatteryCells(uint8_t cells) {
+    ConfigStateLock stateLock;
     if (conf.batteryCells != cells) {
         conf.batteryCells = cells;
         modified = true;
@@ -1491,6 +1778,7 @@ float Config::getLowBatteryAlarmPerCell() {
 }
 
 void Config::setLowBatteryAlarmPerCell(float voltage) {
+    ConfigStateLock stateLock;
     if (conf.lowBatteryAlarmPerCell != voltage) {
         conf.lowBatteryAlarmPerCell = voltage;
         modified = true;
@@ -1502,6 +1790,7 @@ uint8_t Config::getBatteryAlarmEnabled() {
 }
 
 void Config::setBatteryAlarmEnabled(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (conf.batteryAlarmEnabled != enabled) {
         conf.batteryAlarmEnabled = enabled;
         modified = true;
@@ -1513,6 +1802,7 @@ float Config::getBatteryVoltageDivider() {
 }
 
 void Config::setBatteryVoltageDivider(float ratio) {
+    ConfigStateLock stateLock;
     ratio = sanitizeBatteryDivider(ratio);
     if (conf.batteryVoltageDivider != ratio) {
         conf.batteryVoltageDivider = ratio;
@@ -1526,6 +1816,7 @@ uint8_t Config::getTimerNumber() {
 }
 
 void Config::setTimerNumber(uint8_t number) {
+    ConfigStateLock stateLock;
     if (number <= 8 && conf.timerNumber != number) {
         conf.timerNumber = number;
         modified = true;
@@ -1537,6 +1828,7 @@ uint8_t Config::getRaceSyncMode() {
 }
 
 void Config::setRaceSyncMode(uint8_t mode) {
+    ConfigStateLock stateLock;
     if (mode <= 3 && conf.raceSyncMode != mode) {
         conf.raceSyncMode = mode;
         modified = true;
@@ -1555,6 +1847,7 @@ const char* Config::getSyncedTimer(uint8_t index) {
 }
 
 bool Config::addSyncedTimer(const char* hostname) {
+    ConfigStateLock stateLock;
     if (conf.syncedTimerCount >= 5) {
         DEBUG("Max synced timers reached\n");
         return false;
@@ -1575,6 +1868,7 @@ bool Config::addSyncedTimer(const char* hostname) {
 }
 
 bool Config::removeSyncedTimer(const char* hostname) {
+    ConfigStateLock stateLock;
     for (uint8_t i = 0; i < conf.syncedTimerCount; i++) {
         if (strcmp(conf.syncedTimers[i], hostname) == 0) {
             // Shift remaining timers down
@@ -1591,6 +1885,7 @@ bool Config::removeSyncedTimer(const char* hostname) {
 }
 
 void Config::clearSyncedTimers() {
+    ConfigStateLock stateLock;
     memset(conf.syncedTimers, 0, sizeof(conf.syncedTimers));
     conf.syncedTimerCount = 0;
     modified = true;
@@ -1601,6 +1896,7 @@ uint8_t Config::getBeepVolume() {
 }
 
 void Config::setBeepVolume(uint8_t volume) {
+    ConfigStateLock stateLock;
     if (volume <= 100 && conf.beepVolume != volume) {
         conf.beepVolume = volume;
         modified = true;
@@ -1612,6 +1908,7 @@ char* Config::getMasterHostname() {
 }
 
 void Config::setMasterHostname(const char* hostname) {
+    ConfigStateLock stateLock;
     if (strcmp(hostname, conf.masterHostname) != 0) {
         strlcpy(conf.masterHostname, hostname, sizeof(conf.masterHostname));
         modified = true;
@@ -1623,6 +1920,7 @@ uint8_t Config::getAutoThresholdEnabled() {
 }
 
 void Config::setAutoThresholdEnabled(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (enabled <= 1 && conf.autoThresholdEnabled != enabled) {
         conf.autoThresholdEnabled = enabled;
         modified = true;
@@ -1634,6 +1932,7 @@ uint8_t Config::getAutoThresholdOffset() {
 }
 
 void Config::setAutoThresholdOffset(uint8_t offset) {
+    ConfigStateLock stateLock;
     if (conf.autoThresholdOffset != offset) {
         conf.autoThresholdOffset = offset;
         modified = true;
@@ -1645,6 +1944,7 @@ uint8_t Config::getReceiverRadio() {
 }
 
 void Config::setReceiverRadio(uint8_t radio) {
+    ConfigStateLock stateLock;
 #ifdef FIXED_RECEIVER_RADIO
     radio = FIXED_RECEIVER_RADIO;
 #endif
@@ -1655,16 +1955,19 @@ void Config::setReceiverRadio(uint8_t radio) {
 }
 
 uint8_t Config::getC5PilotCount() { return conf.c5PilotCount; }
-uint16_t Config::getC5Frequency(uint8_t pilot) { return pilot < 8 ? conf.c5Frequencies[pilot] : 0; }
-uint8_t Config::getC5EnterRssi(uint8_t pilot) { return pilot < 8 ? conf.c5EnterRssi[pilot] : 72; }
-uint8_t Config::getC5ExitRssi(uint8_t pilot) { return pilot < 8 ? conf.c5ExitRssi[pilot] : 68; }
-uint8_t Config::getC5Gain() { return conf.c5Gain; }
+uint16_t Config::getC5Frequency(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].frequency : conf.c5Frequencies[pilot]) : 0; }
+uint8_t Config::getC5EnterRssi(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].enter : conf.c5EnterRssi[pilot]) : 72; }
+uint8_t Config::getC5ExitRssi(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].exit : conf.c5ExitRssi[pilot]) : 68; }
+uint8_t Config::getC5Gain() { return timingGain_ >= 0 ? timingGain_ : conf.c5Gain; }
 void Config::setC5PilotCount(uint8_t count) {
+    ConfigStateLock stateLock;
     uint8_t safe = count > 8 ? 8 : count;
     if (conf.c5PilotCount != safe) { conf.c5PilotCount = safe; modified = true; }
 }
 void Config::setC5Profile(uint8_t pilot, uint16_t frequency, uint8_t enterRssi, uint8_t exitRssi) {
+    ConfigStateLock stateLock;
     if (pilot >= 8) return;
+    timingActive_[pilot] = false;
     if (frequency > 0 && (frequency < C5_MIN_MHZ || frequency > C5_MAX_MHZ)) frequency = 0;
     if (enterRssi < 1) enterRssi = 1;
     if (exitRssi >= enterRssi) exitRssi = enterRssi > 1 ? enterRssi - 1 : 0;
@@ -1675,14 +1978,58 @@ void Config::setC5Profile(uint8_t pilot, uint16_t frequency, uint8_t enterRssi, 
         modified = true;
     }
 }
-const char* Config::getC5PilotName(uint8_t pilot) { return pilot < 8 ? conf.c5PilotName[pilot] : ""; }
-const char* Config::getC5PilotPhonetic(uint8_t pilot) { return pilot < 8 ? conf.c5PilotPhonetic[pilot] : ""; }
-uint32_t Config::getC5PilotColor(uint8_t pilot) { return pilot < 8 ? conf.c5PilotColor[pilot] : 0; }
-uint8_t Config::getC5RaceMask() { return conf.c5RaceMask; }
+const char* Config::getC5PilotName(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].name : conf.c5PilotName[pilot]) : ""; }
+const char* Config::getC5PilotPhonetic(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].phonetic : conf.c5PilotPhonetic[pilot]) : ""; }
+uint32_t Config::getC5PilotColor(uint8_t pilot) { return pilot < 8 ? (timingActive_[pilot] ? timingOverlay_[pilot].color : conf.c5PilotColor[pilot]) : 0; }
+uint8_t Config::getC5RaceMask() { uint8_t mask = conf.c5RaceMask;
+    for (unsigned i=0; i<8; ++i) if (timingActive_[i]) {
+        if (timingOverlay_[i].racing) mask |= 1u << i;
+        else mask &= ~(1u << i);
+    }
+    return mask; }
 uint8_t Config::getEventMode() { return conf.eventMode ? 1 : 0; }
+uint8_t Config::getEthStaticEnabled() { return conf.ethStaticEnabled ? 1 : 0; }
+void Config::getEthIp(uint8_t out[4]) { memcpy(out, conf.ethIp, 4); }
+void Config::getEthSubnet(uint8_t out[4]) { memcpy(out, conf.ethSubnet, 4); }
+void Config::getEthGateway(uint8_t out[4]) { memcpy(out, conf.ethGateway, 4); }
+void Config::getEthDns(uint8_t out[4]) { memcpy(out, conf.ethDns, 4); }
+uint8_t Config::getEthDhcpTimeoutSec() { return (conf.ethDhcpTimeoutSec >= 5 && conf.ethDhcpTimeoutSec <= 120) ? conf.ethDhcpTimeoutSec : 45; }
+const char* Config::getGateName() { return conf.gateName; }
+uint8_t Config::getLapPrefix() { return conf.lapPrefix <= 3 ? conf.lapPrefix : 0; }
+uint8_t Config::getPracticeMode() { return conf.practiceMode ? 1 : 0; }
+void Config::setPracticeMode(uint8_t enabled) {
+    ConfigStateLock stateLock;
+    const uint8_t on = enabled ? 1 : 0;
+    if (conf.practiceMode != on) { conf.practiceMode = on; modified = true; }
+}
+
+void Config::initV25Fields() {
+    conf.ethStaticEnabled = 0;
+    conf.ethIp[0] = 192; conf.ethIp[1] = 168; conf.ethIp[2] = 8; conf.ethIp[3] = 1;
+    conf.ethSubnet[0] = 255; conf.ethSubnet[1] = 255; conf.ethSubnet[2] = 255; conf.ethSubnet[3] = 0;
+    memset(conf.ethGateway, 0, 4);
+    memset(conf.ethDns, 0, 4);
+    conf.ethDhcpTimeoutSec = 45;
+    memset(conf.gateName, 0, sizeof(conf.gateName));
+    conf.lapPrefix = (strcmp(conf.lapFormat, "full") == 0) ? 1 : 0;
+    conf.practiceMode = 0;
+}
+
+// v26: each gate LED controller chooses its own race events. Upgraded
+// boards read erased EEPROM there, so start every existing controller on the
+// old gate-wide Race start / stop / Lap switches, plus the leader colour.
+void Config::initV26Fields() {
+    const uint8_t legacy = (conf.webhookRaceStart == 1 ? WEBHOOK_EV_START : 0) |
+                           (conf.webhookRaceStop == 1 ? WEBHOOK_EV_STOP : 0) |
+                           (conf.webhookLap == 1 ? WEBHOOK_EV_LAP : 0) | WEBHOOK_EV_LEADER;
+    for (uint8_t i = 0; i < 10; i++) conf.webhookEvents[i] = i < conf.webhookCount ? legacy : 0;
+    memset(conf.webhookNames, 0, sizeof(conf.webhookNames));
+}
 
 void Config::setC5PilotIdentity(uint8_t pilot, const char* name, const char* phonetic, uint32_t color, bool races) {
+    ConfigStateLock stateLock;
     if (pilot >= 8) return;
+    timingActive_[pilot] = false;
     char n[21], p[21];
     strlcpy(n, name ? name : "", sizeof(n));
     strlcpy(p, phonetic ? phonetic : "", sizeof(p));
@@ -1704,6 +2051,7 @@ void Config::initC5PilotIdentity() {
     memset(conf.c5PilotPhonetic, 0, sizeof(conf.c5PilotPhonetic));
     memcpy(conf.c5PilotColor, kColors, sizeof(kColors));
     conf.eventMode = 0;
+    conf.singlePilotExcluded = 0;
     memset(conf._reservedC5, 0, sizeof(conf._reservedC5));
     uint8_t mask = 0, enabled = 0;
     for (uint8_t i = 0; i < 8; ++i) {
@@ -1716,6 +2064,8 @@ void Config::initC5PilotIdentity() {
 }
 
 void Config::setC5Gain(uint8_t gain) {
+    ConfigStateLock stateLock;
+    timingGain_ = -1;
     if (gain > 89) gain = 89;
     if (conf.c5Gain != gain) { conf.c5Gain = gain; modified = true; }
 }
@@ -1733,6 +2083,7 @@ uint8_t Config::getAnnouncerType() { return conf.announcerType; }
 
 uint8_t Config::getSpeakerEnabled() { return conf.speakerEnabled; }
 void Config::setSpeakerEnabled(uint8_t enabled) {
+    ConfigStateLock stateLock;
     if (enabled <= 1 && conf.speakerEnabled != enabled) {
         conf.speakerEnabled = enabled;
         modified = true;
@@ -1741,6 +2092,7 @@ void Config::setSpeakerEnabled(uint8_t enabled) {
 
 uint8_t Config::getRaceCountdownMode() { return conf.raceCountdownMode <= 1 ? conf.raceCountdownMode : 1; }
 void Config::setRaceCountdownMode(uint8_t mode) {
+    ConfigStateLock stateLock;
     if (mode <= 1 && conf.raceCountdownMode != mode) {
         conf.raceCountdownMode = mode;
         modified = true;
@@ -1748,7 +2100,21 @@ void Config::setRaceCountdownMode(uint8_t mode) {
 }
 
 uint8_t Config::getMaxHeatTime30s() { return conf.maxHeatTime30s; }
+
+uint8_t Config::getFinishGraceS() const {
+    const uint8_t v = conf.finishGrace;
+    return (v & 0x80) && (v & 0x7f) <= FINISH_GRACE_MAX_S ? v & 0x7f : FINISH_GRACE_DEFAULT_S;
+}
+
+void Config::setFinishGraceS(uint8_t seconds) {
+    ConfigStateLock stateLock;
+    if (seconds > FINISH_GRACE_MAX_S) seconds = FINISH_GRACE_MAX_S;
+    if (seconds == getFinishGraceS() && (conf.finishGrace & 0x80)) return;
+    conf.finishGrace = 0x80 | seconds;
+    modified = true;
+}
 void Config::setMaxHeatTime30s(uint8_t blocks) {
+    ConfigStateLock stateLock;
     if (blocks <= 60 && conf.maxHeatTime30s != blocks) {
         conf.maxHeatTime30s = blocks;
         modified = true;
@@ -1775,6 +2141,11 @@ void Config::setDefaults(void) {
     conf.ledColor = 14492325;  // 0xDD00A5 (purple-pink)
     conf.ledPreset = 3;  // Color fade preset by default
     conf.ledSpeed = 5;  // Medium speed
+#if defined(NUM_LEDS) && (NUM_LEDS > 0)
+    conf.ledCount = (NUM_LEDS > MAX_RGB_LEDS) ? MAX_RGB_LEDS : NUM_LEDS;
+#else
+    conf.ledCount = 1;
+#endif
     conf.ledFadeColor = 0x0080FF;  // Blue for fade
     conf.ledStrobeColor = 0xFFFFFF;  // White for strobe
     conf.ledManualOverride = 0;  // Manual override off by default
@@ -1821,6 +2192,8 @@ void Config::setDefaults(void) {
     conf.c5ExitRssi[0] = conf.exitRssi;
     conf.c5Gain = 30;  // the C5's bench-tested gain; a close quad clips above it
     initC5PilotIdentity();
+    initV25Fields();
+    initV26Fields();
     // Novacore filter defaults
     conf.novaFilterKalman = 1;       // Kalman on
     conf.novaFilterMedian = 0;       // Median off
@@ -1835,8 +2208,9 @@ void Config::setDefaults(void) {
     conf.rhEnabled = 0;
     memset(conf.rhHostIP, 0, sizeof(conf.rhHostIP));
     conf.rhNodeIndex = 0;
-    // Pre-race countdown defaults: keep the post-merge 10-second visible countdown
-    conf.raceCountdownMode = 1;
+    // Pre-race countdown default for a new gate: "Less than 5", the classic
+    // call and random start. Migrations above keep an upgraded gate's choice.
+    conf.raceCountdownMode = 0;
     // Maximum heat time: 0 = unlimited (no auto-stop), else N * 30 seconds
     conf.maxHeatTime30s = 0;
     // Reserved slack for future ELRS Backpack fields
@@ -1852,7 +2226,7 @@ void Config::handleEeprom(uint32_t currentTimeMs) {
     }
 }
 
-bool Config::saveToSD() {
+bool Config::saveToSD(const laptimer_config_t& snapshot) {
     if (!storage || !storage->isSDAvailable()) {
         return false;
     }
@@ -1860,22 +2234,22 @@ bool Config::saveToSD() {
     DEBUG("Saving config to SD: %s\n", CONFIG_BACKUP_PATH);
     
 #ifdef ESP32S3
-    File file = SD.open(CONFIG_BACKUP_PATH, FILE_WRITE);
-    if (!file) {
-        DEBUG("Failed to open config backup file for writing\n");
-        return false;
+    {
+        // The LCD board's shared SPI lock is not recursive. Release it
+        // before calling the replacement helper, which takes its own lock.
+        Storage::SdGuard sdGuard(pdMS_TO_TICKS(2000));
+        if (!sdGuard.locked || !storage->isSDAvailable()) return false;
+        File file = SD.open(CONFIG_BACKUP_TEMP_PATH, FILE_WRITE);
+        if (!file) return false;
+        const size_t written = file.write(reinterpret_cast<const uint8_t*>(&snapshot), sizeof(snapshot));
+        file.close();
+        if (written != sizeof(snapshot)) {
+            SD.remove(CONFIG_BACKUP_TEMP_PATH);
+            return false;
+        }
     }
-    
-    size_t written = file.write((uint8_t*)&conf, sizeof(laptimer_config_t));
-    file.close();
-    
-    if (written != sizeof(laptimer_config_t)) {
-        DEBUG("Failed to write complete config (wrote %d of %d bytes)\n", written, sizeof(laptimer_config_t));
-        return false;
-    }
-    
-    DEBUG("Config saved to SD (%d bytes)\n", written);
-    return true;
+    return storage->isSDAvailable() &&
+           storage->replaceFileSafely(CONFIG_BACKUP_TEMP_PATH, CONFIG_BACKUP_PATH);
 #else
     return false;
 #endif
@@ -1889,6 +2263,13 @@ bool Config::loadFromSD() {
     DEBUG("Attempting to load config from SD: %s\n", CONFIG_BACKUP_PATH);
     
 #ifdef ESP32S3
+    if (!storage->recoverFile(CONFIG_BACKUP_PATH)) return false;
+    Storage::SdGuard sdGuard(pdMS_TO_TICKS(2000));
+    if (!sdGuard.locked) {
+        DEBUG("Failed to lock SD for config restore\n");
+        return false;
+    }
+    if (!storage->isSDAvailable()) return false;
     if (!SD.exists(CONFIG_BACKUP_PATH)) {
         DEBUG("No config backup file found on SD\n");
         return false;
@@ -1928,10 +2309,70 @@ bool Config::loadFromSD() {
     }
     
     // Config is valid, use it
-    memcpy(&conf, &temp_conf, sizeof(laptimer_config_t));
+    {
+        ConfigStateLock lock;
+        conf = temp_conf;
+    }
     DEBUG("Config loaded from SD successfully\n");
     return true;
 #else
     return false;
 #endif
+}
+
+Config::TimingSlot Config::timingSlot(uint8_t i) {
+    bool c5 = getReceiverRadio() == 2;
+    TimingSlot slot{};
+    slot.frequency = c5 ? getC5Frequency(i) : getFrequency();
+    slot.enter = c5 ? getC5EnterRssi(i) : getEnterRssi();
+    slot.exit = c5 ? getC5ExitRssi(i) : getExitRssi();
+    strlcpy(slot.name, c5 ? getC5PilotName(i) : getPilotName(), sizeof(slot.name));
+    strlcpy(slot.phonetic, c5 ? getC5PilotPhonetic(i) : getPilotPhonetic(), sizeof(slot.phonetic));
+    slot.color = c5 ? getC5PilotColor(i) : getPilotColor();
+    slot.racing = c5 ? (getC5RaceMask() >> i) & 1 : (timingActive_[8] ? timingOverlay_[8].racing : !conf.singlePilotExcluded);
+    return slot;
+}
+
+void Config::readC5TimingProfiles(TimingProfile (&out)[8]) {
+    portENTER_CRITICAL(&timingMux_);
+    for (unsigned i = 0; i < 8; ++i)
+        out[i] = {getC5Frequency(i), getC5EnterRssi(i), getC5ExitRssi(i)};
+    portEXIT_CRITICAL(&timingMux_);
+}
+
+void Config::applyTimingBatch(const TimingSlot (&slots)[8], uint8_t mask, int gain, bool persist) {
+    ConfigStateLock stateLock;
+    portENTER_CRITICAL(&timingMux_);
+    if (gain >= 0) {
+        timingGain_ = persist ? -1 : gain;
+        if (persist) setC5Gain(gain);
+    }
+    for (uint8_t i = 0; i < 8; ++i)
+        if (mask & (1u << i)) applyTimingSlot(i, slots[i], persist);
+    portEXIT_CRITICAL(&timingMux_);
+}
+
+void Config::applyTimingSlot(uint8_t i, const TimingSlot& slot, bool persist) {
+    const bool c5 = getReceiverRadio() == 2;
+    const unsigned index = c5 ? i : 8;
+    if (i >= (c5 ? 8 : 1)) return;
+    timingOverlay_[index] = slot;
+    timingActive_[index] = !persist;
+    if (!persist) return;
+    if (c5) {
+        setC5Profile(i, slot.frequency, slot.enter, slot.exit);
+        setC5PilotIdentity(i, slot.name, slot.phonetic, slot.color, slot.racing);
+        uint8_t count = 0;
+        for (unsigned n=0; n<8; ++n) if (conf.c5Frequencies[n]) count = n+1;
+        setC5PilotCount(count);
+    } else {
+        conf.singlePilotExcluded = !slot.racing;
+        conf.frequency = slot.frequency;
+        setEnterRssi(slot.enter);
+        setExitRssi(slot.exit);
+        strlcpy(conf.pilotName, slot.name, sizeof(conf.pilotName));
+        strlcpy(conf.pilotPhonetic, slot.phonetic, sizeof(conf.pilotPhonetic));
+        conf.pilotColor = slot.color;
+        modified = true;
+    }
 }

@@ -1,10 +1,26 @@
+#include <esp_task_wdt.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "c5profile.h"
+#include "driver/uart.h"
 #include "webserver.h"
+#include "api_v1.h"
 #include "elrs_backpack.h"
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_timer.h>
 #include <soc/gpio_reg.h>
 #include <soc/gpio_sig_map.h>
+#include <soc/gpio_periph.h>
+#include <soc/io_mux_reg.h>
+#include <soc/uart_reg.h>
+#include <soc/rtc_io_reg.h>
+#include <soc/rtc_cntl_reg.h>
+#include <soc/sens_reg.h>
+#include <soc/apb_saradc_reg.h>
+#include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include <esp_core_dump.h>
 #include "logring.h"
 #ifdef FPVGATE_ETH_W5500
@@ -17,6 +33,7 @@
 #include "race_rssi_recorder.h"
 #include "history_snapshot.h"
 #include <ElegantOTA.h>
+#include <Update.h>
 
 #include <DNSServer.h>
 #include <ESPmDNS.h>
@@ -25,12 +42,71 @@
 #include <lwip/tcp.h>
 #include <mbedtls/sha256.h>
 #include <esp_wifi.h>
+#include "gate_wifi.h"
 #include <HTTPClient.h>
 #include <memory>
+#include <array>
 #include <vector>
 
+#include "devicefinder.h"
 #include "debug.h"
 #include "storage.h"  // webAssetExists(): assets ship gzipped, see gzip_assets.py
+#include "asset_manifest.h"
+#include <esp_heap_caps.h>
+
+namespace {
+// Serves a streamed response from one file in large blocks. The async server
+// asks for about one TCP segment per callback, and each readBinaryRange()
+// opens, seeks and closes the file under the SD lock; in a /races folder with
+// many races that open dominates, so a 32 KB RSSI trace took ~20 opens and
+// several seconds. One block read covers many callbacks. The block lives in
+// PSRAM where the board has it; without PSRAM a small internal block still
+// cuts the opens, and if neither allocation succeeds it reads directly.
+class ReadAhead {
+   public:
+    ReadAhead(Storage* storage, const String& path) : storage_(storage), path_(path) {
+        buffer_ = static_cast<uint8_t*>(heap_caps_malloc(kPsramBlock, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        capacity_ = buffer_ ? kPsramBlock : 0;
+        if (!buffer_) {
+            buffer_ = static_cast<uint8_t*>(heap_caps_malloc(kInternalBlock, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+            capacity_ = buffer_ ? kInternalBlock : 0;
+        }
+    }
+    ~ReadAhead() { heap_caps_free(buffer_); }
+
+    // Reads the first block and the file size in one open. Returns false when
+    // the file cannot be read or nothing could be buffered.
+    bool prime(size_t& fileSize) {
+        if (!buffer_) return false;
+        start_ = 0;
+        count_ = storage_->readBinaryRange(path_, 0, buffer_, capacity_, &fileSize);
+        return count_ > 0;
+    }
+    const uint8_t* head() const { return buffer_; }
+    ReadAhead(const ReadAhead&) = delete;
+    ReadAhead& operator=(const ReadAhead&) = delete;
+
+    size_t read(size_t offset, uint8_t* out, size_t len) {
+        if (!buffer_) return storage_->readBinaryRange(path_, offset, out, len);
+        if (offset < start_ || offset >= start_ + count_) {
+            start_ = offset;
+            count_ = storage_->readBinaryRange(path_, offset, buffer_, capacity_);
+            if (!count_) return 0;
+        }
+        const size_t take = std::min(len, start_ + count_ - offset);
+        memcpy(out, buffer_ + (offset - start_), take);
+        return take;
+    }
+
+   private:
+    static constexpr size_t kPsramBlock = 32 * 1024;
+    static constexpr size_t kInternalBlock = 4 * 1024;
+    Storage* storage_;
+    String path_;
+    uint8_t* buffer_ = nullptr;
+    size_t capacity_ = 0, start_ = 0, count_ = 0;
+};
+}  // namespace
 
 #ifdef HAS_RGB_LED
 #include "rgbled.h"
@@ -46,6 +122,7 @@ extern AudioAnnouncer* g_audioAnnouncer;
 #endif
 
 // Global storage pointer for static functions
+static GateWifi::Radio radioPolicy;
 static Storage* g_storage = nullptr;
 static Config* g_config = nullptr;
 // JSON is task-owned CPU data; use external RAM where present so live status
@@ -75,7 +152,119 @@ static wifi_mode_t effectiveWifiModeForRole(bool primaryAp, Config* /*cfg*/) {
     return primaryAp ? (elrsBackpack.enabled() ? WIFI_AP_STA : WIFI_AP) : WIFI_STA;
 }
 
+bool Webserver::networkLocked() const {
+    if (timer && timer->isRaceRunning()) return true;
+    if (!c5RaceControl) return false;
+    const auto state = c5RaceControl->status();
+    return state.running || state.busy;
+}
+
+// Event templates: the plan of an event (formats, groups, heat order, node
+// layout) without pilots or results, kept on the SD card so a club can reuse
+// it. Plain names map straight to file names, so they show as they are on
+// the card and need no index.
+static constexpr const char* TEMPLATE_DIR = "/event-templates";
+static constexpr const char* TEMPLATE_UPLOAD = "/event-templates/upload.tmp";
+static constexpr size_t TEMPLATE_MAX_BYTES = 64u * 1024u;
+static constexpr size_t TEMPLATE_MAX_COUNT = 50;
+
+static bool validTemplateName(const String& name) {
+    if (name.length() < 1 || name.length() > 40 || name[0] == ' ' || name[name.length() - 1] == ' ') return false;
+    for (size_t i = 0; i < name.length(); ++i) {
+        const char c = name[i];
+        if (!isalnum(static_cast<unsigned char>(c)) && c != ' ' && c != '-' && c != '_') return false;
+    }
+    return true;
+}
+
+static String templatePath(const String& name) { return String(TEMPLATE_DIR) + "/" + name + ".json"; }
+
+// Shared by the body and request handlers of a template save, so a refused
+// save reports why. Returns 0 when the save may go ahead.
+int Webserver::checkTemplateWrite(AsyncWebServerRequest* request, String& path, const char*& error) {
+    const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+    if (!validTemplateName(name)) { error = "Use a name of 1 to 40 letters, numbers, spaces, - or _"; return 400; }
+    if (!storage->isSDAvailable()) { error = "Insert an SD card to save templates"; return 503; }
+    // Writing to the card can delay lap processing.
+    if (networkLocked()) { error = "Stop the race before saving templates"; return 409; }
+    if (request->contentLength() == 0 || request->contentLength() > TEMPLATE_MAX_BYTES) { error = "Template is empty or larger than 64 KB"; return 413; }
+    path = templatePath(name);
+    return 0;
+}
+
+// Sponsor logos for the broadcast overlay: transparent PNGs on the SD card,
+// named like templates. The overlay loads each one once and keeps it, so the
+// card is not read again while a race runs.
+static constexpr const char* SPONSOR_DIR = "/sponsors";
+static constexpr const char* SPONSOR_UPLOAD = "/sponsors/upload.tmp";
+static constexpr size_t SPONSOR_MAX_BYTES = 512u * 1024u;
+static constexpr size_t SPONSOR_MAX_COUNT = 12;
+
+static String sponsorPath(const String& name) { return String(SPONSOR_DIR) + "/" + name + ".png"; }
+
+int Webserver::checkSponsorWrite(AsyncWebServerRequest* request, String& path, const char*& error) {
+    const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+    if (!validTemplateName(name)) { error = "Use a name of 1 to 40 letters, numbers, spaces, - or _"; return 400; }
+    if (!storage->isSDAvailable()) { error = "Insert an SD card to save sponsor logos"; return 503; }
+    if (networkLocked()) { error = "Stop the race before changing sponsor logos"; return 409; }
+    if (request->contentLength() == 0 || request->contentLength() > SPONSOR_MAX_BYTES) { error = "Logo is empty or larger than 512 KB"; return 413; }
+    path = sponsorPath(name);
+    return 0;
+}
+
+// Custom overlays: the user's own OBS pages, one folder each under /overlays
+// on the SD card, served at /custom/<name>/<file>. Files sit directly in the
+// folder (no subfolders) and names allow no slashes or leading dots, so a
+// request can never reach outside its overlay. A page served from the gate
+// can call its API and event stream without any CORS setup.
+static constexpr const char* OVERLAY_DIR = "/overlays";
+static constexpr const char* OVERLAY_UPLOAD = "/overlays/upload.tmp";
+static constexpr size_t OVERLAY_MAX_FILE_BYTES = 1024u * 1024u;
+static constexpr size_t OVERLAY_MAX_FILES = 40;
+static constexpr size_t OVERLAY_MAX_COUNT = 16;
+
+// Only these types are stored and served; anything else is refused.
+static const char* overlayMime(const String& file) {
+    static const char* const types[][2] = {
+        {".html", "text/html"}, {".htm", "text/html"}, {".css", "text/css"},
+        {".js", "application/javascript"}, {".mjs", "application/javascript"}, {".json", "application/json"},
+        {".png", "image/png"}, {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".gif", "image/gif"},
+        {".webp", "image/webp"}, {".svg", "image/svg+xml"}, {".woff", "font/woff"}, {".woff2", "font/woff2"},
+        {".ttf", "font/ttf"}, {".otf", "font/otf"}, {".mp3", "audio/mpeg"}, {".wav", "audio/wav"},
+        {".ogg", "audio/ogg"}, {".mp4", "video/mp4"}, {".webm", "video/webm"}, {".txt", "text/plain"},
+    };
+    String lower = file;
+    lower.toLowerCase();
+    for (const auto& type : types) if (lower.endsWith(type[0])) return type[1];
+    return nullptr;
+}
+
+static bool validOverlayFile(const String& file) {
+    if (file.length() < 1 || file.length() > 64 || !isalnum(static_cast<unsigned char>(file[0]))) return false;
+    for (size_t i = 0; i < file.length(); ++i) {
+        const char c = file[i];
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '_') return false;
+    }
+    return file.indexOf("..") < 0 && overlayMime(file) != nullptr;
+}
+
+static String overlayFolder(const String& name) { return String(OVERLAY_DIR) + "/" + name; }
+static String overlayPath(const String& name, const String& file) { return overlayFolder(name) + "/" + file; }
+
+int Webserver::checkOverlayWrite(AsyncWebServerRequest* request, String& path, const char*& error) {
+    const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+    const String file = request->hasParam("file") ? request->getParam("file")->value() : String();
+    if (!validTemplateName(name)) { error = "Use an overlay name of 1 to 40 letters, numbers, spaces, - or _"; return 400; }
+    if (!validOverlayFile(file)) { error = "Unsupported file name or type"; return 400; }
+    if (!storage->isSDAvailable()) { error = "Insert an SD card to save overlays"; return 503; }
+    if (networkLocked()) { error = "Stop the race before changing overlays"; return 409; }
+    if (request->contentLength() == 0 || request->contentLength() > OVERLAY_MAX_FILE_BYTES) { error = "File is empty or larger than 1 MB"; return 413; }
+    path = overlayPath(name, file);
+    return 0;
+}
+
 void Webserver::requestWifiStackReinit() {
+    if (networkLocked() || radioPolicy.scanning) return;
     elrsBackpack.stop();
     WiFi.softAPdisconnect(true);
     WiFi.disconnect(true, true);
@@ -190,12 +379,8 @@ void Webserver::init(Config *config, LapTimer *lapTimer, BatteryMonitor *batMoni
     WiFi.persistent(false);
     WiFi.disconnect();
     WiFi.mode(WIFI_OFF);
-    // Reduce TX power to prevent boot-looping in AP mode due to power consumption
-    // WIFI_POWER_11dBm provides good range while keeping power consumption manageable
-    WiFi.setTxPower(WIFI_POWER_11dBm);
-    // Long Range protocol disabled for compatibility with standard devices
-    // esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_LR);
-    // esp_wifi_set_protocol(WIFI_IF_AP, WIFI_PROTOCOL_LR);
+    ntfy_.begin();
+    radioPolicy.listen();
     if (conf->getSsid()[0] == 0) {
         changeMode = WIFI_AP;
     } else {
@@ -250,6 +435,7 @@ void Webserver::sendRssiEvent(uint8_t rssi) {
 }
 
 void Webserver::sendRaceStateEvent(const char* state) {
+    ApiV1::race(state);
     if (!servicesStarted) {
         DEBUG("[SSE] sendRaceStateEvent SKIPPED (services not started)\n");
         return;
@@ -367,7 +553,18 @@ static void sendSyncCommand(Config* config, const char* endpoint) {
 // Public triggers - called from main loop (core 1)
 // Timer actions happen immediately; SSE broadcast is deferred to core 0
 // via pendingRaceState, which handleWebUpdate() picks up.
+bool Webserver::takeSdMountRetry() {
+    if (sdSetup_.active()) return false;
+    auto queued = SdRetry::Queued;
+    return sdRetry_.compare_exchange_strong(queued, SdRetry::Mounting);
+}
+
+void Webserver::finishSdMountRetry(bool mounted, bool busy) {
+    sdRetry_.store(busy ? SdRetry::Busy : mounted ? SdRetry::Mounted : SdRetry::Failed);
+}
+
 void Webserver::triggerStart() {
+    if (sdRetry_.load() == SdRetry::Mounting || sdSetup_.active()) return;
     if (conf->getReceiverRadio() == 2 && c5RaceControl) {
         c5RaceControl->completeCountdownStart();
         return;
@@ -418,6 +615,7 @@ bool Webserver::consumePendingClear() {
 }
 
 void Webserver::setPendingLcdEvent(PendingLcdEvent ev) {
+    if (ev == PendingLcdEvent::Countdown) ApiV1::race("countdown");
     _pendingLcdEvent = ev;
 }
 
@@ -448,9 +646,12 @@ void Webserver::queueRhPass(uint8_t slot, uint32_t crossingMs, uint8_t peak) {
     portEXIT_CRITICAL(&rhPassMux_);
 }
 
-void Webserver::sendRhPass(uint8_t slot, int64_t us, uint8_t peak, int rawPeak, int64_t levelUs) {
+void Webserver::sendRhPass(bool linked, uint8_t slot, int64_t us, uint8_t peak, int rawPeak, int64_t levelUs) {
+    const uint32_t seq = ApiV1::recordRhPass(slot, us, peak, rawPeak, levelUs);
+    if (!linked) return;
     char body[128];
-    int n = snprintf(body, sizeof(body), "{\"node\":%u,\"us\":%lld,\"peak\":%u", slot, (long long)us, peak);
+    int n = snprintf(body, sizeof(body), "{\"seq\":%lu,\"node\":%u,\"us\":%lld,\"peak\":%u", (unsigned long)seq, slot,
+                     (long long)us, peak);
     if (rawPeak >= 0) n += snprintf(body + n, sizeof(body) - n, ",\"rawPeak\":%d", rawPeak);
     if (levelUs >= 0) n += snprintf(body + n, sizeof(body) - n, ",\"levelUs\":%lld", (long long)levelUs);
     snprintf(body + n, sizeof(body) - n, "}");
@@ -472,27 +673,26 @@ void Webserver::sendRhPass(uint8_t slot, int64_t us, uint8_t peak, int rawPeak, 
 void Webserver::sendRhUpdates(uint32_t currentTimeMs) {
     const bool linked = servicesStarted && rhLinked(currentTimeMs);
     const bool c5 = c5MultiPilot && conf->getReceiverRadio() == 2;
-    if (c5MultiPilot) c5MultiPilot->setPassStream(linked && c5);
-    if (!linked) {
-        if (rhWasLinked_) rhPassCounts_.linkLost = rhPassCounts_.linkLost + 1;
-        rhWasLinked_ = false;
-        portENTER_CRITICAL(&rhPassMux_);
-        rhPassCounts_.unlinkedCleared = rhPassCounts_.unlinkedCleared + rhPassCount_;
-        rhPassCount_ = 0;
-        portEXIT_CRITICAL(&rhPassMux_);
-        return;
-    }
-    rhWasLinked_ = true;
-    if (c5) {
+    const bool timing = servicesStarted && (ApiV1::linked() || (c5 && c5MultiPilot->running()));
+    // After the first RH heartbeat, retain passes even when its live lease
+    // expires. Some installations leave the gate's own race stopped.
+    const bool replaying = servicesStarted && rhLinkMs_ != 0 && ApiV1::rhReplayAvailable();
+    const bool capture = c5 && (linked || timing || replaying);
+    if (c5MultiPilot) c5MultiPilot->setPassStream(capture);
+    if (capture) {
         C5Pass pass;
         while (c5MultiPilot->takePass(pass)) {
+            if (linked || timing) ApiV1::pass(pass);
             const int64_t now = esp_timer_get_time();
-            sendRhPass(pass.pilot, now - (int64_t)(uint32_t)((uint32_t)now - pass.crossingUs), pass.peak / 4, pass.peak,
-                       now - (int64_t)(uint32_t)((uint32_t)now - pass.levelUs));
+            sendRhPass(linked, pass.pilot, now - (int64_t)(uint32_t)((uint32_t)now - pass.crossingUs), pass.peak / 4,
+                       pass.peak, now - (int64_t)(uint32_t)((uint32_t)now - pass.levelUs));
         }
     }
+    if (!linked && rhWasLinked_) rhPassCounts_.linkLost = rhPassCounts_.linkLost + 1;
+    rhWasLinked_ = linked;
+    // Record lap timer crossings and RH test passes for replay.
     RhPass pass;
-    for (;;) {
+    while (servicesStarted) {
         portENTER_CRITICAL(&rhPassMux_);
         const bool got = rhPassCount_ > 0;
         if (got) {
@@ -502,8 +702,11 @@ void Webserver::sendRhUpdates(uint32_t currentTimeMs) {
         }
         portEXIT_CRITICAL(&rhPassMux_);
         if (!got) break;
-        sendRhPass(pass.slot, pass.us, pass.peak);
+        const int rawPeak = c5 ? pass.peak * 4 : -1;
+        sendRhPass(linked, pass.slot, pass.us, pass.peak, rawPeak);
+        if (!linked) rhPassCounts_.unlinked = rhPassCounts_.unlinked + 1;
     }
+    if (!linked) return;
     if ((currentTimeMs - rhRssiSentMs_) < WEB_RH_RSSI_SEND_MS) return;
     // Before the peaks are taken: a skipped message's peaks go in the next.
     if (streamBusy(rhEvents)) return;
@@ -588,14 +791,139 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
     if (head[0] != 0xE9 || chip != 23 || magic != 0xABCD5432) return fail("That isn't ESP32-C5 firmware");
     if (!plus || !plus[1]) return fail("That firmware doesn't say which C5 board it is for");
     *plus++ = 0;
+    if (strlen(plus) >= sizeof(c5Image_.board)) return fail("C5 board name too long");
     if (!LittleFS.rename(C5_IMAGE_TMP_PATH, C5_IMAGE_PATH)) return fail("Couldn't store the file");
     strlcpy(c5Image_.version, version, sizeof(c5Image_.version));
-    strlcpy(c5Image_.board, plus, sizeof(c5Image_.board));
+    strlcpy(c5Image_.board, c5HardwareProfile(version, plus), sizeof(c5Image_.board));
     c5Image_.size = (uint32_t)total;
     c5Image_.ok = true;
 }
 
+namespace {
+enum class ApiEffect : uint8_t { IdentifyOn, IdentifyOff, Countdown, Start, Stop, Clear, Lap };
+struct ApiEffectRequest {
+    ApiEffect effect;
+    bool hasColor;
+    uint32_t lapMs;
+    uint32_t color;
+};
+}
+
+bool Webserver::queueApiEffect(const char* command, JsonVariantConst args) {
+    ApiEffectRequest request{};
+    if (strcmp(command, "identify") == 0) {
+        if (!args["on"].is<bool>()) return false;
+        request.effect = args["on"].as<bool>() ? ApiEffect::IdentifyOn : ApiEffect::IdentifyOff;
+    } else if (strcmp(command, "lap_fx") == 0) {
+        if (args["lapMs"].is<JsonVariantConst>() && !args["lapMs"].is<uint32_t>()) return false;
+        const int maxNodes = (conf && conf->getReceiverRadio() == 2) ? 8 : 1;
+        int slot = -1;
+        if (args["slot"].is<JsonVariantConst>()) {
+            if (!args["slot"].is<uint8_t>() || args["slot"].as<int>() >= maxNodes) return false;
+            slot = args["slot"].as<int>();
+        }
+        if (args["color"].is<JsonVariantConst>()) {
+            const char* color = args["color"].as<const char*>();
+            if (!color || color[0] != '#' || strlen(color) != 7 ||
+                strspn(color + 1, "0123456789abcdefABCDEF") != 6) {
+                return false;
+            }
+            request.color = strtoul(color + 1, nullptr, 16);
+            request.hasColor = true;
+        } else if (slot >= 0 && conf) {
+            const uint32_t slotColor = conf->timingSlot(slot).color;
+            if (slotColor) {
+                request.color = slotColor;
+                request.hasColor = true;
+            }
+        }
+        request.effect = ApiEffect::Lap;
+        request.lapMs = args["lapMs"] | 0u;
+    } else {
+        const char* state = args["state"] | "";
+        if (strcmp(state, "countdown") == 0) request.effect = ApiEffect::Countdown;
+        else if (strcmp(state, "running") == 0) request.effect = ApiEffect::Start;
+        else if (strcmp(state, "finished") == 0) request.effect = ApiEffect::Stop;
+        else if (strcmp(state, "idle") == 0) request.effect = ApiEffect::Clear;
+        else return false;
+    }
+    return apiEffects_ && xQueueSend(apiEffects_, &request, 0) == pdTRUE;
+}
+
+void Webserver::serviceApiEffects(uint32_t now) {
+    static bool identifying;
+    static uint32_t identifyStarted, lastSignal;
+    ApiEffectRequest request;
+    while (apiEffects_ && xQueueReceive(apiEffects_, &request, 0) == pdTRUE) {
+        switch (request.effect) {
+        case ApiEffect::IdentifyOn:
+            identifying = true;
+            identifyStarted = now;
+            lastSignal = now - 500;
+            break;
+        case ApiEffect::IdentifyOff:
+            identifying = false;
+            break;
+        case ApiEffect::Countdown:
+            setPendingLcdEvent(PendingLcdEvent::Countdown);
+            break;
+        case ApiEffect::Start:
+            if (led) led->on(200);
+#ifdef HAS_RGB_LED
+            if (g_rgbLed) g_rgbLed->flashGreen();
+#endif
+#ifdef HAS_I2S_AUDIO
+            if (g_audioAnnouncer) g_audioAnnouncer->announceRaceStart();
+#endif
+            break;
+        case ApiEffect::Stop:
+            setPendingLcdEvent(PendingLcdEvent::ShowFinish);
+#ifdef HAS_I2S_AUDIO
+            if (g_audioAnnouncer) g_audioAnnouncer->announceRaceStop();
+#endif
+            break;
+        case ApiEffect::Clear:
+#ifdef HAS_RGB_LED
+            if (g_rgbLed) g_rgbLed->flashReset();
+#endif
+            break;
+        case ApiEffect::Lap:
+            if (led) led->on(150);
+#ifdef HAS_RGB_LED
+            if (g_rgbLed) {
+                const CRGB flash = request.hasColor
+                    ? CRGB((request.color >> 16) & 0xFF, (request.color >> 8) & 0xFF, request.color & 0xFF)
+                    : CRGB::White;
+                g_rgbLed->flashLap(flash);
+            }
+#endif
+#ifdef HAS_I2S_AUDIO
+            if (g_audioAnnouncer && request.lapMs) g_audioAnnouncer->announceLap(request.lapMs);
+#endif
+            break;
+        }
+    }
+    if (identifying && now - identifyStarted >= 15000) identifying = false;
+    if (identifying && now - lastSignal >= 500) {
+        lastSignal = now;
+        if (led) led->on(170);
+        if (buz) buz->beep(40);
+#ifdef HAS_RGB_LED
+        if (g_rgbLed) g_rgbLed->flashLap();
+#endif
+    }
+}
+
 void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
+    elrsBackpack.serviceOsd(currentTimeMs);
+    ntfy_.update(currentTimeMs, !networkLocked() && !sdSetup_.active());
+#ifdef FPVGATE_ETH_W5500
+    if (pendingEthConfigure_ && !networkLocked() && pendingEthConfigure_.exchange(false)) {
+        uint8_t eIp[4], eSub[4], eGw[4], eDns[4];
+        conf->getEthIp(eIp); conf->getEthSubnet(eSub); conf->getEthGateway(eGw); conf->getEthDns(eDns);
+        ethnet_configure(conf->getEthStaticEnabled() != 0, eIp, eSub, eGw, eDns, conf->getEthDhcpTimeoutSec());
+    }
+#endif
     if (const uint32_t free = lowHeapPending) {
         lowHeapPending = 0;
         if (free < lowHeap.free) {
@@ -611,6 +939,10 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             lowHeap.wifiRssi = WiFi.RSSI();
         }
     }
+    if (servicesStarted) {
+        ApiV1::update();
+        serviceApiEffects(currentTimeMs);
+    }
     sendRhUpdates(currentTimeMs);
     static uint32_t lastC5EventMs = 0;
     if (c5Link && c5MultiPilot && servicesStarted && conf->getReceiverRadio() == 2 &&
@@ -624,14 +956,21 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
         JsonArray values = rssiDoc["rssi"].to<JsonArray>();
         JsonArray freqs = rssiDoc["freq"].to<JsonArray>();
         JsonArray inside = rssiDoc["in"].to<JsonArray>();
+        // The last values stay in memory when the link drops. Sending them
+        // would draw a frozen trace that looks live, so send zero instead.
+        const bool c5On = c5Link->online(currentTimeMs);
         for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
-            values.add(c5MultiPilot->rssi(i));
+            values.add(c5On ? c5MultiPilot->rssi(i) : 0);
             freqs.add(conf->getC5Frequency(i));
             inside.add(c5MultiPilot->inside(i) ? 1 : 0);
         }
-        rssiDoc["on"] = c5Link->online(currentTimeMs);
+        rssiDoc["on"] = c5On;
+        // Online but not receiving the S3's commands (one-way link).
+        rssiDoc["hears"] = c5Link->hearsS3();
+        rssiDoc["deafEvents"] = c5Link->deafEvents();
+        rssiDoc["echoLines"] = c5Link->echoLines();
         rssiDoc["started"] = c5Link->started();
-        rssiDoc["st"] = c5Link->state();
+        rssiDoc["st"] = c5On ? c5Link->state() : "OFFLINE";
         rssiDoc["mhz"] = c5Link->tunedFrequency();
         rssiDoc["gain"] = c5Link->reportedGain();
         rssiDoc["race"] = c5MultiPilot->running();
@@ -675,6 +1014,8 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             lapDoc["lap"] = lap.lap;   // 0 = Gate 1
             lapDoc["lapTimeMs"] = lap.lapTimeMs;
             lapDoc["racer"] = lap.racer;
+            lapDoc["countedLap"] = lap.countedLap;   // after discarded laps drop out
+            lapDoc["countedMs"] = lap.countedMs;     // including discarded laps folded in
             String lapPayload;
             serializeJson(lapDoc, lapPayload);
             events.send(lapPayload.c_str(), "c5Lap");
@@ -688,7 +1029,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
 #ifdef HAS_RGB_LED
             if (g_rgbLed) g_rgbLed->flashLap();
 #endif
-            if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+            if (webhooks && conf->getGateLEDsEnabled()) {
                 webhooks->triggerLap();
             }
         }
@@ -696,8 +1037,12 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     // A reboot asked for over HTTP. Deferred rather than immediate so the
     // response reaches the client first; restarting inside the handler drops
     // the connection and the caller cannot tell success from a crash.
+    if (_rebootRequestedMs && networkLocked()) _rebootRequestedMs = 0;
     if (_rebootRequestedMs != 0 && (currentTimeMs - _rebootRequestedMs) > 600) {
         DEBUG("Rebooting on request\n");
+        // Settings are saved at most once a second, so a change made just
+        // before the reboot would otherwise be lost.
+        if (conf) conf->write();
         Serial.flush();
         ESP.restart();
     }
@@ -720,11 +1065,18 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             events.send("updated", "configUpdated");
         }
     }
+    if (pendingC5RaceSync) {
+        pendingC5RaceSync = false;
+        if (servicesStarted) {
+            events.send("sync", "c5RaceSync");
+        }
+    }
 
+    const unsigned spacing = sendRssi ? radioPolicy.slowdown(currentTimeMs, wifiMode) : 1;
     if (sendRssi && conf->getReceiverRadio() == 2) {
         // RSSI debug popout on the C5: every slot's peak since the last frame
         // (0..1023) and who the race detector has in the gate, 25 a second.
-        if (c5MultiPilot && servicesStarted && (currentTimeMs - rssiSentMs) >= WEB_C5_FAST_SEND_MS &&
+        if (c5MultiPilot && servicesStarted && (currentTimeMs - rssiSentMs) >= spacing * WEB_C5_FAST_SEND_MS &&
             !streamBusy(events)) {   // before the peaks are taken
             rssiSentMs = currentTimeMs;
             char buf[96];
@@ -737,7 +1089,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             snprintf(buf + n, sizeof(buf) - n, "],\"in\":%u}", in);
             events.send(buf, "c5RssiFast");
         }
-    } else if (sendRssi && ((currentTimeMs - rssiSentMs) > WEB_RSSI_SEND_TIMEOUT_MS)) {
+    } else if (sendRssi && ((currentTimeMs - rssiSentMs) > spacing * WEB_RSSI_SEND_TIMEOUT_MS)) {
         sendRssiEvent(timer->getRssi());
         rssiSentMs = currentTimeMs;
     }
@@ -753,19 +1105,10 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
     if (status != lastStatus && wifiMode == WIFI_STA) {
         DEBUG("WiFi status = %u\n", status);
         switch (status) {
-            case WL_NO_SSID_AVAIL:
-            case WL_CONNECT_FAILED:
-            case WL_CONNECTION_LOST:
-                changeTimeMs = currentTimeMs;
-                changeMode = WIFI_AP;
-                break;
-            case WL_DISCONNECTED:  // try reconnection
-                changeTimeMs = currentTimeMs;
-                break;
             case WL_CONNECTED:
                 buz->playCue(BUZZER_CUE_WEB_CHIRP);
                 led->off();
-                wifiConnected = true;
+
                 DEBUG("WiFi connected successfully!\n");
                 DEBUG("IP address: %s\n", WiFi.localIP().toString().c_str());
                 DEBUG("SSID: %s\n", WiFi.SSID().c_str());
@@ -778,69 +1121,63 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
         }
         lastStatus = status;
     }
-    if (status != WL_CONNECTED && wifiMode == WIFI_STA && (currentTimeMs - changeTimeMs) > WIFI_CONNECTION_TIMEOUT_MS) {
-        changeTimeMs = currentTimeMs;
-        if (!wifiConnected) {
-            changeMode = WIFI_AP;  // if we didnt manage to ever connect to wifi network
-            // Signal WiFi connection failure - set orange color briefly
-#ifdef HAS_RGB_LED
-            if (g_rgbLed) {
-                g_rgbLed->setColor(CRGB::Orange, RGB_SOLID);
-            }
-#endif
-        } else {
-            DEBUG("WiFi Connection failed, reconnecting\n");
-            WiFi.reconnect();
-            startServices();
-            buz->playCue(BUZZER_CUE_WEB_CHIRP);
-            led->blink(200);
+    const bool locked = networkLocked();
+    radioPolicy.servicePower(*conf, locked, wifiMode != WIFI_OFF && changeMode == WIFI_OFF &&
+                             WiFi.getMode() != WIFI_OFF, currentTimeMs);
+    if (wifiMode == WIFI_STA) {
+        auto action = radioPolicy.recovery.tick(currentTimeMs, status == WL_CONNECTED, locked,
+                                                radioPolicy.reason == WIFI_REASON_AUTH_FAIL);
+        if (status == WL_CONNECTED && changeMode == WIFI_AP) changeMode = WIFI_OFF;
+        if (action == GateWifi::Recovery::Hotspot) changeMode = WIFI_AP;
+        if (action == GateWifi::Recovery::Retry) {
+            ++radioPolicy.retries;
+            if (!WiFi.reconnect()) DEBUG("WiFi retry failed to start\n");
         }
     }
-    if (changeMode != wifiMode && changeMode != WIFI_OFF && (currentTimeMs - changeTimeMs) > WIFI_RECONNECT_TIMEOUT_MS) {
+    if (!locked && changeMode != wifiMode && changeMode != WIFI_OFF &&
+        (currentTimeMs - changeTimeMs) > radioPolicy.startupDelay()) {
+        if (!radioPolicy.scanning) radioPolicy.active = GateWifi::Policy(conf->wifiPolicy());
+        int channel = 6;
         switch (changeMode) {
             case WIFI_AP:
-                DEBUG("Changing to WiFi AP mode\n");
-
-                elrsBackpack.stop();
-                WiFi.softAPdisconnect(true);
-                WiFi.disconnect(true);
+#ifdef BENCH_NO_WIFI
+                // Bench only: leave the radio off to test its effect on the C5 link.
                 WiFi.mode(WIFI_OFF);
-                delay(30);
-
                 wifiMode = WIFI_AP;
-                WiFi.setHostname(wifi_hostname);  // hostname must be set before the mode is set to STA
-                WiFi.mode(effectiveWifiModeForRole(true, conf));
-                elrsBackpack.afterModeSet();
                 changeTimeMs = currentTimeMs;
-
-                // Power-saving settings for AP mode to prevent boot-looping
-                // Reduce TX power specifically for AP mode (already set globally but ensure it's applied)
-                WiFi.setTxPower(WIFI_POWER_11dBm);
-                
-                WiFi.softAPConfig(ipAddress, ipAddress, netMsk);
-                DEBUG("Starting WiFi AP: %s with password: %s\n", wifi_ap_ssid.c_str(), wifi_ap_password);
-                
-                // Start AP with max 4 connections to limit power draw.
-                // ELRS backpacks talk on channel 1.
-                if (WiFi.softAP(wifi_ap_ssid.c_str(), wifi_ap_password, elrsBackpack.enabled() ? 1 : 6, 0, 4)) {
-                    // 20 MHz channels are more robust than HT40 in a crowded 2.4 GHz field.
-                    const esp_err_t bandwidthResult = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
-                    DEBUG("WiFi AP 20 MHz setup: %d\n", (int)bandwidthResult);
-                    elrsBackpack.afterApStarted();
-                }
-
-#ifdef SEEED_XIAO_ESP32S3
-                // Disable WiFi power saving for faster responsiveness on XIAO
-                // The XIAO's chip antenna and power delivery can cause connection delays with PS enabled
-                esp_wifi_set_ps(WIFI_PS_NONE);
-                DEBUG("WiFi power saving disabled for XIAO\n");
+                DEBUG("BENCH: WiFi AP skipped, radio off\n");
+                break;
 #endif
-                
-                // Set lower beacon interval to reduce power consumption (in multiples of 100ms, default is 100)
-                // Note: Higher values = less frequent beacons = lower power but slightly slower connection
-                esp_wifi_set_max_tx_power(44); // 11dBm in 0.25dBm units (44 * 0.25 = 11dBm)
-                
-                DEBUG("WiFi AP started. SSID: %s, Power: 11dBm, Max clients: 4\n", WiFi.softAPSSID().c_str());
+                if (!radioPolicy.scanning) {
+                    elrsBackpack.stop();
+                    WiFi.mode(WIFI_OFF);
+                    wifiMode = WIFI_OFF;
+                    WiFi.setHostname(wifi_hostname);
+                }
+                channel = radioPolicy.channel(elrsBackpack.enabled(), currentTimeMs);
+                if (!channel) break;
+                changeTimeMs = currentTimeMs;
+                if (!WiFi.mode(effectiveWifiModeForRole(true, conf))) {
+                    radioPolicy.failedStart("AP mode");
+                    break;
+                }
+                if (!radioPolicy.apply(WIFI_IF_AP)) {
+                    radioPolicy.failedStart(nullptr);
+                    WiFi.mode(WIFI_OFF);
+                    DEBUG("WiFi AP radio setup failed\n");
+                    break;
+                }
+                elrsBackpack.afterModeSet();
+                channel = radioPolicy.allowed(channel, elrsBackpack.enabled());
+                if (!channel || !WiFi.softAPConfig(ipAddress, ipAddress, netMsk) ||
+                    !WiFi.softAP(wifi_ap_ssid.c_str(), wifi_ap_password, channel, 0, 4)) {
+                    radioPolicy.failedStart("hotspot");
+                    DEBUG("WiFi AP start failed\n");
+                    WiFi.mode(WIFI_OFF);
+                    break;
+                }
+                wifiMode = WIFI_AP;
+                elrsBackpack.afterApStarted();
                 startServices();
                 buz->beep(1000);
                 led->on(1000);
@@ -848,22 +1185,31 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             case WIFI_STA:
                 DEBUG("Connecting to WiFi network\n");
                 elrsBackpack.stop();
-                WiFi.softAPdisconnect(true);
-                WiFi.disconnect(true);
                 WiFi.mode(WIFI_OFF);
-                delay(30);
-                wifiMode = WIFI_STA;
-                WiFi.setHostname(wifi_hostname);  // hostname must be set before the mode is set to STA
-                WiFi.mode(effectiveWifiModeForRole(false, conf));
+                WiFi.setHostname(wifi_hostname);
                 changeTimeMs = currentTimeMs;
+                if (!WiFi.mode(effectiveWifiModeForRole(false, conf)) || !radioPolicy.apply(WIFI_IF_STA)) {
+                    radioPolicy.failedStart(WiFi.getMode() == WIFI_STA ? nullptr : "STA mode");
+                    WiFi.mode(WIFI_OFF);
+                    wifiMode = WIFI_OFF;
+                    changeMode = WIFI_AP;
+                    break;
+                }
+                wifiMode = WIFI_STA;
+                lastStatus = WL_IDLE_STATUS;
+                radioPolicy.recovery = GateWifi::Recovery();
+                radioPolicy.recovery.since = radioPolicy.recovery.last = currentTimeMs;
+                WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+                WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
                 WiFi.begin(conf->getSsid(), conf->getPassword());
                 startServices();
                 led->blink(200);
+                break;
             default:
                 break;
         }
 
-        changeMode = WIFI_OFF;
+        if (wifiMode == changeMode) changeMode = WIFI_OFF;
     }
 
     if (servicesStarted) {
@@ -924,6 +1270,65 @@ static bool captivePortal(AsyncWebServerRequest *request) {
     return true;
 }
 
+// Result of the boot-time check of the UI files against /assets.manifest.
+static AssetManifestResult webAssets;
+
+// The check reads LittleFS through POSIX calls: Arduino's File goes through
+// stdio with a 128-byte buffer and several path lookups per open, which made
+// the check take ~9 s of boot.
+class PosixAssetFile {
+   public:
+    PosixAssetFile() = default;
+    PosixAssetFile(const PosixAssetFile&) = delete;
+    PosixAssetFile& operator=(const PosixAssetFile&) = delete;
+    PosixAssetFile(PosixAssetFile&& other) noexcept : fd_(other.fd_), size_(other.size_) { other.fd_ = -1; }
+    ~PosixAssetFile() { close(); }
+    explicit operator bool() const { return fd_ >= 0; }
+    size_t size() const { return size_; }
+    size_t read(uint8_t* buffer, size_t length) {
+        const ssize_t got = fd_ >= 0 ? ::read(fd_, buffer, length) : -1;
+        return got > 0 ? static_cast<size_t>(got) : 0;
+    }
+    void close() {
+        if (fd_ >= 0) ::close(fd_);
+        fd_ = -1;
+    }
+    static PosixAssetFile open(const char* path) {
+        PosixAssetFile file;
+        const String full = String("/littlefs") + path;
+        file.fd_ = ::open(full.c_str(), O_RDONLY);
+        struct stat st;
+        if (file.fd_ >= 0 && ::fstat(file.fd_, &st) == 0 && S_ISREG(st.st_mode)) file.size_ = st.st_size;
+        else file.close();
+        return file;
+    }
+
+   private:
+    int fd_ = -1;
+    size_t size_ = 0;
+};
+
+struct PosixAssetFs {
+    PosixAssetFile open(const char* path, const char*) { return PosixAssetFile::open(path); }
+};
+
+// Served from firmware when the UI files are incomplete, typically after an
+// interrupted filesystem update. ElegantOTA's /update page is compiled into
+// the firmware, so it works without LittleFS.
+static const char ASSET_RECOVERY_PAGE[] PROGMEM = R"html(<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FPVGate - web interface incomplete</title>
+<style>body{font-family:sans-serif;max-width:40em;margin:2em auto;padding:0 1em;line-height:1.5}
+code{background:#eee;padding:0 .3em}a.b{display:inline-block;padding:.6em 1.2em;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none}</style>
+</head><body><h1>Web interface files are incomplete</h1>
+<p>The gate's firmware is running, but its web interface files did not pass their check.
+This usually means a filesystem update was interrupted.</p>
+<p>Upload the filesystem image (<code>littlefs.bin</code>) for this firmware version using the
+built-in updater, choosing <b>LittleFS / SPIFFS</b> mode, then restart the gate.</p>
+<p><a class="b" href="/update">Open the built-in updater</a></p>
+<p>If the updater does not load, reflash the gate over USB as described in FLASH_INSTRUCTIONS.txt.</p>
+</body></html>)html";
+
 static void handleRoot(AsyncWebServerRequest *request) {
     if (captivePortal(request)) {  // If captive portal redirect instead of displaying the page.
         return;
@@ -945,6 +1350,13 @@ static void handleRoot(AsyncWebServerRequest *request) {
     // Flash green when user accesses web interface
     if (g_rgbLed) g_rgbLed->flashGreen();
 #endif
+
+    if (webAssets.state == AssetManifestResult::Failed) {
+        AsyncWebServerResponse *response = request->beginResponse(503, "text/html", ASSET_RECOVERY_PAGE);
+        response->addHeader("Cache-Control", "no-store");
+        request->send(response);
+        return;
+    }
 
     // LittleFS is already mounted in startServices(), don't remount
     if (!webAssetExists("/index.html")) {
@@ -979,7 +1391,7 @@ static void handleNotFound(AsyncWebServerRequest *request) {
 
 #ifdef HAS_SD_CARD_SUPPORT
     // Try SD card as a fallback for any unknown path (e.g. /voice_*/file.mp3 or /sounds_*/file.mp3)
-    if (g_storage && g_storage->isSDAvailable() && SD.exists(path)) {
+    if (g_storage && g_storage->isSDAvailable() && g_storage->exists(path)) {
         const char* contentType = "application/octet-stream";
         if (path.endsWith(".mp3")) contentType = "audio/mpeg";
         else if (path.endsWith(".svg")) contentType = "image/svg+xml";
@@ -1065,12 +1477,31 @@ void Webserver::startServices() {
     // This is critical for iOS Safari which requires CORS for EventSource/SSE
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
     DefaultHeaders::Instance().addHeader("Access-Control-Max-Age", "600");
-    DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "POST,GET,OPTIONS");
+    DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "*");
     DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");
     DEBUG("CORS headers configured\n");
 
-    startLittleFS();
+    if (startLittleFS()) {
+        const uint32_t started = millis();
+        constexpr size_t chunk = 4096;
+        uint8_t* buffer = static_cast<uint8_t*>(malloc(chunk));
+        if (buffer) {
+            PosixAssetFs fs;
+            webAssets = checkAssetManifest(fs, buffer, chunk);
+            free(buffer);
+        }
+        // An interrupted upload can also leave LittleFS unmountable, which
+        // startLittleFS() answers by formatting it empty. No manifest and no
+        // index means there is no UI to serve: report it as failed too.
+        if (webAssets.state == AssetManifestResult::NoManifest && !webAssetExists("/index.html")) {
+            webAssets.state = AssetManifestResult::Failed;
+            strncpy(webAssets.bad, "/index.html", sizeof(webAssets.bad) - 1);
+        }
+        Serial.printf("[INFO] Web assets %s (%u files, %lu ms)%s%s\n", webAssets.stateName(),
+                      (unsigned)webAssets.files, (unsigned long)(millis() - started),
+                      webAssets.bad[0] ? ": " : "", webAssets.bad);
+    }
     elrsBackpack.registerRoutes(server);
     
     // Note: storage is already initialized in main.cpp before webserver starts
@@ -1105,10 +1536,15 @@ void Webserver::startServices() {
         // Not on event streams: their messages are small, and slowed down
         // they back up in AsyncEventSource's queue (up to 32 copies each),
         // which costs more heap than the cap saves.
-        const bool stream = request->url().endsWith("/events");
+        const bool stream = request->url().endsWith("/events") || request->url().endsWith("/ws");
         const String& url = request->url();
-        const bool webAsset = request->method() == HTTP_GET && !url.startsWith("/api/") &&
-            (url == "/" || url.lastIndexOf('.') > url.lastIndexOf('/'));
+        // RSSI traces are file downloads under /api/: the Marshal waits on the
+        // whole trace, and with one segment in flight every packet waits out
+        // the browser's delayed ACK (~40 ms each, seconds per trace).
+        const bool trace = request->method() == HTTP_GET &&
+            (url == "/api/marshal/rssi" || url.startsWith("/api/v1/traces/"));
+        const bool webAsset = trace || (request->method() == HTTP_GET && !url.startsWith("/api/") &&
+            (url == "/" || url.lastIndexOf('.') > url.lastIndexOf('/')));
         if (!stream) capSendBuffer(request, webAsset ? WEB_TCP_FILE_SEND_BUFFER : WEB_TCP_SEND_BUFFER);
         // serveStatic has opened the file but not read it yet. Arduino gives
         // every file a 4 KB stdio buffer; with the send cap above, each read
@@ -1135,7 +1571,7 @@ void Webserver::startServices() {
     server.on("/check_network_status.txt", handleRoot);
     server.on("/ncsi.txt", handleRoot);
     server.on("/fwlink", handleRoot);
-    // Android captive portal probe paths – handle before serveStatic to avoid LittleFS open() errors
+    // Android captive portal probe paths â€“ handle before serveStatic to avoid LittleFS open() errors
     server.on("/connecttest.txt", handleRoot);
     server.on("/connecttest.txt.gz", handleRoot);
     server.on("/connecttest.txt/index.htm", handleRoot);
@@ -1212,19 +1648,43 @@ EEPROM:\n";
         request->send(response);
     });
     
-    // Countdown: only set pending LCD event; audio starts when LCD countdown actually starts (keeps them in sync)
-    server.on("/timer/countdown", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
+    // Shared race-control handlers: /timer/* keeps legacy {"status":"OK"} responses
+    // while /api/v1/race/* returns the consistent Timing API v1 {"ok":true,...} envelope.
+    auto handleCountdown = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
+        if (sdSetup_.active()) {
+            request->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card setup in progress\"}");
+            return;
+        }
         setPendingLcdEvent(PendingLcdEvent::Countdown);
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
-    });
-    
-    server.on("/timer/start", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+    auto handleStart = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
+        if (sdSetup_.active()) {
+            request->send(409, "application/json", "{\"ok\":false,\"error\":\"SD card setup in progress\"}");
+            return;
+        }
+        if (sdRetry_.load() == SdRetry::Mounting) {
+            request->send(409, "application/json", v1
+                ? "{\"ok\":false,\"error\":\"SD mount in progress\"}"
+                : "{\"error\":\"SD mount in progress\"}");
+            return;
+        }
         if (conf->getReceiverRadio() == 2 && c5RaceControl) {
             const uint32_t timestamp = request->hasParam("timestamp") ? request->getParam("timestamp")->value().toInt() : 0;
             const bool accepted = c5RaceControl->requestStart(timestamp);
-            request->send(accepted ? 202 : 409, "application/json", accepted
-                ? "{\"status\":\"OK\",\"gateManaged\":true}"
-                : "{\"status\":\"ERROR\",\"message\":\"Race busy, unsaved, no racers, or lap limit exceeds 63\"}");
+            if (v1) {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"ok\":true,\"queued\":true,\"gateManaged\":true}"
+                    : "{\"ok\":false,\"error\":\"Race busy, unsaved, no racers, or lap limit exceeds 63\"}");
+            } else {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"status\":\"OK\",\"gateManaged\":true}"
+                    : "{\"status\":\"ERROR\",\"message\":\"Race busy, unsaved, no racers, or lap limit exceeds 63\"}");
+            }
             return;
         }
         // Send sync to slaves first (if master)
@@ -1239,21 +1699,18 @@ EEPROM:\n";
             g_audioAnnouncer->announceRaceStart();
         }
 #endif
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
-    });
-    
-    server.on("/timer/stop", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
-        AsyncWebServerResponse *response = request->beginResponse(204);
-        response->addHeader("Access-Control-Allow-Origin", "*");
-        response->addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        response->addHeader("Access-Control-Allow-Headers", "Content-Type");
-        request->send(response);
-    });
-
-    server.on("/timer/stop", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+    auto handleStop = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
         if (conf->getReceiverRadio() == 2 && c5RaceControl) {
             c5RaceControl->requestStop();
-            request->send(202, "application/json", "{\"status\":\"OK\",\"gateManaged\":true}");
+            request->send(202, "application/json", v1
+                ? "{\"ok\":true,\"queued\":true,\"gateManaged\":true}"
+                : "{\"status\":\"OK\",\"gateManaged\":true}");
             return;
         }
         // Send sync to slaves first (if master)
@@ -1269,7 +1726,75 @@ EEPROM:\n";
             g_audioAnnouncer->announceRaceStop();
         }
 #endif
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+    auto handleClear = [this, sendCorsResponse](AsyncWebServerRequest *request, bool v1) {
+        if (conf->getReceiverRadio() == 2 && c5RaceControl) {
+            const bool accepted = c5RaceControl->requestClear();
+            if (v1) {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"ok\":true,\"queued\":true,\"gateManaged\":true}"
+                    : "{\"ok\":false,\"error\":\"Stop and save the race before clearing laps\"}");
+            } else {
+                request->send(accepted ? 202 : 409, "application/json", accepted
+                    ? "{\"status\":\"OK\"}"
+                    : "{\"status\":\"ERROR\",\"message\":\"Stop and save the race before clearing laps\"}");
+            }
+            return;
+        }
+        elrsBackpack.clearSolo();
+        // Send sync to slaves first (if master)
+        sendSyncCommand(conf, "/timer/clearLaps");
+        // Broadcast clearLaps event to all connected clients (including OSD)
+        if (transportMgr) {
+            transportMgr->broadcastRaceStateEvent("cleared");
+        }
+        // Forward to LCD
+        _pendingLcdClear = true;
+        if (v1) {
+            request->send(200, "application/json", "{\"ok\":true}");
+        } else {
+            sendCorsResponse(request, "{\"status\": \"OK\"}");
+        }
+    };
+
+    // Timing API v1 race-control routes (exact URL filters prevent prefix collisions).
+    server.on("/api/v1/race/countdown", HTTP_POST, [handleCountdown](AsyncWebServerRequest *request) {
+        handleCountdown(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/countdown"; });
+    server.on("/api/v1/race/start", HTTP_POST, [handleStart](AsyncWebServerRequest *request) {
+        handleStart(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/start"; });
+    server.on("/api/v1/race/stop", HTTP_POST, [handleStop](AsyncWebServerRequest *request) {
+        handleStop(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/stop"; });
+    server.on("/api/v1/race/clear", HTTP_POST, [handleClear](AsyncWebServerRequest *request) {
+        handleClear(request, true);
+    }).setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/v1/race/clear"; });
+
+    // Countdown: only set pending LCD event; audio starts when LCD countdown actually starts (keeps them in sync)
+    server.on("/timer/countdown", HTTP_POST, [handleCountdown](AsyncWebServerRequest *request) {
+        handleCountdown(request, false);
+    });
+    
+    server.on("/timer/start", HTTP_POST, [handleStart](AsyncWebServerRequest *request) {
+        handleStart(request, false);
+    });
+    
+    server.on("/timer/stop", HTTP_OPTIONS, [](AsyncWebServerRequest *request) {
+        AsyncWebServerResponse *response = request->beginResponse(204);
+        response->addHeader("Access-Control-Allow-Origin", "*");
+        response->addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        response->addHeader("Access-Control-Allow-Headers", "Content-Type");
+        request->send(response);
+    });
+
+    server.on("/timer/stop", HTTP_POST, [handleStop](AsyncWebServerRequest *request) {
+        handleStop(request, false);
     });
 
     server.on("/timer/lap", HTTP_POST, [this](AsyncWebServerRequest *request) {
@@ -1286,6 +1811,8 @@ EEPROM:\n";
         JsonObject jsonObj = json.as<JsonObject>();
         if (!jsonObj["lapTime"].isNull()) {
             uint32_t lapTimeMs = jsonObj["lapTime"].as<uint32_t>();
+            if (conf->getReceiverRadio() != 2 && timer && timer->isRaceRunning())
+                elrsBackpack.onSoloLap(timer->getRaceStartMs(), lapTimeMs);
             if (transportMgr) {
                 transportMgr->broadcastLapEvent(lapTimeMs);
             }
@@ -1303,7 +1830,7 @@ EEPROM:\n";
             }
 #endif
             // Trigger lap webhook if Gate LEDs enabled and Lap enabled
-            if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+            if (webhooks && conf->getGateLEDsEnabled()) {
                 webhooks->triggerLap();
             }
             // Send lap to master if in slave mode
@@ -1322,7 +1849,7 @@ EEPROM:\n";
             transportMgr->broadcastRaceStateEvent("started");
         }
         // Trigger race start webhook if Gate LEDs enabled
-        if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStart()) {
+        if (webhooks && conf->getGateLEDsEnabled()) {
             webhooks->triggerRaceStart();
         }
         request->send(200, "application/json", "{\"status\": \"OK\"}");
@@ -1342,7 +1869,7 @@ EEPROM:\n";
             }
 #endif
             // Trigger lap webhook if Gate LEDs enabled and Lap enabled
-            if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+            if (webhooks && conf->getGateLEDsEnabled()) {
                 webhooks->triggerLap();
             }
         }
@@ -1355,7 +1882,7 @@ EEPROM:\n";
             transportMgr->broadcastRaceStateEvent("stopped");
         }
         // Trigger race stop webhook if Gate LEDs enabled
-        if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStop()) {
+        if (webhooks && conf->getGateLEDsEnabled()) {
             webhooks->triggerRaceStop();
         }
         request->send(200, "application/json", "{\"status\": \"OK\"}");
@@ -1370,22 +1897,28 @@ EEPROM:\n";
         request->send(response);
     });
     
-    server.on("/timer/clearLaps", HTTP_POST, [this, sendCorsResponse](AsyncWebServerRequest *request) {
-        if (conf->getReceiverRadio() == 2 && c5RaceControl) {
-            const bool accepted = c5RaceControl->requestClear();
-            request->send(accepted ? 202 : 409, "application/json", accepted
-                ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"Stop and save the race before clearing laps\"}");
+    server.on("/api/c5/race/discard", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (conf->getReceiverRadio() != 2 || !c5RaceControl) {
+            request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"C5 race control unavailable\"}");
             return;
         }
-        // Send sync to slaves first (if master)
-        sendSyncCommand(conf, "/timer/clearLaps");
-        // Broadcast clearLaps event to all connected clients (including OSD)
-        if (transportMgr) {
-            transportMgr->broadcastRaceStateEvent("cleared");
+        const bool accepted = c5RaceControl->requestDiscard();
+        request->send(accepted ? 202 : 409, "application/json", accepted
+            ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"Cannot discard while race is running or busy\"}");
+    });
+
+    server.on("/api/c5/race/save", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (conf->getReceiverRadio() != 2 || !c5RaceControl) {
+            request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"C5 race control unavailable\"}");
+            return;
         }
-        // Forward to LCD
-        _pendingLcdClear = true;
-        sendCorsResponse(request, "{\"status\": \"OK\"}");
+        const bool accepted = c5RaceControl->requestSavePractice();
+        request->send(accepted ? 202 : 409, "application/json", accepted
+            ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\",\"message\":\"No unsaved practice session\"}");
+    });
+
+    server.on("/timer/clearLaps", HTTP_POST, [handleClear](AsyncWebServerRequest *request) {
+        handleClear(request, false);
     });
 
     // Race sync endpoints
@@ -1526,6 +2059,7 @@ EEPROM:\n";
             return;
         }
         JsonDocument doc(&webJsonAllocator);
+        doc["lapRevision"] = c5MultiPilot->lapRevision();
         doc["running"] = c5MultiPilot->running();
         doc["racers"] = c5MultiPilot->racerMask();
         doc["multi"] = c5MultiPilot->multiRace();
@@ -1542,6 +2076,8 @@ EEPROM:\n";
             doc["timestamp"] = state.timestamp;
             doc["savedTimestamp"] = state.savedTimestamp;
             doc["saveFailed"] = state.saveFailed;
+            doc["practiceMode"] = state.practiceMode;
+            doc["practiceUnsaved"] = state.practiceUnsaved;
             doc["stopReason"] = state.reason;
             doc["finished"] = c5MultiPilot->finishedMask();
         }
@@ -1558,9 +2094,21 @@ EEPROM:\n";
                 p["phonetic"] = identity.phonetic;
                 p["color"] = identity.color;
             }
+            p["totalLaps"] = c5MultiPilot->totalLaps(i);
+            p["bestLapMs"] = c5MultiPilot->bestLapMs(i);
+            p["best3Ms"] = c5MultiPilot->best3ConsecMs(i);
             JsonArray a = p["laps"].to<JsonArray>();
             const uint8_t n = c5MultiPilot->copyLaps(i, laps, C5MultiPilot::MAX_RACE_LAPS);
             for (uint8_t k = 0; k < n; ++k) a.add(laps[k]);
+            // Every pass with the discarded ones marked, for the race screen.
+            uint64_t discarded = 0;
+            const uint8_t raw = c5MultiPilot->copyRawLaps(i, laps, C5MultiPilot::MAX_RACE_LAPS, &discarded);
+            if (discarded) {
+                JsonArray r = p["rawLaps"].to<JsonArray>();
+                for (uint8_t k = 0; k < raw; ++k) r.add(laps[k]);
+                JsonArray d = p["discarded"].to<JsonArray>();
+                for (uint8_t k = 0; k < raw; ++k) if ((discarded >> k) & 1) d.add(k);
+            }
         }
         String out;
         serializeJson(doc, out);
@@ -1619,12 +2167,144 @@ EEPROM:\n";
         request->send(200, "application/json", "{\"status\":\"OK\"}");
     });
 
+    // Mark a lap false, or restore it, during a running race
+    // (?pilot=0..7&index=0..63&discard=1|0). The pass stays recorded.
+    server.on("/api/c5/discardLap", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!c5MultiPilot || !request->hasParam("pilot") || !request->hasParam("index")) {
+            request->send(400, "application/json", "{\"error\":\"pilot and index required\"}");
+            return;
+        }
+        const long pilot = request->getParam("pilot")->value().toInt();
+        const long index = request->getParam("index")->value().toInt();
+        const bool discard = !request->hasParam("discard") || request->getParam("discard")->value() != "0";
+        if (pilot < 0 || pilot >= 8 || index < 0 || index >= C5MultiPilot::MAX_RACE_LAPS ||
+            !c5MultiPilot->setLapDiscarded((uint8_t)pilot, (uint8_t)index, discard)) {
+            request->send(409, "application/json", "{\"error\":\"no running race or lap for that pilot\"}");
+            return;
+        }
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+
+    // Delete a single lap for one C5 slot during a running race (?pilot=0..7&index=0..63&merge=0|1).
+    server.on("/api/c5/deleteLap", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!c5MultiPilot || !request->hasParam("pilot") || !request->hasParam("index")) {
+            request->send(400, "application/json", "{\"error\":\"pilot and index required\"}");
+            return;
+        }
+        const long pilot = request->getParam("pilot")->value().toInt();
+        const long index = request->getParam("index")->value().toInt();
+        const bool merge = request->hasParam("merge") && request->getParam("merge")->value().toInt() != 0;
+        if (pilot < 0 || pilot >= 8 || index < 0 || index >= C5MultiPilot::MAX_RACE_LAPS ||
+            !c5MultiPilot->deleteLap((uint8_t)pilot, (uint8_t)index, merge)) {
+            request->send(409, "application/json", "{\"error\":\"unable to delete lap\"}");
+            return;
+        }
+        broadcastC5RaceSync();
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+
+    // Keep a structured response for clients with older Calibration assets.
+    server.on("/api/c5/race/recalculate", HTTP_POST, [](AsyncWebServerRequest *request) {
+        request->send(409, "application/json",
+                      "{\"error\":\"Live trace recalculation is unavailable. Use Visual Marshal on the saved race.\"}");
+    });
+
+    // Replace laps for one or more C5 slots during a running race (from mid-race Visual Marshal).
+    auto *setLiveLapsHandler = new AsyncCallbackJsonWebHandler("/api/c5/race/setLaps", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (!c5MultiPilot || !timer || !timer->isRaceRunning()) {
+            request->send(409, "application/json", "{\"error\":\"no race running\"}");
+            return;
+        }
+        JsonObject obj = json.as<JsonObject>();
+        if (!obj["lapRevision"].is<uint32_t>()) {
+            request->send(409, "application/json", "{\"error\":\"Reopen Visual Marshal to load the current laps\"}");
+            return;
+        }
+        const JsonArray pilots = obj["pilots"].as<JsonArray>();
+        if (!pilots.size() || pilots.size() > C5Link::C5_MAX_PILOTS) {
+            request->send(400, "application/json", "{\"error\":\"invalid pilots array\"}");
+            return;
+        }
+        C5MultiPilot::LapEdit edits[C5Link::C5_MAX_PILOTS];
+        uint8_t count = 0;
+        for (JsonVariant pilot : pilots) {
+            const JsonArray times = pilot["lapTimes"].as<JsonArray>();
+            if (!pilot["slot"].is<uint8_t>() || times.isNull() ||
+                times.size() > C5MultiPilot::MAX_RACE_LAPS ||
+                (!pilot["discarded"].isNull() && !pilot["discarded"].is<JsonArray>())) {
+                request->send(400, "application/json", "{\"error\":\"invalid lap edit\"}");
+                return;
+            }
+            auto& edit = edits[count++];
+            edit.pilot = pilot["slot"].as<uint8_t>();
+            edit.count = 0;
+            edit.discarded = 0;
+            for (JsonVariant ms : times) {
+                if (!ms.is<uint32_t>() || ms.as<uint32_t>() == 0) {
+                    request->send(400, "application/json", "{\"error\":\"invalid lap time\"}");
+                    return;
+                }
+                edit.lapMs[edit.count++] = ms.as<uint32_t>();
+            }
+            for (JsonVariant index : pilot["discarded"].as<JsonArray>()) {
+                if (!index.is<uint8_t>() || index.as<uint8_t>() >= edit.count) {
+                    request->send(400, "application/json", "{\"error\":\"invalid discard index\"}");
+                    return;
+                }
+                edit.discarded |= 1ULL << index.as<uint8_t>();
+            }
+        }
+        if (!c5MultiPilot->replaceLapEdits(obj["lapRevision"].as<uint32_t>(), edits, count)) {
+            request->send(409, "application/json", "{\"error\":\"Live laps changed or the practice buffer rolled. Reopen Visual Marshal or edit the saved race.\"}");
+            return;
+        }
+        const uint32_t minLap = obj["minLapMs"] | 0u;
+        if (minLap >= 500 && minLap <= 60000) {
+            conf->setRaceLimits(conf->getMaxLaps(), (uint16_t)(minLap / 100u), conf->getMaxHeatTime30s());
+            c5MultiPilot->setMinLapMs(minLap);
+        }
+        if (c5RaceControl) c5RaceControl->requestSyncRoster();
+        broadcastC5RaceSync();
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+    setLiveLapsHandler->setMaxContentLength(8192);
+    server.addHandler(setLiveLapsHandler);
+
     // C5 firmware: an application image from FPVGateC5MK as the raw body.
     // It is checked as it arrives (c5ImageChunk) and kept in LittleFS until
     // POST /api/c5/update sends it to the C5 over the link.
     server.on("/api/c5/firmware", HTTP_POST,
         [this](AsyncWebServerRequest *request) {
             JsonDocument doc(&webJsonAllocator);
+#ifdef FPVGATE_C5MK_AIO
+            // Collect the HTTP body in request-owned PSRAM. Disconnecting before
+            // completion frees the buffer without touching flash or the receiver.
+            if (c5Upload_ != request) {
+                request->send(409, "text/plain", "Another upload is active or the body is missing");
+                return;
+            }
+            c5Upload_ = nullptr;
+            if (!request->_tempObject || !request->contentLength()) {
+                request->send(400, "text/plain", "Missing, oversized or unbuffered C5 firmware");
+                return;
+            }
+            if (!c5Link || !c5Link->online(millis()) || timer->isRaceRunning() ||
+                (c5RaceControl && c5RaceControl->status().busy) || !c5Link->pauseForStorage()) {
+                request->send(409, "text/plain", "C5 receiver busy or pause unacknowledged");
+                return;
+            }
+            const size_t total = request->contentLength();
+            const bool watched = esp_task_wdt_status(nullptr) == ESP_OK;
+            auto *body = static_cast<uint8_t *>(request->_tempObject);
+            for (size_t offset = 0; offset < total; offset += 4096) {
+                const size_t count = min(size_t(4096), total - offset);
+                c5ImageChunk(body + offset, count, offset, total);
+                if (c5Image_.error[0]) break;
+                if (watched) esp_task_wdt_reset();
+                vTaskDelay(1);
+            }
+            c5Link->resumeAfterStorage();
+#endif
             if (!c5Image_.ok) {
                 doc["error"] = c5Image_.error[0] ? c5Image_.error : "No file received";
             } else {
@@ -1638,12 +2318,26 @@ EEPROM:\n";
         },
         nullptr,
         [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+#ifdef FPVGATE_C5MK_AIO
+            if (!index && !c5Upload_) {
+                c5Upload_ = request;
+                request->onDisconnect([this, request]() {
+                    if (c5Upload_ == request) c5Upload_ = nullptr;
+                });
+                if (total >= 80 && total <= C5_IMAGE_MAX_BYTES)
+                    request->_tempObject = heap_caps_malloc(total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            }
+            if (c5Upload_ == request && request->_tempObject && index <= total && len <= total - index)
+                memcpy(static_cast<uint8_t *>(request->_tempObject) + index, data, len);
+#else
             c5ImageChunk(data, len, index, total);
+#endif
         });
 
     server.on("/api/c5/update", HTTP_POST, [this](AsyncWebServerRequest *request) {
         const char *why = nullptr;
-        if (!c5Link || !c5Link->online(millis())) why = "The C5 isn't connected";
+        if (sdSetup_.active()) why = "Wait for SD card setup to finish";
+        else if (!c5Link || !c5Link->online(millis())) why = "The C5 isn't connected";
         else if (c5Link->firmware() < 3) why = "This C5's firmware can't be updated over the link. Flash it over USB once.";
         else if (!c5Image_.ok) why = "Choose a C5 firmware file first";
         else if (strcmp(c5Image_.board, c5Link->board()) != 0) why = "That firmware is for a different C5 board";
@@ -1662,14 +2356,115 @@ EEPROM:\n";
     });
 
     // The C5's firmware, the image waiting to be sent, and update progress.
+    server.on("/api/c5/monitor", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc(&webJsonAllocator);
+        const uint32_t nowMs = millis();
+        const bool enabled = conf && conf->getReceiverRadio() == 2;
+        doc["enabled"] = enabled;
+        doc["present"] = (c5Link != nullptr && c5Link->started());
+        if (c5Link && c5Link->started()) {
+            const bool isOnline = c5Link->online(nowMs);
+            if (isOnline && !c5Link->updating()) {
+                c5Link->requestHealth();
+            }
+            const C5Link::Identity id = c5Link->identity(nowMs);
+            const C5Link::Health h = c5Link->health(nowMs);
+            doc["online"] = isOnline;
+            doc["hearsS3"] = c5Link->hearsS3();
+            doc["hearingKnown"] = c5Link->hearingKnown();
+            // state() keeps the last status the C5 sent, which is stale once
+            // the link has dropped.
+            doc["state"] = isOnline ? c5Link->state() : "OFFLINE";
+            doc["scanMode"] = c5Link->scanMode();
+            doc["firmware"] = c5Link->firmware();
+            doc["version"] = id.version[0] ? id.version : c5Link->version();
+            doc["board"] = id.board[0] ? id.board : c5Link->board();
+            doc["serial"] = id.serial;
+            doc["gain"] = c5Link->reportedGain();
+            doc["enabledPilots"] = c5Link->enabledCount();
+            doc["heartbeatAgeMs"] = c5Link->lastHeartbeatMs() ? (nowMs - c5Link->lastHeartbeatMs()) : 0;
+
+            JsonObject link = doc["link"].to<JsonObject>();
+            link["rxBytes"] = c5Link->rxBytes();
+            link["txBytes"] = c5Link->txBytes();
+            link["acceptedSamples"] = c5Link->acceptedSamples();
+            link["scanRecords"] = c5Link->scanRecords();
+            link["sampleSequenceGaps"] = c5Link->sampleSequenceGaps();
+            link["sampleQueueDrops"] = c5Link->sampleQueueDrops();
+            link["badRecords"] = c5Link->badRecords();
+            link["badCrcs"] = c5Link->badCrcs();
+            link["badLengths"] = c5Link->badLengths();
+            link["badShapes"] = c5Link->badShapes();
+            link["uartFifoOverflows"] = c5Link->uartFifoOverflows();
+            link["uartBufferFull"] = c5Link->uartBufferFull();
+            link["uartFrameErrors"] = c5Link->uartFrameErrors();
+            link["maxPollGapUs"] = c5Link->maxPollGapUs();
+            link["deafEvents"] = c5Link->deafEvents();
+            link["echoLines"] = c5Link->echoLines();
+
+            JsonArray rssiArr = doc["rssi"].to<JsonArray>();
+            for (uint8_t i = 0; i < C5Link::C5_MAX_PILOTS; ++i) {
+                rssiArr.add(isOnline ? c5Link->rssi(i) : 0);
+            }
+
+            JsonObject health = doc["health"].to<JsonObject>();
+            health["supported"] = h.valid;
+            if (h.valid) {
+                health["uptimeSec"] = h.uptimeSec;
+                health["freeHeap"] = h.freeHeap;
+                health["minFreeHeap"] = h.minFreeHeap;
+                health["largestBlock"] = h.largestBlock;
+                if (h.tempC10 != -999) health["tempC"] = h.tempC10 / 10.0f;
+                else health["tempC"] = nullptr;
+                health["resetReason"] = h.resetReason;
+                health["cycles"] = h.cycles;
+                health["abortedCycles"] = h.abortedCycles;
+                health["radioTimeouts"] = h.radioTimeouts;
+                health["radioIncomplete"] = h.radioIncomplete;
+                health["uartBadLines"] = h.uartBadLines;
+                health["uartDriverErrors"] = h.uartDriverErrors;
+                health["ageMs"] = h.ageMs;
+            }
+        }
+        String result;
+        serializeJson(doc, result);
+        request->send(200, "application/json", result);
+    });
     server.on("/api/c5/update", HTTP_GET, [this](AsyncWebServerRequest *request) {
         static const char *const states[] = {"idle", "starting", "sending", "finishing", "restarting", "done", "failed"};
         JsonDocument doc(&webJsonAllocator);
+        // Bench: ?releaseRx=1 drops any pad hold and the RTC pull-down on the
+        // C5 RX pin, ?releaseRx=2 also detaches it from the UART (pure input).
+        if (request->hasParam("releaseRx")) {
+            const int how = request->getParam("releaseRx")->value().toInt();
+            gpio_hold_dis((gpio_num_t)C5_UART_RX_PIN);
+            rtc_gpio_hold_dis((gpio_num_t)C5_UART_RX_PIN);
+            rtc_gpio_pulldown_dis((gpio_num_t)C5_UART_RX_PIN);
+            if (how >= 2) {
+                gpio_reset_pin((gpio_num_t)C5_UART_RX_PIN);
+                gpio_set_direction((gpio_num_t)C5_UART_RX_PIN, GPIO_MODE_INPUT);
+            }
+            doc["releasedRx"] = how;
+        }
         if (c5Link) {
             JsonObject link = doc["link"].to<JsonObject>();
             link["commandsSent"] = c5Link->commandsSent();
             link["bytesWritten"] = c5Link->commandBytesWritten();
             link["writeFailures"] = c5Link->commandWriteFailures();
+            link["txBytes"] = c5Link->txBytes();
+            link["chunkWriteFailures"] = c5Link->chunkWriteFailures();
+            link["maxPollGapUs"] = c5Link->maxPollGapUs();
+            link["fifoOverflows"] = c5Link->uartFifoOverflows();
+            link["bufferFull"] = c5Link->uartBufferFull();
+            link["frameErrors"] = c5Link->uartFrameErrors();
+            link["badRecords"] = c5Link->badRecords();
+            link["lastHeartbeatMs"] = c5Link->lastHeartbeatMs();
+            link["lastPollUs"] = c5Link->lastPollUs();
+            link["lastRxMs"] = c5Link->lastRxMs();
+            link["lastValidMs"] = c5Link->lastValidMs();
+            link["rxBytes"] = c5Link->rxBytes();
+            link["driverInstalled"] = uart_is_driver_installed(UART_NUM_1);
+            link["portAssigned"] = c5Link->started();
             link["txPin"] = C5_UART_TX_PIN;
             link["rxPin"] = C5_UART_RX_PIN;
             link["txSignal"] = REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * C5_UART_TX_PIN) & GPIO_FUNC0_OUT_SEL;
@@ -1678,9 +2473,78 @@ EEPROM:\n";
                 link["taskPriority"] = (unsigned)uxTaskPriorityGet(task);
             link["sampleQueueBytes"] = c5Link->sampleQueueBytes();
             link["sampleQueueExternal"] = c5Link->sampleQueueExternal();
+            // Commands the C5 reports hearing; absent for firmware without it.
+            if (c5Link->hearingKnown()) link["c5Heard"] = c5Link->c5Heard();
+            link["deafEvents"] = c5Link->deafEvents();
+            link["echoLines"] = c5Link->echoLines();
+            // Read-only pad and UART routing, to see what the RX pin really
+            // listens to. A software restart keeps the GPIO matrix, so this
+            // also shows state left by the image before.
+            JsonObject pads = link["pads"].to<JsonObject>();
+            auto outSel = [](int pin) { return REG_READ(GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * pin); };
+            const uint32_t rxOut = outSel(C5_UART_RX_PIN);
+            const uint32_t enable = REG_READ(GPIO_ENABLE_REG), level = REG_READ(GPIO_IN_REG);
+            pads["rxOutSignal"] = rxOut & GPIO_FUNC0_OUT_SEL;                  // 256 = plain GPIO
+            pads["rxOenBySoftware"] = (rxOut & GPIO_FUNC0_OEN_SEL) != 0;
+            pads["rxOutputEnabled"] = (enable >> C5_UART_RX_PIN) & 1;
+            pads["txOutputEnabled"] = (enable >> C5_UART_TX_PIN) & 1;
+            pads["rxLevel"] = (level >> C5_UART_RX_PIN) & 1;
+            pads["txLevel"] = (level >> C5_UART_TX_PIN) & 1;
+            const uint32_t rxMux = REG_READ(GPIO_PIN_MUX_REG[C5_UART_RX_PIN]);
+            pads["rxMuxFunc"] = (rxMux >> MCU_SEL_S) & MCU_SEL;                // 1 = GPIO matrix
+            pads["rxInputEnabled"] = (rxMux & FUN_IE) != 0;
+            pads["rxPullUp"] = (rxMux & FUN_PU) != 0;
+            const uint32_t inSel = REG_READ(GPIO_FUNC0_IN_SEL_CFG_REG + 4 * U1RXD_IN_IDX);
+            pads["u1rxFromPin"] = inSel & GPIO_FUNC0_IN_SEL;                   // expect C5_UART_RX_PIN
+            pads["u1rxViaMatrix"] = (inSel & GPIO_SIG0_IN_SEL) != 0;
+            const uint32_t conf0 = REG_READ(UART_CONF0_REG(1));
+            pads["uartLoopback"] = (conf0 & UART_LOOPBACK) != 0;
+            pads["uartRxInverted"] = (conf0 & UART_RXD_INV) != 0;
+            pads["uartTxInverted"] = (conf0 & UART_TXD_INV) != 0;
+            // Every pad whose matrix output is UART1 TX (GPIO 0-48).
+            uint64_t u1tx = 0;
+            for (int pin = 0; pin < SOC_GPIO_PIN_COUNT; ++pin)
+                if (GPIO_IS_VALID_OUTPUT_GPIO(pin) && (outSel(pin) & GPIO_FUNC0_OUT_SEL) == U1TXD_OUT_IDX) u1tx |= 1ULL << pin;
+            char mask[19];
+            snprintf(mask, sizeof(mask), "0x%012llx", (unsigned long long)u1tx);
+            pads["u1txPads"] = mask;
+            // Raw registers that can join or drive pads outside the digital
+            // matrix: RTC IO (touch/analog mux), touch scan, SAR ADC, IO_MUX
+            // and pad driver for TX and RX. Decoded by hand.
+            JsonObject raw = pads["raw"].to<JsonObject>();
+            auto hex = [&](const char *name, uint32_t v) {
+                char b[11];
+                snprintf(b, sizeof(b), "0x%08lx", (unsigned long)v);
+                raw[name] = b;
+            };
+            hex("rtcTouchPad4", REG_READ(RTC_IO_TOUCH_PAD4_REG));
+            hex("rtcTouchPad5", REG_READ(RTC_IO_TOUCH_PAD5_REG));
+            hex("rtcGpioEnable", REG_READ(RTC_GPIO_ENABLE_REG));
+            hex("rtcGpioOut", REG_READ(RTC_GPIO_OUT_REG));
+            hex("rtcGpioIn", REG_READ(RTC_GPIO_IN_REG));
+            hex("touchCtrl2", REG_READ(RTC_CNTL_TOUCH_CTRL2_REG));
+            hex("touchScanCtrl", REG_READ(RTC_CNTL_TOUCH_SCAN_CTRL_REG));
+            hex("sensTouchConf", REG_READ(SENS_SAR_TOUCH_CONF_REG));
+            hex("sensMeas1Ctrl1", REG_READ(SENS_SAR_MEAS1_CTRL1_REG));
+            hex("sensMeas1Ctrl2", REG_READ(SENS_SAR_MEAS1_CTRL2_REG));
+            hex("sensMeas1Mux", REG_READ(SENS_SAR_MEAS1_MUX_REG));
+            hex("sensPeriClkGate", REG_READ(SENS_SAR_PERI_CLK_GATE_CONF_REG));
+            hex("saradcCtrl", REG_READ(APB_SARADC_CTRL_REG));
+            hex("saradcCtrl2", REG_READ(APB_SARADC_CTRL2_REG));
+            hex("ioMux4", REG_READ(GPIO_PIN_MUX_REG[C5_UART_TX_PIN]));
+            hex("ioMux5", REG_READ(GPIO_PIN_MUX_REG[C5_UART_RX_PIN]));
+            hex("gpioPin4", REG_READ(GPIO_PIN0_REG + 4 * C5_UART_TX_PIN));
+            hex("gpioPin5", REG_READ(GPIO_PIN0_REG + 4 * C5_UART_RX_PIN));
+            hex("outSel4", outSel(C5_UART_TX_PIN));
+            hex("outSel5", outSel(C5_UART_RX_PIN));
+            // Pad hold latches a pad's output regardless of its registers.
+            hex("rtcPadHold", REG_READ(RTC_CNTL_PAD_HOLD_REG));
+            hex("digPadHold", REG_READ(RTC_CNTL_DIG_PAD_HOLD_REG));
+            hex("digIso", REG_READ(RTC_CNTL_DIG_ISO_REG));
         }
         JsonObject c5 = doc["c5"].to<JsonObject>();
         c5["online"] = c5Link && c5Link->online(millis());
+        c5["hearsS3"] = !c5Link || c5Link->hearsS3();
         c5["firmware"] = c5Link ? c5Link->firmware() : 0;
         c5["version"] = c5Link ? c5Link->version() : "";
         c5["board"] = c5Link ? c5Link->board() : "";
@@ -1689,6 +2553,10 @@ EEPROM:\n";
             image["version"] = c5Image_.version;
             image["board"] = c5Image_.board;
             image["size"] = c5Image_.size;
+            char digest[65];
+            for (size_t i = 0; i < sizeof(c5Image_.sha256); ++i)
+                snprintf(digest + 2 * i, 3, "%02x", c5Image_.sha256[i]);
+            image["sha256"] = digest;
         }
         if (c5Link) {
             doc["state"] = states[(uint8_t)c5Link->updateState()];
@@ -1709,6 +2577,13 @@ EEPROM:\n";
         doc["chipRevision"] = ESP.getChipRevision();
         doc["flashSize"] = ESP.getFlashChipSize();
         doc["sdkVersion"] = ESP.getSdkVersion();
+        doc["uptimeSec"] = (uint32_t)(millis() / 1000UL);
+        const float s3TempC = temperatureRead();
+        if (isfinite(s3TempC) && s3TempC > -40.0f && s3TempC < 130.0f) {
+            doc["tempC"] = roundf(s3TempC * 10.0f) / 10.0f;
+        } else {
+            doc["tempC"] = nullptr;
+        }
         doc["heapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         doc["heapLow"] = heapLow;
         doc["heapLargest"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -1721,7 +2596,7 @@ EEPROM:\n";
         rhPasses["discarded"] = rhPassCounts_.discarded;
         rhPasses["noClient"] = rhPassCounts_.noClient;
         rhPasses["queueFull"] = rhPassCounts_.queueFull;
-        rhPasses["unlinkedCleared"] = rhPassCounts_.unlinkedCleared;
+        rhPasses["unlinked"] = rhPassCounts_.unlinked;
         rhPasses["linkLost"] = rhPassCounts_.linkLost;
         rhPasses["c5QueueFull"] = c5MultiPilot ? c5MultiPilot->passQueueFull() : 0;
         if (lowHeap.free != UINT32_MAX) {
@@ -1742,6 +2617,7 @@ EEPROM:\n";
             lowHeap = LowHeapSnapshot();
         }
 #ifdef FPVGATE_ETH_W5500
+        doc["ethSupported"] = true;
         JsonObject ethernet = doc["ethernet"].to<JsonObject>();
         char ethIp[16];
         ethnet_ip_string(ethIp, sizeof(ethIp));
@@ -1765,6 +2641,8 @@ EEPROM:\n";
         counters["txErrors"] = w5500.tx_errors;
         counters["phycfgrBoot"] = ethnet_boot_phycfgr();
         counters["phycfgr"] = ethnet_w5500_phycfgr();
+#else
+        doc["ethSupported"] = false;
 #endif
 
         // Which application slot is running, and how much room the other one
@@ -1792,6 +2670,10 @@ EEPROM:\n";
             JsonObject f = doc["filesystem"].to<JsonObject>();
             f["offset"] = fs->address;
             f["size"] = fs->size;
+            // "verified", "failed" (interrupted filesystem update; see
+            // asset_manifest.h) or "unverified" (image without a manifest).
+            f["assets"] = webAssets.stateName();
+            if (webAssets.state == AssetManifestResult::Failed) f["assetError"] = webAssets.bad;
         }
 
         // Present only on the newer table. Its absence tells an updater the
@@ -1850,6 +2732,14 @@ EEPROM:\n";
     });
 #endif
     server.on("/api/system/reboot", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (sdSetup_.active()) {
+            request->send(409, "text/plain", "Wait for SD card setup to finish");
+            return;
+        }
+        if (networkLocked()) {
+            request->send(409, "text/plain", "Stop the race first");
+            return;
+        }
         request->send(200, "application/json", "{\"status\":\"OK\",\"message\":\"Rebooting\"}");
         _rebootRequestedMs = millis();
     });
@@ -1857,27 +2747,10 @@ EEPROM:\n";
     AsyncCallbackJsonWebHandler *configJsonHandler = new AsyncCallbackJsonWebHandler("/config", [this](AsyncWebServerRequest *request, JsonVariant &json) {
         JsonObject jsonObj = json.as<JsonObject>();
         if (timer->isRaceRunning() && conf->getReceiverRadio() == 2) {
-            // Full settings forms include these fields even for unrelated edits.
-            // Refuse receiver changes during a C5 race; never retune a live heat.
-            bool changed = (!jsonObj["receiverRadio"].isNull() && jsonObj["receiverRadio"].as<int>() != 2) ||
-                           (!jsonObj["c5Gain"].isNull() && jsonObj["c5Gain"].as<int>() != conf->getC5Gain());
-            uint8_t seen = 0;
-            if (jsonObj["c5Pilots"].is<JsonArray>()) {
-                uint8_t index = 0;
-                for (JsonObject p : jsonObj["c5Pilots"].as<JsonArray>()) {
-                    uint8_t slot = p["id"] | index++;
-                    if (slot >= 8) { changed = true; continue; }
-                    seen |= 1u << slot;
-                    changed |= (p["frequency"] | 0) != conf->getC5Frequency(slot) ||
-                        (p["enterRssi"] | 72) != conf->getC5EnterRssi(slot) ||
-                        (p["exitRssi"] | 68) != conf->getC5ExitRssi(slot) ||
-                        (!p["race"].isNull() && (p["race"].as<int>() != 0) != bool((conf->getC5RaceMask() >> slot) & 1));
-                }
-                for (uint8_t slot = 0; slot < 8; ++slot)
-                    if (!(seen & (1u << slot)) && conf->getC5Frequency(slot)) changed = true;
-            }
-            if (changed) {
-                request->send(409, "application/json", "{\"status\":\"ERROR\",\"message\":\"Stop the race before changing C5 channels or calibration\"}");
+            // Allow mid-race threshold, minLap, gain, channel, and pilot roster edits
+            // (flash persistence is deferred until Stop); only reject switching receiver hardware.
+            if (!jsonObj["receiverRadio"].isNull() && jsonObj["receiverRadio"].as<int>() != 2) {
+                request->send(409, "application/json", "{\"status\":\"ERROR\",\"message\":\"Stop the race before switching receiver type\"}");
                 return;
             }
         }
@@ -1885,7 +2758,44 @@ EEPROM:\n";
         serializeJsonPretty(jsonObj, DEBUG_OUT);
         DEBUG("\n");
 #endif
+        if (!jsonObj["wifiPolicy"].isNull() && (!jsonObj["wifiPolicy"].is<uint16_t>() ||
+            !GateWifi::valid(jsonObj["wifiPolicy"].as<uint16_t>()))) {
+            request->send(400, "application/json", "{\"message\":\"Invalid Wi-Fi policy\"}");
+            return;
+        }
+        if (!jsonObj["wifiRegion"].isNull() && GateWifi::regionFromId(jsonObj["wifiRegion"].as<const char*>()) < 0) {
+            request->send(400, "application/json", "{\"message\":\"Invalid Wi-Fi region\"}");
+            return;
+        }
+        if (networkLocked() && ((!jsonObj["wifiPolicy"].isNull() && jsonObj["wifiPolicy"] != conf->wifiPolicy()) ||
+            (!jsonObj["wifiRegion"].isNull() && GateWifi::regionFromId(jsonObj["wifiRegion"].as<const char*>()) != (int)conf->wifiRegion()) ||
+            (!jsonObj["ssid"].isNull() && strcmp(jsonObj["ssid"] | "", conf->getSsid())) ||
+            (!jsonObj["pwd"].isNull() && strcmp(jsonObj["pwd"] | "", conf->getPassword())))) {
+            request->send(409, "application/json", "{\"message\":\"Stop the race first\"}");
+            return;
+        }
         conf->fromJson(jsonObj);
+#ifdef HAS_RGB_LED
+        if (g_rgbLed && !jsonObj["ledCount"].isNull()) {
+            g_rgbLed->setLedCount(conf->getLedCount());
+        }
+#endif
+        if (timer->isRaceRunning() && conf->getReceiverRadio() == 2 && c5MultiPilot) {
+            c5MultiPilot->setMinLapMs(conf->getMinLapMs());
+            c5MultiPilot->updateLiveRoster();
+            if (c5RaceControl) c5RaceControl->requestSyncRoster();
+            broadcastC5RaceSync();
+        }
+#ifdef FPVGATE_ETH_W5500
+        if (!jsonObj["ethStaticEnabled"].isNull() || !jsonObj["ethIp"].isNull() ||
+            !jsonObj["ethSubnet"].isNull() || !jsonObj["ethGateway"].isNull() ||
+            !jsonObj["ethDns"].isNull() || !jsonObj["ethDhcpTimeoutSec"].isNull()) {
+            pendingEthConfigure_ = true;
+        }
+        const bool ethDeferred = pendingEthConfigure_ && networkLocked();
+#else
+        const bool ethDeferred = false;
+#endif
         
         // Update battery monitor voltage divider if it changed
 #ifdef HAS_BATTERY_MONITOR
@@ -1902,7 +2812,9 @@ EEPROM:\n";
         // sync (e.g. RSSI threshold sliders across two browsers).
         triggerConfigUpdated();
         
-        request->send(200, "application/json", "{\"status\": \"OK\"}");
+        request->send(200, "application/json", ethDeferred
+            ? "{\"status\": \"OK\", \"ethernetDeferred\": true}"
+            : "{\"status\": \"OK\"}");
         led->on(200);
     });
 
@@ -1912,7 +2824,7 @@ EEPROM:\n";
         DEBUG("Audio request: %s\n", path.c_str());
 
 #ifdef HAS_SD_CARD_SUPPORT
-        if (storage->isSDAvailable() && SD.exists(path)) {
+        if (storage->isSDAvailable() && storage->exists(path)) {
             DEBUG("Serving from SD: %s\n", path.c_str());
             request->send(SD, path, "audio/mpeg");
             return;
@@ -1960,6 +2872,7 @@ EEPROM:\n";
         JsonDocument doc(&webJsonAllocator);
         const bool c5 = conf->getReceiverRadio() == 2;
         doc["api"] = 2;   // 2: passes and RSSI on /api/rh/events
+        doc["passSeq"] = ApiV1::rhReplayAvailable();
         doc["version"] = FPVGATE_VERSION_STRING();
         doc["board"] = FPVGATE_BOARD_ID;
         doc["radio"] = conf->getReceiverRadio();
@@ -2185,8 +3098,7 @@ EEPROM:\n";
 
     // ?node=n (0-based): a pass on node n now, sent to RotorHazard exactly as
     // a real one, for checking a setup (a split gate, say) without flying.
-    // It doesn't touch the gate's own race. Only while the plugin is linked,
-    // as nothing else receives passes.
+    // It doesn't touch the gate's own race. Only while the plugin is linked.
     server.on("/api/rh/testPass", HTTP_POST, [this](AsyncWebServerRequest *request) {
         const bool c5 = conf->getReceiverRadio() == 2;
         const long node = request->hasParam("node") ? request->getParam("node")->value().toInt() : -1;
@@ -2247,6 +3159,23 @@ EEPROM:\n";
     server.addHandler(rhNodeHandler);
 
     // WiFi status endpoint (register before serveStatic to prevent VFS errors)
+    auto *wifiPowerHandler = new AsyncCallbackJsonWebHandler("/api/wifi", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        const int region = json.is<JsonObject>() && json.size() == 1 && json["region"].is<const char*>() ?
+            GateWifi::regionFromId(json["region"].as<const char*>()) : -1;
+        if (region < 0) {
+            request->send(400, "application/json", "{\"error\":\"Use one region id from GET /api/wifi regions\"}");
+            return;
+        }
+        if (networkLocked() || !radioPolicy.requestRegion(region)) {
+            request->send(409, "application/json", "{\"error\":\"Race active or change pending\"}");
+            return;
+        }
+        request->send(202, "application/json", "{\"txPowerStatus\":\"pending\"}");
+    });
+    wifiPowerHandler->setMethod(HTTP_POST);
+    wifiPowerHandler->setMaxContentLength(128);
+    server.addHandler(wifiPowerHandler);
+
     server.on("/api/wifi", HTTP_GET, [this](AsyncWebServerRequest *request) {
         JsonDocument doc(&webJsonAllocator);
         
@@ -2256,23 +3185,27 @@ EEPROM:\n";
             doc["mode"] = "AP";
             doc["ssid"] = WiFi.softAPSSID();
             doc["ip"] = WiFi.softAPIP().toString();
-            doc["clients"] = WiFi.softAPgetStationNum();
-            doc["rssi"] = 0;
+            doc["clients"] = nullptr;
+            doc["rssi"] = nullptr;
         } else if (mode == WIFI_STA) {
             doc["mode"] = "STA";
             doc["ssid"] = WiFi.SSID();
             doc["ip"] = WiFi.localIP().toString();
             doc["clients"] = 0;
-            doc["rssi"] = WiFi.RSSI();
+            if (WiFi.isConnected()) doc["rssi"] = WiFi.RSSI();
+            else doc["rssi"] = nullptr;
             doc["connected"] = WiFi.status() == WL_CONNECTED;
         } else {
             doc["mode"] = "OFF";
             doc["ssid"] = "";
             doc["ip"] = "";
             doc["clients"] = 0;
-            doc["rssi"] = 0;
+            doc["rssi"] = nullptr;
             doc["connected"] = false;
         }
+        radioPolicy.describe(doc, mode);
+        doc["sseWaiting"] = events.count() ? events.avgPacketsWaiting() : 0;
+        doc["wifiPolicy"] = conf->wifiPolicy();
 #ifdef FPVGATE_ETH_W5500
         // The header's connection indicator shows Ethernet first when it is up.
         JsonObject ethernet = doc["ethernet"].to<JsonObject>();
@@ -2291,6 +3224,206 @@ EEPROM:\n";
         led->on(200);
     });
     
+    // Keep local settings within the web interface's own origin even though
+    // the Timing API supports cross-origin clients.
+    auto localSettingsOriginAllowed = [](AsyncWebServerRequest* request) {
+        const auto* header = request->getHeader("Origin");
+        return !header || header->value() == "http://" + request->host() ||
+               header->value() == "https://" + request->host();
+    };
+    server.on("/api/ntfy", HTTP_GET, [this, localSettingsOriginAllowed](AsyncWebServerRequest* request) {
+        if (!localSettingsOriginAllowed(request)) {
+            request->send(403);
+            return;
+        }
+        const auto status = ntfy_.status();
+        const char* state = "disabled";
+        switch (status.state) {
+            case NtfyNotifier::State::Waiting: state = "waiting"; break;
+            case NtfyNotifier::State::Pending: state = "sending"; break;
+            case NtfyNotifier::State::Sent: state = "sent"; break;
+            case NtfyNotifier::State::Failed: state = "failed"; break;
+            default: break;
+        }
+        JsonDocument doc;
+        doc["topic"] = status.topic;
+        doc["state"] = state;
+        if (status.code > 0) doc["httpStatus"] = status.code;
+        String out;
+        serializeJson(doc, out);
+        auto* response = request->beginResponse(200, "application/json", out);
+        response->addHeader("Cache-Control", "no-store");
+        request->send(response);
+    });
+    auto* ntfySettings = new AsyncCallbackJsonWebHandler("/api/ntfy",
+        [this, localSettingsOriginAllowed](AsyncWebServerRequest* request, JsonVariant& json) {
+            if (!localSettingsOriginAllowed(request)) {
+                request->send(403);
+                return;
+            }
+            const auto topic = json["topic"].as<JsonString>();
+            if (!NtfyNotifier::validTopic(topic.c_str(), topic.size())) {
+                request->send(400, "application/json", "{\"error\":\"Use up to 64 letters, numbers, underscores or hyphens.\"}");
+            } else if (!ntfy_.setTopic(topic.c_str())) {
+                request->send(503, "application/json", "{\"error\":\"Could not save the ntfy topic.\"}");
+            } else {
+                request->send(200, "application/json", "{\"ok\":true}");
+            }
+        });
+    ntfySettings->setMethod(HTTP_POST);
+    ntfySettings->setMaxContentLength(128);
+    ntfySettings->setFilter([](AsyncWebServerRequest* request) { return request->url() == "/api/ntfy"; });
+    server.addHandler(ntfySettings);
+
+    // ---------------------------------------------------------- custom overlays
+    // Registered before serveStatic so /custom/... never probes LittleFS.
+    server.on("/api/overlays", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        const bool sd = storage->isSDAvailable();
+        doc["sd"] = sd;
+        doc["maxFileBytes"] = OVERLAY_MAX_FILE_BYTES;
+        doc["maxFiles"] = OVERLAY_MAX_FILES;
+        doc["maxCount"] = OVERLAY_MAX_COUNT;
+        JsonArray list = doc["overlays"].to<JsonArray>();
+        std::vector<String> folders;
+        if (sd && storage->listDir(OVERLAY_DIR, folders, true)) {
+            for (const String& name : folders) {
+                if (!validTemplateName(name)) continue;
+                std::vector<String> files;
+                if (!storage->listDir(overlayFolder(name), files)) continue;
+                JsonObject item = list.add<JsonObject>();
+                item["name"] = name;
+                size_t total = 0;
+                bool index = false;
+                JsonArray names = item["files"].to<JsonArray>();
+                for (const String& file : files) {
+                    if (!validOverlayFile(file)) continue;
+                    size_t bytes = 0;
+                    storage->fileSize(overlayPath(name, file), bytes);
+                    total += bytes;
+                    if (file == "index.html") index = true;
+                    names.add(file);
+                }
+                item["bytes"] = total;
+                item["index"] = index;
+            }
+        }
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+    server.on("/api/overlays", HTTP_POST,
+        [this](AsyncWebServerRequest *request) {
+            String path;
+            const char* error = nullptr;
+            const int status = checkOverlayWrite(request, path, error);
+            if (status) {
+                JsonDocument result; result["error"] = error;
+                String out; serializeJson(result, out);
+                if (overlayUploadRequest_ == request && storage->isSDAvailable()) storage->deleteFile(OVERLAY_UPLOAD);
+                request->send(status, "application/json", out);
+            } else if (overlayUploadRequest_ != request) {
+                request->send(409, "application/json", "{\"error\":\"Another file is being saved, or the overlay or file limit is reached\"}");
+            } else if (!overlayUploadOk_ || overlayUploadBytes_ != request->contentLength() ||
+                       !storage->replaceFileSafely(OVERLAY_UPLOAD, overlayUploadPath_)) {
+                storage->deleteFile(OVERLAY_UPLOAD);
+                request->send(500, "application/json", "{\"error\":\"Could not write the file to the SD card\"}");
+            } else {
+                request->send(200, "application/json", "{\"status\":\"OK\"}");
+            }
+            if (overlayUploadRequest_ == request) overlayUploadRequest_ = nullptr;
+        },
+        nullptr,
+        [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0) {
+                String path;
+                const char* error = nullptr;
+                if (overlayUploadRequest_ || checkOverlayWrite(request, path, error)) return;
+                const String name = request->getParam("name")->value();
+                const String folder = overlayFolder(name);
+                storage->mkdir(OVERLAY_DIR);
+                std::vector<String> entries;
+                if (!storage->exists(folder)) {
+                    if (storage->listDir(OVERLAY_DIR, entries, true) && entries.size() >= OVERLAY_MAX_COUNT) return;
+                    if (!storage->mkdir(folder)) return;
+                } else if (!storage->exists(path)) {
+                    if (storage->listDir(folder, entries) && entries.size() >= OVERLAY_MAX_FILES) return;
+                }
+                overlayUploadRequest_ = request;
+                overlayUploadPath_ = path;
+                overlayUploadBytes_ = 0;
+                overlayUploadOk_ = storage->writeBinaryFile(OVERLAY_UPLOAD, nullptr, 0);
+                request->onDisconnect([this, request]() {
+                    if (overlayUploadRequest_ == request) overlayUploadRequest_ = nullptr;
+                });
+            }
+            if (overlayUploadRequest_ != request) return;
+            if (index != overlayUploadBytes_ || overlayUploadBytes_ + len > OVERLAY_MAX_FILE_BYTES) overlayUploadOk_ = false;
+            if (overlayUploadOk_) overlayUploadOk_ = storage->appendBinaryFile(OVERLAY_UPLOAD, data, len);
+            overlayUploadBytes_ += len;
+        });
+
+    // ?name= removes the whole overlay; adding &file= removes one file.
+    server.on("/api/overlays", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        const String file = request->hasParam("file") ? request->getParam("file")->value() : String();
+        const String folder = overlayFolder(name);
+        if (!validTemplateName(name) || (file.length() && !validOverlayFile(file))) {
+            request->send(400, "application/json", "{\"error\":\"invalid overlay or file name\"}");
+        } else if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use overlays\"}");
+        } else if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before changing overlays\"}");
+        } else if (!storage->exists(file.length() ? overlayPath(name, file) : folder)) {
+            request->send(404, "application/json", "{\"error\":\"overlay not found\"}");
+        } else {
+            bool ok = true;
+            if (file.length()) {
+                ok = storage->deleteFile(overlayPath(name, file));
+            } else {
+                std::vector<String> files;
+                storage->listDir(folder, files);
+                for (const String& f : files) ok = storage->deleteFile(folder + "/" + f) && ok;
+                ok = ok && storage->removeDir(folder);
+            }
+            if (ok) request->send(200, "application/json", "{\"status\":\"OK\"}");
+            else request->send(500, "application/json", "{\"error\":\"Could not delete the overlay\"}");
+        }
+    });
+
+    // /custom/<name>/<file>. "/custom" also claims every path below it.
+    server.on("/custom", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        const String& url = request->url();  // already URL-decoded
+        const int slash = url.indexOf('/', 8);
+        const String name = slash < 0 ? url.substring(8) : url.substring(8, slash);
+        String file = slash < 0 ? String() : url.substring(slash + 1);
+        if (url.length() <= 8 || !validTemplateName(name)) {
+            request->send(404, "text/plain", "Overlay not found");
+            return;
+        }
+        if (slash < 0) {
+            // Relative links in the page need the trailing slash.
+            request->redirect("/custom/" + name + "/");
+            return;
+        }
+        if (!file.length()) file = "index.html";
+        const String path = overlayPath(name, file);
+        size_t bytes = 0;
+        if (!validOverlayFile(file) || !storage->isSDAvailable() || !storage->exists(path) ||
+            !storage->fileSize(path, bytes) || bytes > OVERLAY_MAX_FILE_BYTES) {
+            request->send(404, "text/plain", "Overlay file not found");
+            return;
+        }
+        AsyncWebServerResponse* response = request->beginResponse(overlayMime(file), bytes,
+            [this, path](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+                return storage->readBinaryRange(path, index, buffer, maxLen);
+            });
+        // Edits should show on the next OBS refresh.
+        response->addHeader("Cache-Control", "no-cache");
+        request->send(response);
+    });
+
     // Serve other static files from LittleFS only
     // "no-cache" means revalidate, not "do not cache". The browser keeps the
     // file and asks whether it has changed; the server answers 304 and sends
@@ -2316,20 +3449,38 @@ EEPROM:\n";
     server.onNotFound(handleNotFound);
 
     server.addHandler(&events);
+    apiEffects_ = xQueueCreate(8, sizeof(ApiEffectRequest));
+    ApiV1::begin(server, conf, timer, c5MultiPilot, eventDirector, c5Link, monitor, history, storage,
+        [this](const char* command, JsonVariantConst args) { return queueApiEffect(command, args); });
     server.addHandler(&rhEvents);
     server.addHandler(configJsonHandler);
 
     // Race history endpoints
     // Use /api/marshal/rssi (NOT under /races/*). ESPAsyncWebServer can treat
     // /races as a prefix match, so /races/rssi previously returned the race list.
-    server.on("/api/marshal/rssi", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        if (!request->hasParam("timestamp")) {
-            request->send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing timestamp\"}");
+    auto sendTrace = [this](AsyncWebServerRequest* request, uint32_t timestamp) {
+        // Fast path: an indexed race with a trace keeps it at the timestamp's
+        // sidecar path. One open gives the header, the size and the first
+        // block, where the full lookup below costs four opens of the card.
+        if (history->hasTrace(timestamp)) {
+            auto reader = std::make_shared<ReadAhead>(storage, RaceRssiRecorder::sidecarPathForTimestamp(timestamp));
+            size_t bytes = 0;
+            const uint8_t* h = reader->prime(bytes) ? reader->head() : nullptr;
+            if (h && bytes >= RACE_RSSI_HEADER_SIZE && h[0] == 'F' && h[1] == 'G' && h[2] == 'R' && h[3] == 'H' && h[4] == 2) {
+                request->send(request->beginResponse("application/octet-stream", bytes,
+                    [reader](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                        return reader->read(index, buffer, maxLen);
+                    }));
+                return;
+            }
+        }
+        RaceSession race{};
+        const auto lookup = history->getRaceByTimestamp(timestamp, race);
+        if (lookup == RaceHistory::Lookup::Unavailable) {
+            request->send(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
             return;
         }
-        uint32_t timestamp = request->getParam("timestamp")->value().toInt();
-        RaceSession race;
-        if (!history->getRaceByTimestamp(timestamp, race) || !race.rssiMeta.hasHistory) {
+        if (lookup == RaceHistory::Lookup::Missing || !race.rssiMeta.hasHistory) {
             DEBUG("[Marshal] RSSI lookup miss ts=%u hasHistory=%d\n", timestamp, race.rssiMeta.hasHistory ? 1 : 0);
             request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"No RSSI history\"}");
             return;
@@ -2349,9 +3500,10 @@ EEPROM:\n";
                 return;
             }
             // Bounded reads: a full eight-channel race never occupies device heap.
+            auto reader = std::make_shared<ReadAhead>(storage, tracePath);
             request->send(request->beginResponse("application/octet-stream", bytes,
-                [this, tracePath](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
-                    return storage->readBinaryRange(tracePath, index, buffer, maxLen);
+                [reader](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                    return reader->read(index, buffer, maxLen);
                 }));
             return;
         }
@@ -2383,15 +3535,95 @@ EEPROM:\n";
                 return stream->fill(buffer, maxLen);
             }));
         led->on(200);
+    };
+    server.on("/api/marshal/rssi", HTTP_GET, [this, sendTrace](AsyncWebServerRequest* request) {
+        if (request->hasParam("live")) {
+            RaceRssiRecorder* rec = timer ? timer->getRssiRecorder() : nullptr;
+            if (!rec || !timer->isRaceRunning()) {
+                request->send(409, "application/json", "{\"error\":\"no live race recording\"}");
+                return;
+            }
+            rec->flushActive(pdMS_TO_TICKS(1500));
+            size_t fileBytes = 0;
+            if (!storage->fileSize(RACE_RSSI_ACTIVE_PATH, fileBytes) || fileBytes < RACE_RSSI_HEADER_SIZE) {
+                request->send(404, "application/json", "{\"error\":\"no live RSSI samples yet\"}");
+                return;
+            }
+            if (rec->getChannels() == 8) {
+                uint32_t frames = (uint32_t)((fileBytes - RACE_RSSI_HEADER_SIZE) / 12u);
+                if (frames > RACE_RSSI_MAX_SAMPLES) frames = RACE_RSSI_MAX_SAMPLES;
+                const size_t totalBytes = RACE_RSSI_HEADER_SIZE + (size_t)frames * 12u;
+                const uint16_t iv = rec->getIntervalMs() ? rec->getIntervalMs() : RACE_RSSI_INTERVAL_MS;
+                const uint8_t truncFlag = rec->pendingTruncated() ? 1 : 0;
+                std::shared_ptr<std::array<uint8_t, 12>> hdr(new std::array<uint8_t, 12>{
+                    'F', 'G', 'R', 'H', 2,
+                    (uint8_t)(iv & 0xFFu), (uint8_t)((iv >> 8) & 0xFFu),
+                    (uint8_t)(frames & 0xFFu), (uint8_t)((frames >> 8) & 0xFFu),
+                    (uint8_t)((frames >> 16) & 0xFFu), (uint8_t)((frames >> 24) & 0xFFu),
+                    truncFlag
+                });
+                // The recorder keeps appending past totalBytes; everything below it is
+                // already flushed, so blocks read ahead stay valid.
+                auto reader = std::make_shared<ReadAhead>(storage, String(RACE_RSSI_ACTIVE_PATH));
+                request->send(request->beginResponse("application/octet-stream", totalBytes,
+                    [hdr, totalBytes, reader](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                        if (index >= totalBytes) return 0;
+                        size_t avail = totalBytes - index;
+                        size_t want = maxLen < avail ? maxLen : avail;
+                        size_t written = 0;
+                        if (index < 12) {
+                            size_t hTake = 12 - index;
+                            if (hTake > want) hTake = want;
+                            memcpy(buffer, hdr->data() + index, hTake);
+                            written += hTake;
+                            index += hTake;
+                            want -= hTake;
+                        }
+                        if (want > 0) {
+                            // A block can end mid-request; keep filling from the next one.
+                            while (want > 0) {
+                                const size_t got = reader->read(index, buffer + written, want);
+                                if (!got) break;
+                                written += got; index += got; want -= got;
+                            }
+                        }
+                        return written;
+                    }));
+                return;
+            }
+            request->send(404, "application/json", "{\"error\":\"live trace requires multi-channel recording\"}");
+            return;
+        }
+        if (!request->hasParam("timestamp")) {
+            request->send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing timestamp\"}");
+            return;
+        }
+        sendTrace(request, request->getParam("timestamp")->value().toInt());
+    });
+    server.on("/api/v1/traces/*", HTTP_GET, [sendTrace](AsyncWebServerRequest* request) {
+        const String timestamp = request->url().substring(sizeof("/api/v1/traces/") - 1);
+        const uint64_t value = strtoull(timestamp.c_str(), nullptr, 10);
+        if (!value || value > UINT32_MAX || strspn(timestamp.c_str(), "0123456789") != timestamp.length()) {
+            request->send(400, "application/json", "{\"error\":\"invalid timestamp\"}");
+            return;
+        }
+        sendTrace(request, value);
     });
 
-    server.on("/races", HTTP_GET, [this](AsyncWebServerRequest *request) {
+    auto sendRaceSnapshot = [this](AsyncWebServerRequest *request) {
         std::shared_ptr<char> json;
         size_t length = 0;
-        const bool paged = request->hasParam("page") || request->hasParam("before");
+        auto view = RaceHistory::SnapshotView::History;
+        if (request->url() == "/api/v1/race-results") view = RaceHistory::SnapshotView::ResultsV1;
+        else if (request->hasParam("page") || request->hasParam("before")) view = RaceHistory::SnapshotView::HistoryPage;
         uint32_t before = 0;
         if (request->hasParam("before")) {
             String value = request->getParam("before")->value();
+            if (view == RaceHistory::SnapshotView::ResultsV1 &&
+                strspn(value.c_str(), "0123456789") != value.length()) {
+                request->send(400, "application/json", "{\"error\":\"Invalid history cursor\"}");
+                return;
+            }
             char* end = nullptr;
             unsigned long long cursor = strtoull(value.c_str(), &end, 10);
             if (!value.length() || value[0] == '-' || !end || *end || cursor > UINT32_MAX) {
@@ -2400,7 +3632,7 @@ EEPROM:\n";
             }
             before = static_cast<uint32_t>(cursor);
         }
-        if (!history->tryToJsonSnapshot(json, length, before, paged)) {
+        if (!history->tryToJsonSnapshot(json, length, before, view)) {
             auto* response = request->beginResponse(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
             response->addHeader("Retry-After", "1");
             request->send(response);
@@ -2414,10 +3646,227 @@ EEPROM:\n";
                 return count;
             }));
         led->on(200);
-    }).setFilter([](AsyncWebServerRequest *request) {
+    };
+    server.on("/api/v1/race-results", HTTP_GET, sendRaceSnapshot).setFilter([](AsyncWebServerRequest *request) {
+        return request->url() == "/api/v1/race-results";
+    });
+    server.on("/races", HTTP_GET, sendRaceSnapshot).setFilter([](AsyncWebServerRequest *request) {
         // The pinned server also matches child paths. Do not intercept
         // /races/download or /races/downloadOne before their own handlers.
         return request->url() == "/races";
+    });
+
+    // Not under /api/event/: that handler also matches every path below it.
+    server.on("/api/event-templates", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use saved templates\"}");
+            return;
+        }
+        if (request->hasParam("name")) {
+            const String name = request->getParam("name")->value();
+            const String path = templatePath(name);
+            size_t bytes = 0;
+            if (!validTemplateName(name) || !storage->exists(path) || !storage->fileSize(path, bytes) || bytes == 0 || bytes > TEMPLATE_MAX_BYTES) {
+                request->send(404, "application/json", "{\"error\":\"template not found\"}");
+                return;
+            }
+            request->send(request->beginResponse("application/json", bytes,
+                [this, path](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+                    return storage->readBinaryRange(path, index, buffer, maxLen);
+                }));
+            return;
+        }
+        std::vector<String> files;
+        JsonDocument doc;
+        JsonArray list = doc["templates"].to<JsonArray>();
+        if (storage->listDir(TEMPLATE_DIR, files)) {
+            for (const String& file : files) {
+                if (!file.endsWith(".json")) continue;
+                const String name = file.substring(0, file.length() - 5);
+                if (validTemplateName(name)) list.add(name);
+            }
+        }
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+    server.on("/api/event-templates", HTTP_POST,
+        [this](AsyncWebServerRequest *request) {
+            String path;
+            const char* error = nullptr;
+            const int status = checkTemplateWrite(request, path, error);
+            if (status) {
+                JsonDocument result; result["error"] = error;
+                String out; serializeJson(result, out);
+                if (templateUploadRequest_ == request && storage->isSDAvailable()) storage->deleteFile(TEMPLATE_UPLOAD);
+                request->send(status, "application/json", out);
+            } else if (templateUploadRequest_ != request) {
+                request->send(409, "application/json", "{\"error\":\"Another template is being saved, or the limit of 50 is reached\"}");
+            } else if (!templateUploadOk_ || templateUploadBytes_ != request->contentLength() ||
+                       !storage->replaceFileSafely(TEMPLATE_UPLOAD, templateUploadPath_)) {
+                storage->deleteFile(TEMPLATE_UPLOAD);
+                request->send(500, "application/json", "{\"error\":\"Could not write the template to the SD card\"}");
+            } else {
+                request->send(200, "application/json", "{\"status\":\"OK\"}");
+            }
+            if (templateUploadRequest_ == request) templateUploadRequest_ = nullptr;
+        },
+        nullptr,
+        [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0) {
+                String path;
+                const char* error = nullptr;
+                if (templateUploadRequest_ || checkTemplateWrite(request, path, error)) return;
+                storage->mkdir(TEMPLATE_DIR);
+                if (!storage->exists(path)) {
+                    std::vector<String> files;
+                    size_t count = 0;
+                    if (storage->listDir(TEMPLATE_DIR, files))
+                        for (const String& file : files) if (file.endsWith(".json")) ++count;
+                    if (count >= TEMPLATE_MAX_COUNT) return;
+                }
+                templateUploadRequest_ = request;
+                templateUploadPath_ = path;
+                templateUploadBytes_ = 0;
+                // A template is a JSON object; anything else is not stored.
+                templateUploadOk_ = len > 0 && data[0] == '{' && storage->writeBinaryFile(TEMPLATE_UPLOAD, nullptr, 0);
+                request->onDisconnect([this, request]() {
+                    if (templateUploadRequest_ == request) templateUploadRequest_ = nullptr;
+                });
+            }
+            if (templateUploadRequest_ != request) return;
+            if (index != templateUploadBytes_ || templateUploadBytes_ + len > TEMPLATE_MAX_BYTES) templateUploadOk_ = false;
+            if (templateUploadOk_) templateUploadOk_ = storage->appendBinaryFile(TEMPLATE_UPLOAD, data, len);
+            templateUploadBytes_ += len;
+        });
+
+    server.on("/api/event-templates", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        if (!validTemplateName(name)) {
+            request->send(400, "application/json", "{\"error\":\"invalid template name\"}");
+        } else if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use saved templates\"}");
+        } else if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before deleting templates\"}");
+        } else if (!storage->exists(templatePath(name))) {
+            request->send(404, "application/json", "{\"error\":\"template not found\"}");
+        } else if (!storage->deleteFile(templatePath(name))) {
+            request->send(500, "application/json", "{\"error\":\"Could not delete the template\"}");
+        } else {
+            request->send(200, "application/json", "{\"status\":\"OK\"}");
+        }
+    });
+
+    server.on("/api/sponsors", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        const bool sd = storage->isSDAvailable();
+        doc["sd"] = sd;
+        doc["maxBytes"] = SPONSOR_MAX_BYTES;
+        doc["maxCount"] = SPONSOR_MAX_COUNT;
+        JsonArray list = doc["sponsors"].to<JsonArray>();
+        std::vector<String> files;
+        if (sd && storage->listDir(SPONSOR_DIR, files)) {
+            for (const String& file : files) {
+                if (!file.endsWith(".png")) continue;
+                const String name = file.substring(0, file.length() - 4);
+                size_t bytes = 0;
+                if (!validTemplateName(name) || !storage->fileSize(sponsorPath(name), bytes)) continue;
+                JsonObject item = list.add<JsonObject>();
+                item["name"] = name;
+                item["bytes"] = bytes;
+            }
+        }
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+    // A separate path: "/api/sponsors" would also claim "/api/sponsors/...".
+    server.on("/api/sponsor-image", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        const String path = sponsorPath(name);
+        size_t bytes = 0;
+        if (!validTemplateName(name) || !storage->isSDAvailable() || !storage->exists(path) ||
+            !storage->fileSize(path, bytes) || bytes == 0 || bytes > SPONSOR_MAX_BYTES) {
+            request->send(404, "application/json", "{\"error\":\"logo not found\"}");
+            return;
+        }
+        AsyncWebServerResponse* response = request->beginResponse("image/png", bytes,
+            [this, path](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+                return storage->readBinaryRange(path, index, buffer, maxLen);
+            });
+        // The overlay asks with ?v=<size>, so a replaced logo gets a new URL.
+        response->addHeader("Cache-Control", "max-age=86400");
+        request->send(response);
+    });
+
+    server.on("/api/sponsors", HTTP_POST,
+        [this](AsyncWebServerRequest *request) {
+            String path;
+            const char* error = nullptr;
+            const int status = checkSponsorWrite(request, path, error);
+            if (status) {
+                JsonDocument result; result["error"] = error;
+                String out; serializeJson(result, out);
+                if (sponsorUploadRequest_ == request && storage->isSDAvailable()) storage->deleteFile(SPONSOR_UPLOAD);
+                request->send(status, "application/json", out);
+            } else if (sponsorUploadRequest_ != request) {
+                request->send(409, "application/json", "{\"error\":\"Another logo is being saved, the limit of 12 is reached, or the file is not a PNG\"}");
+            } else if (!sponsorUploadOk_ || sponsorUploadBytes_ != request->contentLength() ||
+                       !storage->replaceFileSafely(SPONSOR_UPLOAD, sponsorUploadPath_)) {
+                storage->deleteFile(SPONSOR_UPLOAD);
+                request->send(500, "application/json", "{\"error\":\"Could not write the logo to the SD card\"}");
+            } else {
+                request->send(200, "application/json", "{\"status\":\"OK\"}");
+            }
+            if (sponsorUploadRequest_ == request) sponsorUploadRequest_ = nullptr;
+        },
+        nullptr,
+        [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0) {
+                String path;
+                const char* error = nullptr;
+                // PNG files start with this signature; anything else is refused.
+                static const uint8_t png[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+                if (sponsorUploadRequest_ || checkSponsorWrite(request, path, error) || len < 8 || memcmp(data, png, 8) != 0) return;
+                storage->mkdir(SPONSOR_DIR);
+                if (!storage->exists(path)) {
+                    std::vector<String> files;
+                    size_t count = 0;
+                    if (storage->listDir(SPONSOR_DIR, files))
+                        for (const String& file : files) if (file.endsWith(".png")) ++count;
+                    if (count >= SPONSOR_MAX_COUNT) return;
+                }
+                sponsorUploadRequest_ = request;
+                sponsorUploadPath_ = path;
+                sponsorUploadBytes_ = 0;
+                sponsorUploadOk_ = storage->writeBinaryFile(SPONSOR_UPLOAD, nullptr, 0);
+                request->onDisconnect([this, request]() {
+                    if (sponsorUploadRequest_ == request) sponsorUploadRequest_ = nullptr;
+                });
+            }
+            if (sponsorUploadRequest_ != request) return;
+            if (index != sponsorUploadBytes_ || sponsorUploadBytes_ + len > SPONSOR_MAX_BYTES) sponsorUploadOk_ = false;
+            if (sponsorUploadOk_) sponsorUploadOk_ = storage->appendBinaryFile(SPONSOR_UPLOAD, data, len);
+            sponsorUploadBytes_ += len;
+        });
+
+    server.on("/api/sponsors", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        if (!validTemplateName(name)) {
+            request->send(400, "application/json", "{\"error\":\"invalid logo name\"}");
+        } else if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use sponsor logos\"}");
+        } else if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before changing sponsor logos\"}");
+        } else if (!storage->exists(sponsorPath(name))) {
+            request->send(404, "application/json", "{\"error\":\"logo not found\"}");
+        } else if (!storage->deleteFile(sponsorPath(name))) {
+            request->send(500, "application/json", "{\"error\":\"Could not delete the logo\"}");
+        } else {
+            request->send(200, "application/json", "{\"status\":\"OK\"}");
+        }
     });
 
     // Editor uploads and gate-owned result/progression commits share a lease.
@@ -2486,14 +3935,21 @@ EEPROM:\n";
         });
 
     server.on("/races/download", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        String json;
-        if (!history->tryToJsonString(json)) {
+        std::shared_ptr<char> json;
+        size_t length = 0;
+        if (!history->tryToJsonSnapshot(json, length)) {
             auto* response = request->beginResponse(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
             response->addHeader("Retry-After", "1");
             request->send(response);
             return;
         }
-        AsyncWebServerResponse *response = request->beginResponse(200, "application/octet-stream", json);
+        auto* response = request->beginChunkedResponse("application/octet-stream",
+            [json, length](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                if (index >= length) return 0;
+                const size_t bytes = std::min(maxLen, length - index);
+                memcpy(buffer, json.get() + index, bytes);
+                return bytes;
+            });
         response->addHeader("Content-Disposition", "attachment; filename=\"races.json\"");
         response->addHeader("Content-Type", "application/json");
         request->send(response);
@@ -2540,6 +3996,8 @@ EEPROM:\n";
         // Sync mode
         race.syncMode = jsonObj["syncMode"] | 0;
         race.minLapMs = conf->getMinLapMs();
+        race.heatMs = jsonObj["heatMs"] | 0u;
+        race.graceMs = race.heatMs ? (jsonObj["graceMs"] | 0u) : 0u;
         
         JsonArray lapsArray = jsonObj["lapTimes"];
         for (uint32_t lap : lapsArray) {
@@ -2565,6 +4023,7 @@ EEPROM:\n";
                 for (uint32_t lap : pilotLaps) {
                     pilot.lapTimes.push_back(lap);
                 }
+                readDiscardedPasses(pilotObj, pilot);
                 race.pilots.push_back(pilot);
             }
             DEBUG("Parsed %d pilots\n", race.pilots.size());
@@ -2626,7 +4085,7 @@ EEPROM:\n";
         if (!!jsonObj["timestamp"].isNull() || !!jsonObj["lapTimes"].isNull()) {
             if (jsonObj["timestamp"].is<uint32_t>() && jsonObj["pilots"].is<JsonArray>()) {
                 JsonArray entries = jsonObj["pilots"];
-                std::vector<std::vector<uint32_t>> edited;
+                std::vector<std::vector<uint32_t>> edited, discarded;
                 bool valid = entries.size() > 0 && entries.size() <= MAX_PILOTS;
                 for (JsonObject p : entries) {
                     if (!p["lapTimes"].is<JsonArray>()) { valid = false; break; }
@@ -2637,8 +4096,16 @@ EEPROM:\n";
                         if (!t.is<uint32_t>() || t.as<uint32_t>() == 0) { valid = false; break; }
                         edited.back().push_back(t.as<uint32_t>());
                     }
+                    // Discarded passes (ms from the start) stay with the race.
+                    discarded.emplace_back();
+                    JsonArray passes = p["discardedPasses"];
+                    if (passes.size() > MAX_DISCARDED_PASSES) { valid = false; break; }
+                    for (JsonVariant t : passes) {
+                        if (!t.is<uint32_t>() || t.as<uint32_t>() == 0) { valid = false; break; }
+                        discarded.back().push_back(t.as<uint32_t>());
+                    }
                 }
-                bool ok = valid && history->updatePilotLaps(jsonObj["timestamp"], edited);
+                bool ok = valid && history->updatePilotLaps(jsonObj["timestamp"], edited, &discarded);
                 request->send(ok ? 200 : 400, "application/json", ok ? "{\"status\":\"OK\"}" : "{\"status\":\"ERROR\"}");
                 return;
             }
@@ -2665,7 +4132,12 @@ EEPROM:\n";
             
             // Find the race
             RaceSession race;
-            if (history->getRaceByTimestamp(timestamp, race)) {
+            const auto lookup = history->getRaceByTimestamp(timestamp, race);
+            if (lookup == RaceHistory::Lookup::Unavailable) {
+                request->send(503, "application/json", "{\"error\":\"Race history is busy; retry shortly\"}");
+                return;
+            }
+            if (lookup == RaceHistory::Lookup::Found) {
                     // Create JSON for single race
                     JsonDocument doc(&webJsonAllocator);  // Increased for multi-pilot
                     JsonArray racesArray = doc["races"].to<JsonArray>();
@@ -2685,6 +4157,10 @@ EEPROM:\n";
                     raceObj["notes"] = race.notes;
                     raceObj["syncMode"] = race.syncMode;
                     raceObj["minLapMs"] = race.minLapMs;
+                    if (race.heatMs) {
+                        raceObj["heatMs"] = race.heatMs;
+                        raceObj["graceMs"] = race.graceMs;
+                    }
                     JsonArray lapsArray = raceObj["lapTimes"].to<JsonArray>();
                     for (uint32_t lap : race.lapTimes) {
                         lapsArray.add(lap);
@@ -2708,6 +4184,7 @@ EEPROM:\n";
                             for (uint32_t lap : pilot.lapTimes) {
                                 pilotLaps.add(lap);
                             }
+                            writeDiscardedPasses(pilotObj, pilot);
                         }
                     }
                     
@@ -2995,10 +4472,15 @@ EEPROM:\n";
     
     // Reboot endpoint
     server.on("/reboot", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "text/plain", "Stop the race first");
+            return;
+        }
         request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Rebooting...\"}");
         led->on(200);
-        // Restart immediately without delay to avoid blocking async_tcp task
-        ESP.restart();
+        // Use the deferred path so pending settings are saved first and the
+        // response reaches the browser before the restart.
+        _rebootRequestedMs = millis();
     });
 
     // SD card initialization endpoint
@@ -3018,8 +4500,9 @@ EEPROM:\n";
         response += "Storage Type: " + storage->getStorageType() + "\n";
         
         if (storage->isSDAvailable()) {
+            Storage::SdGuard sdGuard(pdMS_TO_TICKS(2000));
             response += "\nRoot directories:\n";
-            File root = SD.open("/");
+            File root = sdGuard.locked ? SD.open("/") : File();
             if (root) {
                 File entry = root.openNextFile();
                 while (entry) {
@@ -3221,6 +4704,21 @@ EEPROM:\n";
         led->on(200);
     });
 
+    server.on("/led/count", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (request->hasParam("count", true)) {
+            int raw = request->getParam("count", true)->value().toInt();
+            uint8_t count = (raw < 1) ? 1 : (raw > MAX_RGB_LEDS ? MAX_RGB_LEDS : (uint8_t)raw);
+            conf->setLedCount(count);
+            if (g_rgbLed) {
+                g_rgbLed->setLedCount(count);
+            }
+            request->send(200, "application/json", "{\"status\": \"OK\"}");
+        } else {
+            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing count\"}");
+        }
+        led->on(200);
+    });
+
     server.on("/led/fadecolor", HTTP_POST, [this](AsyncWebServerRequest *request) {
         if (request->hasParam("color", true)) {
             String colorStr = request->getParam("color", true)->value();
@@ -3320,11 +4818,123 @@ EEPROM:\n";
         led->on(200);
     });
 
+    server.on("/api/storage/sd-setup", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+#ifdef HAS_SD_CARD_SUPPORT
+        doc["supported"] = true;
+#else
+        doc["supported"] = false;
+#endif
+        doc["mounted"] = storage->isSDAvailable();
+        doc["state"] = sdSetup_.status();
+        doc["progress"] = sdSetup_.progress();
+        if (const char* error = sdSetup_.error()) doc["error"] = error;
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+#ifdef HAS_SD_CARD_SUPPORT
+    auto sdSetupBlocked = [this]() {
+        const auto mount = sdRetry_.load();
+        return networkLocked() || mount == SdRetry::Mounting || mount == SdRetry::Queued ||
+               Update.isRunning() || (c5Link && c5Link->updating());
+    };
+    server.on("/api/storage/sd-setup", HTTP_POST,
+        [this, localSettingsOriginAllowed, sdSetupBlocked](AsyncWebServerRequest *request) {
+            int status = 0;
+            const char* error = nullptr;
+            if (!localSettingsOriginAllowed(request)) {
+                status = 403; error = "Open SD setup on the gate itself.";
+            } else if (!request->contentType().equalsIgnoreCase("application/octet-stream")) {
+                status = 415; error = "Upload the SD archive as binary data.";
+            } else if (request->contentLength() != SdSetup::ArchiveSize) {
+                status = 400; error = "Unexpected SD archive size.";
+            } else if (!storage->isSDAvailable()) {
+                status = 503; error = "Mount a FAT32 SD card first.";
+            } else if (sdSetupBlocked() || (sdSetup_.active() && sdSetupUpload_ != request)) {
+                status = 409; error = "Stop the race or wait for the current operation to finish.";
+            } else if (sdSetupUpload_ != request || !sdSetup_.finishUpload()) {
+                status = 503; error = sdSetup_.error();
+            }
+            if (sdSetupUpload_ == request) {
+                if (status) sdSetup_.cancelUpload(error);
+                sdSetupUpload_ = nullptr;
+            }
+            if (status) {
+                JsonDocument doc;
+                doc["error"] = error ? error : "Could not start SD card setup.";
+                String out;
+                serializeJson(doc, out);
+                request->send(status, "application/json", out);
+            } else {
+                request->send(202, "application/json", "{\"state\":\"installing\"}");
+            }
+        }, nullptr,
+        [this, localSettingsOriginAllowed, sdSetupBlocked](AsyncWebServerRequest *request,
+            uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0 && !sdSetupUpload_ && localSettingsOriginAllowed(request) &&
+                request->contentType().equalsIgnoreCase("application/octet-stream") &&
+                total == SdSetup::ArchiveSize && storage->isSDAvailable() &&
+                !sdSetupBlocked() && sdSetup_.beginUpload(*storage)) {
+                sdSetupUpload_ = request;
+                request->onDisconnect([this, request]() {
+                    if (sdSetupUpload_ == request) {
+                        const char* reason = sdSetup_.error();
+                        sdSetup_.cancelUpload(reason ? reason : "The browser disconnected during upload.");
+                        sdSetupUpload_ = nullptr;
+                    }
+                });
+            }
+            if (sdSetupUpload_ == request) sdSetup_.writeUpload(data, len, index);
+        });
+#else
+    server.on("/api/storage/sd-setup", HTTP_POST, [](AsyncWebServerRequest *request) {
+        request->send(501, "application/json", "{\"error\":\"This board does not support an SD card.\"}");
+    });
+#endif
+
+    server.on("/api/storage/sd-retry", HTTP_POST, [this](AsyncWebServerRequest *request) {
+#ifdef HAS_SD_CARD_SUPPORT
+        if (sdSetup_.active() || timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running) ||
+            (c5Link && c5Link->updating())) {
+            request->send(409, "application/json", "{\"state\":\"busy\"}");
+            return;
+        }
+        auto state = sdRetry_.load();
+        do {
+            if (state == SdRetry::Queued || state == SdRetry::Mounting) break;
+            if (storage->isSDAvailable()) {
+                request->send(200, "application/json", "{\"state\":\"mounted\"}");
+                return;
+            }
+        } while (!sdRetry_.compare_exchange_weak(state, SdRetry::Queued));
+        request->send(202, "application/json", "{\"state\":\"pending\"}");
+#else
+        request->send(501, "application/json", "{\"state\":\"unsupported\"}");
+#endif
+    });
+    server.on("/api/storage/sd-retry", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        const auto state = sdRetry_.load();
+        const char* status = "idle";
+        if (state == SdRetry::Queued || state == SdRetry::Mounting) status = "pending";
+        else if (state == SdRetry::Mounted || storage->isSDAvailable()) status = "mounted";
+        else if (state == SdRetry::Failed) status = "failed";
+        else if (state == SdRetry::Busy) status = "busy";
+        request->send(200, "application/json", String("{\"state\":\"") + status + "\"}");
+    });
+
     // Self-test endpoint. All tests are called unconditionally; each one
     // reports PASS / FAIL / SKIP based on RUNTIME capability detection so
     // adding a new board variant never silently causes tests to disappear
     // or falsely fail.
     server.on("/api/selftest", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        // Storage, SD and receiver checks write to shared media and retune
+        // hardware. Run them between heats only.
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before running diagnostics\"}");
+            return;
+        }
 #ifdef HAS_RGB_LED
         RgbLed* rgbForTest = g_rgbLed;
 #else
@@ -3332,6 +4942,22 @@ EEPROM:\n";
 #endif
         std::vector<TestResult> tests;
         tests.push_back(selftest->testRX5808(conf->getReceiverRadio() == 2 ? nullptr : rx));
+        C5Link::Identity c5Identity;
+        const bool usesC5 = conf->getReceiverRadio() == 2;
+        if (usesC5) {
+            TestResult c5Test;
+            c5Test.name = "C5 identity";
+            if (c5Link && !c5Link->updating()) c5Identity = c5Link->identity(millis());
+            if (!c5Identity.version[0] || !c5Identity.board[0]) {
+                c5Test.details = "C5 firmware status unavailable";
+            } else if (!c5Identity.serial[0]) {
+                c5Test.details = String("C5 serial unavailable (firmware ") + c5Identity.version + ")";
+            } else {
+                c5Test.status = TestStatus::Pass;
+                c5Test.details = String(c5Identity.serial) + " | " + c5Identity.version + " | " + c5Identity.board;
+            }
+            tests.push_back(c5Test);
+        }
         tests.push_back(selftest->testLapTimer(timer));
         tests.push_back(selftest->testAudio(buz));
         tests.push_back(selftest->testConfig(conf));
@@ -3372,12 +4998,19 @@ EEPROM:\n";
             if (i > 0) json += ",";
             json += "{\"name\":\""    + jsonEscape(t.name)    + "\"";
             json += ",\"status\":\""  + String(t.statusString()) + "\"";
-            json += ",\"passed\":"    + String(t.passed() ? "true" : "false");
+            json += ",\"passed\":"    + String(t.skipped() ? "null" : (t.passed() ? "true" : "false"));
+            json += ",\"skipped\":"   + String(t.skipped() ? "true" : "false");
             json += ",\"details\":\"" + jsonEscape(t.details) + "\"";
             json += ",\"duration\":"  + String(t.duration_ms);
             json += "}";
         }
-        json += "]}";
+        json += "]";
+        if (usesC5) {
+            json += ",\"c5\":{\"serial\":\"" + jsonEscape(String(c5Identity.serial)) + "\"";
+            json += ",\"firmware\":\"" + jsonEscape(String(c5Identity.version)) + "\"";
+            json += ",\"board\":\"" + jsonEscape(String(c5Identity.board)) + "\"}";
+        }
+        json += "}";
 
         request->send(200, "application/json", json);
         led->on(200);
@@ -3385,6 +5018,10 @@ EEPROM:\n";
 
     // SPI mod test endpoint
     server.on("/api/spitest", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before running diagnostics\"}");
+            return;
+        }
         if (conf->getReceiverRadio() == 2) {
             request->send(409, "application/json", "{\"error\":\"RX5808 is disabled in C5 mode\"}");
             return;
@@ -3445,160 +5082,229 @@ EEPROM:\n";
     });
 
     // Webhook management endpoints
-    server.on("/webhooks", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        String json = "{\"enabled\":" + String(webhooks ? (webhooks->isEnabled() ? "true" : "false") : "false") + ",\"webhooks\":[";
+    // ---- Gate LED controllers (webhooks) ----
+    // Race events go to each controller that chose them (WEBHOOK_EV_*), while
+    // "Light gates on race events" (webhooksEnabled + gateLEDsEnabled) is on.
+    // Flash, Off and effects are manual and work either way. Everything is
+    // queued for the main loop, so a missing controller never stalls a request.
+    auto webhookNetworkJson = [this](JsonObject net) {
+        const wifi_mode_t mode = WiFi.getMode();
+        const bool ap = mode & WIFI_MODE_AP;
+        const bool sta = (mode & WIFI_MODE_STA) && WiFi.status() == WL_CONNECTED;
+        net["hotspot"] = ap;
+        if (ap) {
+            net["hotspotSsid"] = WiFi.softAPSSID();
+            net["hotspotIp"] = WiFi.softAPIP().toString();
+            net["hotspotClients"] = WiFi.softAPgetStationNum();
+        }
+        net["wifi"] = sta;
+        if (sta) {
+            net["wifiSsid"] = WiFi.SSID();
+            net["wifiIp"] = WiFi.localIP().toString();
+        }
+#ifdef FPVGATE_ETH_W5500
+        net["ethernet"] = ethnet_has_ip();
+#endif
+        net["ready"] = WebhookManager::networkReady();
+    };
+    auto raceBusy = [this]() {
+        return timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running);
+    };
+    auto parseEvents = [](AsyncWebServerRequest* request) -> int16_t {
+        if (!request->hasParam("events", true)) return -1;
+        return (int16_t)(request->getParam("events", true)->value().toInt() & WEBHOOK_EV_ALL);
+    };
+    auto validIp = [](const String& ip) {
+        IPAddress a;
+        return ip.length() >= 7 && ip.length() <= 15 && a.fromString(ip) && a != IPAddress(0, 0, 0, 0);
+    };
+    auto sendStatus = [](AsyncWebServerRequest* request, int code, const char* status, const char* message) {
+        JsonDocument doc;
+        doc["status"] = status;
+        doc["message"] = message;
+        String out;
+        serializeJson(doc, out);
+        request->send(code, "application/json", out);
+    };
+
+    server.on("/webhooks", HTTP_GET, [this, webhookNetworkJson](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        doc["enabled"] = conf->getWebhooksEnabled() == 1 && conf->getGateLEDsEnabled() == 1;
+        JsonArray ips = doc["webhooks"].to<JsonArray>();  // kept for older pages and tools
+        JsonArray list = doc["devices"].to<JsonArray>();
+        const uint32_t now = millis();
         if (webhooks) {
-            uint8_t count = webhooks->getWebhookCount();
-            for (uint8_t i = 0; i < count; i++) {
-                if (i > 0) json += ",";
-                json += "\"" + String(webhooks->getWebhookIP(i)) + "\"";
+            for (uint8_t i = 0; i < webhooks->getWebhookCount(); i++) {
+                WebhookDevice device;
+                if (!webhooks->getDevice(i, device)) continue;
+                ips.add(String(device.ip));
+                JsonObject o = list.add<JsonObject>();
+                o["ip"] = String(device.ip);
+                o["name"] = String(device.name);
+                o["events"] = device.events;
+                const char* state = "unknown";
+                if (WebhookManager::isBackedOff(device, now)) state = "backoff";
+                else if (device.lastOkMs && (!device.lastFailMs || (int32_t)(device.lastOkMs - device.lastFailMs) > 0)) state = "ok";
+                else if (device.lastFailMs) state = "fail";
+                o["state"] = state;
+                if (device.lastOkMs) o["okAgoMs"] = now - device.lastOkMs;
+                if (device.lastFailMs) o["failAgoMs"] = now - device.lastFailMs;
+                o["lastCode"] = device.lastCode;
             }
         }
-        json += "]}";
-        request->send(200, "application/json", json);
+        webhookNetworkJson(doc["network"].to<JsonObject>());
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
         led->on(200);
     });
 
-    server.on("/webhooks/add", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (request->hasParam("ip", true)) {
-            String ip = request->getParam("ip", true)->value();
-            if (webhooks && webhooks->addWebhook(ip.c_str())) {
-                conf->addWebhookIP(ip.c_str());
-                request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Webhook added\"}");
-            } else {
-                request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Failed to add webhook\"}");
-            }
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing ip\"}");
-        }
+    server.on("/webhooks/add", HTTP_POST, [this, parseEvents, validIp, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("ip", true)) return sendStatus(request, 400, "ERROR", "Missing ip");
+        const String ip = request->getParam("ip", true)->value();
+        if (!validIp(ip)) return sendStatus(request, 400, "ERROR", "Enter an IP address like 192.168.4.12");
+        const String name = request->hasParam("name", true) ? request->getParam("name", true)->value() : String();
+        const int16_t ev = parseEvents(request);
+        const uint8_t events = ev < 0 ? WEBHOOK_EV_ALL : (uint8_t)ev;
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        if (webhooks->indexOf(ip.c_str()) >= 0) return sendStatus(request, 409, "ERROR", "That controller is already in the list");
+        if (webhooks->getWebhookCount() >= MAX_WEBHOOKS) return sendStatus(request, 409, "ERROR", "The list is full (10 controllers)");
+        if (!webhooks->addWebhook(ip.c_str(), name.c_str(), events)) return sendStatus(request, 400, "ERROR", "Failed to add controller");
+        conf->addWebhookIP(ip.c_str(), name.c_str(), events);
+        sendStatus(request, 200, "OK", "Controller added");
         led->on(200);
     });
 
-    server.on("/webhooks/remove", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (request->hasParam("ip", true)) {
-            String ip = request->getParam("ip", true)->value();
-            if (webhooks && webhooks->removeWebhook(ip.c_str())) {
-                conf->removeWebhookIP(ip.c_str());
-                request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Webhook removed\"}");
-            } else {
-                request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhook not found\"}");
-            }
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing ip\"}");
+    server.on("/webhooks/update", HTTP_POST, [this, parseEvents, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("ip", true)) return sendStatus(request, 400, "ERROR", "Missing ip");
+        const String ip = request->getParam("ip", true)->value();
+        const bool hasName = request->hasParam("name", true);
+        const String name = hasName ? request->getParam("name", true)->value() : String();
+        const int16_t ev = parseEvents(request);
+        if (!webhooks || !webhooks->setDeviceMeta(ip.c_str(), hasName ? name.c_str() : nullptr, ev)) {
+            return sendStatus(request, 404, "ERROR", "Controller not found");
         }
+        conf->setWebhookMeta(ip.c_str(), hasName ? name.c_str() : nullptr, ev);
+        sendStatus(request, 200, "OK", "Controller updated");
         led->on(200);
     });
 
-    server.on("/webhooks/clear", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (webhooks) {
-            webhooks->clearWebhooks();
-            conf->clearWebhookIPs();
-            request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"All webhooks cleared\"}");
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-        }
+    server.on("/webhooks/remove", HTTP_POST, [this, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("ip", true)) return sendStatus(request, 400, "ERROR", "Missing ip");
+        const String ip = request->getParam("ip", true)->value();
+        if (!webhooks || !webhooks->removeWebhook(ip.c_str())) return sendStatus(request, 404, "ERROR", "Controller not found");
+        conf->removeWebhookIP(ip.c_str());
+        sendStatus(request, 200, "OK", "Controller removed");
         led->on(200);
     });
 
-    server.on("/webhooks/enable", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (request->hasParam("enabled", true)) {
-            bool enabled = request->getParam("enabled", true)->value() == "1";
-            if (webhooks) {
-                webhooks->setEnabled(enabled);
-                conf->setWebhooksEnabled(enabled ? 1 : 0);
-                request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Webhooks " + String(enabled ? "enabled" : "disabled") + "\"}");
-            } else {
-                request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-            }
-        } else {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing enabled\"}");
-        }
+    server.on("/webhooks/clear", HTTP_POST, [this, sendStatus](AsyncWebServerRequest *request) {
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        webhooks->clearWebhooks();
+        conf->clearWebhookIPs();
+        sendStatus(request, 200, "OK", "All controllers removed");
         led->on(200);
     });
 
-    // Proxy endpoint: forward JSON to individual or all gate LED controllers
-    AsyncCallbackJsonWebHandler *webhookSendHandler = new AsyncCallbackJsonWebHandler("/webhooks/send", [this](AsyncWebServerRequest *request, JsonVariant &json) {
-        if (!webhooks) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-            return;
-        }
-        
+    // The one switch in the UI: "Light gates on race events". Older firmware
+    // needed both Enable Webhooks and Enable Gate LEDs; this sets both.
+    server.on("/webhooks/enable", HTTP_POST, [this, sendStatus](AsyncWebServerRequest *request) {
+        if (!request->hasParam("enabled", true)) return sendStatus(request, 400, "ERROR", "Missing enabled");
+        const bool enabled = request->getParam("enabled", true)->value() == "1";
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        webhooks->setEnabled(enabled);
+        conf->setWebhooksEnabled(enabled ? 1 : 0);
+        conf->setGateLEDsEnabled(enabled ? 1 : 0);
+        sendStatus(request, 200, "OK", enabled ? "Race events on" : "Race events off");
+        led->on(200);
+    });
+
+    // Effect for one controller or all ({"ip":"all"|ip,"effect","color":[r,g,b],"brightness","speed"}),
+    // sent to the controller's /webhook endpoint from the main loop.
+    AsyncCallbackJsonWebHandler *webhookSendHandler = new AsyncCallbackJsonWebHandler("/webhooks/send", [this, sendStatus](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
         JsonObject jsonObj = json.as<JsonObject>();
         String targetIP = jsonObj["ip"] | "all";
-        
-        // Build the payload to forward (everything except the "ip" field)
         JsonDocument fwdDoc;
         if (!jsonObj["effect"].isNull()) fwdDoc["effect"] = jsonObj["effect"];
         if (!jsonObj["brightness"].isNull()) fwdDoc["brightness"] = jsonObj["brightness"];
         if (!jsonObj["speed"].isNull()) fwdDoc["speed"] = jsonObj["speed"];
         if (!jsonObj["color"].isNull()) {
-            JsonArray srcColor = jsonObj["color"];
             JsonArray dstColor = fwdDoc["color"].to<JsonArray>();
-            for (JsonVariant v : srcColor) dstColor.add(v);
+            for (JsonVariant v : jsonObj["color"].as<JsonArray>()) dstColor.add(v);
         }
-        
         String payload;
         serializeJson(fwdDoc, payload);
-        
-        uint8_t sent = 0;
-        uint8_t failed = 0;
-        
-        if (targetIP == "all") {
-            uint8_t count = webhooks->getWebhookCount();
-            for (uint8_t i = 0; i < count; i++) {
-                if (webhooks->sendDirectJSON(webhooks->getWebhookIP(i), payload.c_str())) {
-                    sent++;
-                } else {
-                    failed++;
-                }
-            }
-        } else {
-            if (webhooks->sendDirectJSON(targetIP.c_str(), payload.c_str())) {
-                sent = 1;
-            } else {
-                failed = 1;
-            }
-        }
-        
-        char buf[128];
-        snprintf(buf, sizeof(buf), "{\"status\": \"OK\", \"sent\": %d, \"failed\": %d}", sent, failed);
-        request->send(200, "application/json", buf);
+        if (!WebhookManager::networkReady()) return sendStatus(request, 409, "ERROR", "No network can reach the controllers");
+        const uint8_t queued = webhooks->queueJSON(targetIP.c_str(), payload.c_str());
+        if (!queued) return sendStatus(request, 404, "ERROR", "No matching controller");
+        char buf[64];
+        snprintf(buf, sizeof(buf), "{\"status\":\"OK\",\"queued\":%u}", queued);
+        request->send(202, "application/json", buf);
         led->on(200);
     });
     server.addHandler(webhookSendHandler);
 
-    // Manual webhook triggers (for testing)
-    server.on("/webhooks/trigger/flash", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        if (!webhooks) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks not initialized\"}");
-            return;
-        }
-        
-        if (!webhooks->isEnabled()) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Webhooks are disabled\"}");
-            return;
-        }
-        
-        uint8_t hookCount = webhooks->getWebhookCount();
-        if (hookCount == 0) {
-            request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"No webhooks configured\"}");
-            return;
-        }
-        
-        DEBUG("Triggering flash webhook to %d endpoints\n", hookCount);
-        
-        // Send response before triggering webhooks to avoid blocking
-        request->send(200, "application/json", "{\"status\": \"OK\", \"message\": \"Flash triggered\"}");
+    // Manual test flash / off for one controller (?ip=) or all of them.
+    auto manualTrigger = [this, sendStatus](AsyncWebServerRequest *request, bool flash) {
+        if (!webhooks) return sendStatus(request, 400, "ERROR", "Webhooks not initialized");
+        if (webhooks->getWebhookCount() == 0) return sendStatus(request, 400, "ERROR", "No controllers added");
+        if (!WebhookManager::networkReady()) return sendStatus(request, 409, "ERROR", "No network can reach the controllers");
+        String ip = "all";
+        if (request->hasParam("ip", true)) ip = request->getParam("ip", true)->value();
+        else if (request->hasParam("ip")) ip = request->getParam("ip")->value();
+        const uint8_t queued = flash ? webhooks->triggerFlash(ip.c_str()) : webhooks->triggerOff(ip.c_str());
+        if (!queued) return sendStatus(request, 404, "ERROR", "No matching controller");
+        char buf[64];
+        snprintf(buf, sizeof(buf), "{\"status\":\"OK\",\"message\":\"Sent\",\"queued\":%u}", queued);
+        request->send(200, "application/json", buf);
         led->on(200);
-        
-        // Trigger webhooks after response sent
-        webhooks->triggerFlash();
+    };
+    server.on("/webhooks/trigger/flash", HTTP_POST, [manualTrigger](AsyncWebServerRequest *request) { manualTrigger(request, true); });
+    server.on("/webhooks/trigger/off", HTTP_POST, [manualTrigger](AsyncWebServerRequest *request) { manualTrigger(request, false); });
+
+    // Find devices: hotspot clients and mDNS advertisers. Never during a race.
+    server.on("/api/network/devices/scan", HTTP_POST, [raceBusy, sendStatus](AsyncWebServerRequest *request) {
+        if (raceBusy()) return sendStatus(request, 409, "ERROR", "Searching is paused while a race runs");
+        if (DeviceFinder::state() == FINDER_SCANNING) return sendStatus(request, 202, "OK", "Already searching");
+        if (!DeviceFinder::start()) return sendStatus(request, 503, "ERROR", "Could not start the search");
+        sendStatus(request, 202, "OK", "Searching");
+    });
+
+    server.on("/api/network/devices", HTTP_GET, [this, webhookNetworkJson](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        const FinderState st = DeviceFinder::state();
+        doc["state"] = st == FINDER_SCANNING ? "scanning" : (st == FINDER_DONE ? "done" : "idle");
+        if (st == FINDER_DONE) doc["ageMs"] = millis() - DeviceFinder::finishedAtMs();
+        JsonArray list = doc["devices"].to<JsonArray>();
+        for (uint8_t i = 0; i < DeviceFinder::count(); i++) {
+            const FoundDevice* d = DeviceFinder::at(i);
+            if (!d) continue;
+            JsonObject o = list.add<JsonObject>();
+            o["ip"] = d->ip;
+            if (d->mac[0]) o["mac"] = d->mac;
+            if (d->name[0]) o["name"] = d->name;
+            if (d->service[0]) o["service"] = d->service;
+            o["hotspot"] = (d->sources & FINDER_FROM_HOTSPOT) != 0;
+            o["mdns"] = (d->sources & FINDER_FROM_MDNS) != 0;
+            if (d->web >= 0) o["web"] = d->web == 1;
+            o["added"] = webhooks && webhooks->indexOf(d->ip) >= 0;
+        }
+        webhookNetworkJson(doc["network"].to<JsonObject>());
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
     });
 
     // Rebooting automatically after each upload would restart the device
     // between the filesystem and the firmware, leaving it briefly running new
     // firmware against the old filesystem. A full update is two uploads, so the
     // UI decides when it is finished and calls /api/system/reboot itself.
+    server.on("/ota/start", HTTP_GET, [](AsyncWebServerRequest *request) {
+        request->send(409, "text/plain", "Wait for SD card setup to finish");
+    }).setFilter([this](AsyncWebServerRequest *request) {
+        return sdSetup_.active() && request->url() == "/ota/start";
+    });
     ElegantOTA.setAutoReboot(false);
     ElegantOTA.begin(&server);
 

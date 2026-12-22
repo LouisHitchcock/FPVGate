@@ -2,7 +2,7 @@
 
 Use `LilyGOTEnergyS3` for the retained FPVGate source target. It is not one
 of the six packaged Alpha 5 builds. The current pin table is maintained in
-[the wiring reference](wiring/LilyGO-T-Energy-S3.md).
+[the wiring reference](../wiring/LilyGO-T-Energy-S3.md).
 
 ## Physical board versus FPVGate layout
 
@@ -36,7 +36,7 @@ schematic for the exact revision.
 The board's battery measurement is on GPIO3. Firmware fallback scale is 2.0
 with `VBAT_ADD=2` (+0.2 V); runtime divider configuration is the primary scale.
 Set battery type/cells and calibrate against a meter using
-[Battery monitoring](BATTERY_MONITORING.md). Do not wire an external receiver
+[Battery monitoring](../BATTERY_MONITORING.md). Do not wire an external receiver
 RSSI lead to the built-in battery-sense net.
 
 ## Building and checking

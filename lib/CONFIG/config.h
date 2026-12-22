@@ -1,6 +1,8 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include <atomic>
+
 #include <ArduinoJson.h>
 #include <AsyncJson.h>
 #include <stdint.h>
@@ -153,8 +155,8 @@
 #define PIN_RX5808_CLOCK 4     // D3 (C5 link, unused for the RX5808)
 #define PIN_BUZZER 43          // D6
 #define BUZZER_INVERTED false
-#define C5_UART_TX_PIN 4       // D3: S3 TX -> C5 D4 (GPIO23, RX)
-#define C5_UART_RX_PIN 5       // D4: S3 RX <- C5 D5 (GPIO24, TX)
+#define C5_UART_TX_PIN 4       // D3: S3 TX -> C5 D6 (GPIO11, RX)
+#define C5_UART_RX_PIN 5       // D4: S3 RX <- C5 D7 (GPIO12, TX)
 #define FIXED_RECEIVER_RADIO 2 // ESP32-C5 only
 // SD Card SPI pins
 #define PIN_SD_CS 2            // D1
@@ -360,6 +362,9 @@
 #endif
 
 // Boards with RGB LED support (capability-based: boards with no physical NeoPixel use PIN_RGB_LED=-1 / NUM_LEDS=0)
+#ifndef MAX_RGB_LEDS
+#define MAX_RGB_LEDS 64
+#endif
 #if defined(PIN_RGB_LED) && defined(NUM_LEDS) && (PIN_RGB_LED >= 0) && (NUM_LEDS > 0)
     #define HAS_RGB_LED 1
 #endif
@@ -375,9 +380,17 @@
 #endif
 
 #define EEPROM_RESERVED_SIZE 1280
+
+// Per-controller race events (laptimer_config_t::webhookEvents, v26)
+#define WEBHOOK_EV_START  0x01  // /RaceStart
+#define WEBHOOK_EV_STOP   0x02  // /RaceStop
+#define WEBHOOK_EV_LAP    0x04  // /Lap
+#define WEBHOOK_EV_LEADER 0x08  // /RaceColor (race leader colour)
+#define WEBHOOK_EV_ALL    0x0F
+#define WEBHOOK_NAME_LEN  12  // 11 characters; the EEPROM block has little room left
 #define CONFIG_MAGIC_MASK (0b11U << 30)
 #define CONFIG_MAGIC (0b01U << 30)
-#define CONFIG_VERSION 24U
+#define CONFIG_VERSION 26U
 
 // Race sync mode constants
 #define RACE_SYNC_DISABLED 0
@@ -485,8 +498,28 @@ typedef struct {
     uint32_t c5PilotColor[8];      // 0xRRGGBB
     uint8_t c5RaceMask;            // bit i: slot i's laps count in races
     uint8_t eventMode;             // 1 = race director Event tab shown (was reserved, zero)
-    uint8_t _reservedC5[2];
+    uint8_t singlePilotExcluded;   // zero in older configs: single slot races
+    uint8_t _reservedC5[1];
+    // v25: wired Ethernet static IP / fallback, custom gate name, lap prefix, practice mode
+    uint8_t ethStaticEnabled;      // 0=DHCP with fallback, 1=Static IP immediately
+    uint8_t ethIp[4];              // Static / fallback IP (default 192.168.8.1)
+    uint8_t ethSubnet[4];          // Subnet mask (default 255.255.255.0)
+    uint8_t ethGateway[4];         // Gateway (default 0.0.0.0)
+    uint8_t ethDns[4];             // DNS (default 0.0.0.0)
+    uint8_t ethDhcpTimeoutSec;     // Seconds before DHCP fallback (default 45, range 5..120)
+    char gateName[24];             // Custom gate display name (empty = default)
+    uint8_t lapPrefix;             // 0=none, 1=pilot, 2=channel, 3=number
+    uint8_t practiceMode;          // 0=race, 1=practice (unlimited laps/time, no countdown)
+    uint8_t ledCount;              // Configurable WS2812 LED count (0 = board default NUM_LEDS, 1..MAX_RGB_LEDS)
+    uint8_t webhookEvents[10];     // v26: WEBHOOK_EV_* bits for each controller in webhookIPs
+    char webhookNames[10][WEBHOOK_NAME_LEN]; // v26: controller label, empty = show the IP
+    // Added after v26 without a version bump, like ledCount, so a downgrade
+    // keeps its settings. 0x80 | seconds; erased (0xFF) or zero bytes read as
+    // the default. See Config::getFinishGraceS.
+    uint8_t finishGrace;
 } laptimer_config_t;
+
+static_assert(sizeof(laptimer_config_t) <= EEPROM_RESERVED_SIZE, "laptimer_config_t exceeds EEPROM_RESERVED_SIZE");
 
 class Storage;  // Forward declaration
 class BatteryMonitor;  // Forward declaration
@@ -505,7 +538,6 @@ class Config {
     
     // SD card backup/restore
     void setStorage(Storage* stor) { storage = stor; }
-    bool saveToSD();
     bool loadFromSD();
 
     // getters and setters
@@ -527,6 +559,7 @@ class Config {
     uint32_t getLedFadeColor();
     uint32_t getLedStrobeColor();
     uint8_t getLedManualOverride();
+    uint8_t getLedCount();
     uint8_t getTracksEnabled();
     uint32_t getSelectedTrackId();
     uint8_t getWebhooksEnabled();
@@ -536,6 +569,17 @@ class Config {
     uint8_t getWebhookRaceStart();
     uint8_t getWebhookRaceStop();
     uint8_t getWebhookLap();
+    uint8_t getWebhookEvents(uint8_t index);
+    const char* getWebhookName(uint8_t index);
+    // Reuse zeroed v26 padding without moving any EEPROM fields.
+    void setWifiPolicy(uint16_t value);
+    uint16_t wifiPolicy() const {
+        return (conf._reservedELRS[1] & 0xf0) == 0xa0 ?
+            ((conf._reservedELRS[1] & 15) << 8) | conf._reservedELRS[0] : 0;
+    }
+    // Reuses the zeroed _reservedC5 byte; see GateWifi::decodeRegion.
+    void setWifiRegion(unsigned region);
+    unsigned wifiRegion() const;
     char* getSsid();
     char* getPassword();
     uint8_t getOperationMode();
@@ -573,10 +617,12 @@ class Config {
     void setLedFadeColor(uint32_t color);
     void setLedStrobeColor(uint32_t color);
     void setLedManualOverride(uint8_t override);
+    void setLedCount(uint8_t count);
     void setTracksEnabled(uint8_t enabled);
     void setSelectedTrackId(uint32_t trackId);
     void setWebhooksEnabled(uint8_t enabled);
-    bool addWebhookIP(const char* ip);
+    bool addWebhookIP(const char* ip, const char* name = nullptr, uint8_t events = WEBHOOK_EV_ALL);
+    bool setWebhookMeta(const char* ip, const char* name, int16_t events);  // events < 0 = unchanged
     bool removeWebhookIP(const char* ip);
     void clearWebhookIPs();
     void setGateLEDsEnabled(uint8_t enabled);
@@ -627,9 +673,27 @@ class Config {
 
     // Maximum heat time in 30-second blocks (0 = unlimited)
     uint8_t getMaxHeatTime30s();
+    // Seconds after the heat time in which each pilot may finish their lap.
+    static constexpr uint8_t FINISH_GRACE_DEFAULT_S = 30, FINISH_GRACE_MAX_S = 120;
+    uint8_t getFinishGraceS() const;
+    void setFinishGraceS(uint8_t seconds);
     void setMaxHeatTime30s(uint8_t blocks);
 
     // ESP32-C5 multi-pilot receiver profiles
+    struct TimingSlot {
+        uint16_t frequency;
+        uint8_t enter, exit;
+        char name[21], phonetic[21];
+        uint32_t color;
+        bool racing;
+    };
+    TimingSlot timingSlot(uint8_t slot);
+    struct TimingProfile {
+        uint16_t frequency;
+        uint8_t enter, exit;
+    };
+    void readC5TimingProfiles(TimingProfile (&out)[8]);
+    void applyTimingBatch(const TimingSlot (&slots)[8], uint8_t mask, int gain, bool persist);
     uint8_t getC5PilotCount();
     uint16_t getC5Frequency(uint8_t pilot);
     uint8_t getC5EnterRssi(uint8_t pilot);
@@ -642,6 +706,16 @@ class Config {
     uint32_t getC5PilotColor(uint8_t pilot);
     uint8_t getC5RaceMask();
     uint8_t getEventMode();
+    uint8_t getEthStaticEnabled();
+    void getEthIp(uint8_t out[4]);
+    void getEthSubnet(uint8_t out[4]);
+    void getEthGateway(uint8_t out[4]);
+    void getEthDns(uint8_t out[4]);
+    uint8_t getEthDhcpTimeoutSec();
+    const char* getGateName();
+    uint8_t getLapPrefix();
+    uint8_t getPracticeMode();
+    void setPracticeMode(uint8_t enabled);
     void setC5PilotIdentity(uint8_t pilot, const char* name, const char* phonetic, uint32_t color, bool races);
     void setC5Gain(uint8_t gain);
     
@@ -657,16 +731,24 @@ class Config {
 
    private:
     void writeConfigDocument(JsonDocument& config, BatteryMonitor* batteryMonitor);
+    portMUX_TYPE timingMux_ = portMUX_INITIALIZER_UNLOCKED;
+    void applyTimingSlot(uint8_t slot, const TimingSlot& settings, bool persist);
+    TimingSlot timingOverlay_[9] = {};
+    bool timingActive_[9] = {};
+    int16_t timingGain_ = -1;
     laptimer_config_t conf;
-    bool modified;
+    std::atomic<bool> modified{false};
     volatile uint32_t checkTimeMs = 0;
     Storage* storage = nullptr;
     bool (*beforeWrite_)() = nullptr;
     void (*afterWrite_)() = nullptr;
     void setDefaults();
+    bool saveToSD(const laptimer_config_t& snapshot);
     // v24 C5 pilot fields: empty names, the Calibration tab's slot colours,
     // and the slot on the main frequency racing (all slots if none is).
     void initC5PilotIdentity();
+    void initV25Fields();
+    void initV26Fields();
 };
 
 #endif // CONFIG_H

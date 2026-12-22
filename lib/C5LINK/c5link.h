@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <FS.h>
+#include "c5hearing.h"
 #include "config.h"
 
 // UART contract shared with the ESP32-C5 RF node. Lines are payload*XOR\n,
@@ -47,6 +48,9 @@ public:
     void begin(Config *config, HardwareSerial *port, int8_t rxPin, int8_t txPin);
     // True when it stopped at POLL_MAX_BYTES with more waiting.
     bool poll(uint32_t nowMs);
+#ifdef BENCH_UART_RECOVERY
+    void recoverUartIfStalled(uint32_t nowMs, int8_t rxPin, int8_t txPin, bool raceRunning);
+#endif
     // A valid line from the C5 within the last ONLINE_TIMEOUT_MS. Signed
     // difference: the web task (other core) passes a "now" taken a moment
     // before poll() may have stamped a newer line.
@@ -54,10 +58,29 @@ public:
         return heardAny_ && (int32_t)(nowMs - lastLineMs_) < (int32_t)ONLINE_TIMEOUT_MS;
     }
     bool online() const { return online_; }
+    // False while the C5 is online but its status shows it isn't receiving
+    // what this side sends (one-way link, C5MK after 1.3.0). True when the
+    // C5 doesn't report that (older firmware) or is offline.
+    bool hearsS3() const { return !deaf_; }
+    bool hearingKnown() const { return hearingKnown_; }
+    uint32_t c5Heard() const { return c5Heard_; }
+    uint32_t deafEvents() const { return deafEvents_; }
+    // Valid lines that were this side's own commands: the RX pin hearing
+    // the S3's TX (loopback) instead of the C5.
+    uint32_t echoLines() const { return echoLines_; }
+    static bool isOwnCommand(const char *line);
     uint8_t enabledCount() const;
     bool tuningReady() const { return tuningReady_; }
     uint16_t requestedFrequency() const { return requestedFrequency_; }
     uint8_t reportedGain() const { return reportedGain_; }
+    uint32_t lastHeartbeatMs() const { return lastHeartbeatMs_; }
+    uint32_t lastPollUs() const { return lastPollUs_; }
+    uint32_t txBytes() const { return commandBytesWritten_ + chunkBytesWritten_; }
+    uint32_t chunkWriteFailures() const { return chunkWriteFailures_; }
+    uint32_t maxPollGapUs() const { return maxPollGapUs_; }
+    uint32_t lastRxMs() const { return lastRxMs_; }
+    uint32_t lastValidMs() const { return lastLineMs_; }
+    uint32_t rxBytes() const { return rxBytes_; }
     bool started() const { return port_ != nullptr; }
     uint8_t currentPilot() const { return activePilot_; }
     uint16_t rssi(uint8_t pilot) const { return pilot < C5_MAX_PILOTS ? rssi_[pilot] : 0; }
@@ -72,6 +95,10 @@ public:
     uint32_t commandWriteFailures() const { return commandWriteFailures_; }
     bool pauseForStorage(uint32_t timeoutMs = 1500);
     void resumeAfterStorage();
+    // Temporary 8-slot frequency override for idle spectrum scans (no EEPROM/config mutation).
+    void setSpectrumOverride(const uint16_t freqs[C5_MAX_PILOTS]);
+    void clearSpectrumOverride();
+    bool spectrumOverrideActive() const { return spectrumOverrideActive_; }
     uint32_t tuneToTuningUs() const { return tuneToTuningUs_; }
     uint32_t tuningToReadyUs() const { return tuningToReadyUs_; }
     uint32_t readyToFirstSampleUs() const { return readyToFirstSampleUs_; }
@@ -100,6 +127,34 @@ public:
     uint8_t firmware() const { return firmware_; }
     const char *version() const { return version_; }
     const char *board() const { return board_; }
+
+    struct Identity {
+        char serial[sizeof "C5MK-000000000000"] = {};
+        char version[32] = {};
+        char board[12] = {};
+    };
+    Identity identity(uint32_t nowMs);
+
+    // On-demand C5 system telemetry from the H command (C5MK 1.3.1+).
+    struct Health {
+        bool valid = false;
+        uint32_t uptimeSec = 0;
+        uint32_t freeHeap = 0;
+        uint32_t minFreeHeap = 0;
+        uint32_t largestBlock = 0;
+        int16_t tempC10 = -999;       // tenths of deg C; -999 = unavailable
+        uint8_t resetReason = 0;
+        uint32_t cycles = 0;
+        uint32_t abortedCycles = 0;
+        uint32_t radioTimeouts = 0;
+        uint32_t radioIncomplete = 0;
+        uint32_t uartBadLines = 0;
+        uint32_t uartDriverErrors = 0;
+        uint32_t ageMs = 0;
+    };
+    static constexpr uint32_t HEALTH_TIMEOUT_MS = 10000;
+    void requestHealth() { healthRequested_ = true; }
+    Health health(uint32_t nowMs);
 
     // Firmware update over the link. requestUpdate() is called from the web
     // task; the C5 task does the work in poll().
@@ -134,11 +189,25 @@ private:
     volatile uint32_t commandsSent_ = 0;
     volatile uint32_t commandBytesWritten_ = 0;
     volatile uint32_t commandWriteFailures_ = 0;
+    uint32_t storageOwner_ = 0;
+#ifdef BENCH_UART_RECOVERY
+    uint32_t recoveryOwner_ = 0;
+    uint32_t recoveryStatusCount_ = 0;
+#endif
     volatile bool storagePauseRequested_ = false;
     bool storagePauseSent_ = false;
     volatile bool storagePauseReady_ = false;
     uint32_t lastSlotMs_ = 0;
     uint32_t lastStatusMs_ = 0;
+    portMUX_TYPE identityMux_ = portMUX_INITIALIZER_UNLOCKED;
+    Identity identity_;
+    uint32_t identityStatusMs_ = 0;
+    uint32_t identitySerialMs_ = 0;
+    portMUX_TYPE healthMux_ = portMUX_INITIALIZER_UNLOCKED;
+    Health health_;
+    uint32_t healthReceivedMs_ = 0;
+    uint32_t lastHealthReqMs_ = 0;
+    volatile bool healthRequested_ = false;
     struct Sample {
         uint16_t value;
         uint32_t timestampUs;
@@ -164,6 +233,7 @@ private:
     uint32_t readyToFirstSampleUs_ = 0;
     uint32_t tuneToFirstSampleUs_ = 0;
     uint8_t activePilot_ = 0;
+    volatile uint32_t lastRxMs_ = 0, rxBytes_ = 0;
     volatile uint32_t lastLineMs_ = 0;   // read by the web task on the other core
     volatile bool heardAny_ = false;
     uint16_t requestedFrequency_ = 0;
@@ -173,8 +243,13 @@ private:
     uint8_t gain_ = 40;          // last gain sent
     uint8_t reportedGain_ = 0;   // gain in the C5's last status
     bool online_ = false;
+    // Written by the C5 task, read by the web task.
+    C5Hearing hearing_;
+    volatile bool deaf_ = false, hearingKnown_ = false;
+    volatile uint32_t c5Heard_ = 0, deafEvents_ = 0, echoLines_ = 0;
+    uint32_t lastHeardStatusMs_ = 0;
     char state_[12] = "OFFLINE";
-    char line_[96] = {};
+    char line_[128] = {};
     uint8_t lineLen_ = 0;
 
     // Scan mode.
@@ -193,6 +268,9 @@ private:
     bool cycleSeqValid_ = false;
     uint32_t scanRecords_ = 0;
     uint32_t badRecords_ = 0;
+    mutable portMUX_TYPE spectrumMux_ = portMUX_INITIALIZER_UNLOCKED;
+    volatile bool spectrumOverrideActive_ = false;
+    uint16_t spectrumOverride_[C5_MAX_PILOTS] = {};
     uint32_t badLengths_ = 0, badCrcs_ = 0, badShapes_ = 0;
     // Arduino dispatches hardware errors from its UART event task.
     volatile uint32_t uartFifoOverflows_ = 0, uartBufferFull_ = 0;
@@ -203,12 +281,14 @@ private:
     bool clockValid_ = false;
     uint8_t clockLeak_ = 0;
     uint8_t clockLateRun_ = 0;
-    uint32_t lastPollUs_ = 0;
+    volatile uint32_t chunkBytesWritten_ = 0, chunkWriteFailures_ = 0, maxPollGapUs_ = 0;
+    volatile uint32_t lastHeartbeatMs_ = 0;
+    volatile uint32_t lastPollUs_ = 0;
     volatile uint32_t pollGapMaxUs_ = 0;
     volatile uint32_t pollBytesMax_ = 0;
 
     uint8_t firmware_ = 0;
-    char version_[16] = "";
+    char version_[32] = "";
     char board_[12] = "";
 
     // Update.
@@ -216,7 +296,7 @@ private:
     volatile bool updateRequested_ = false;
     volatile UpdateState updateState_ = UpdateState::Idle;
     char updatePath_[32] = {};
-    char updateVersion_[16] = {};
+    char updateVersion_[32] = {};
     uint8_t updateSha_[32] = {};
     volatile uint32_t updateSize_ = 0;
     volatile uint32_t updateAcked_ = 0;   // bytes the C5 has written
@@ -234,6 +314,7 @@ private:
     void sendSlots(uint32_t nowMs);
     bool slotsChanged() const;
     void handleRecord(uint32_t nowMs);
+    void checkHearing(uint32_t nowMs);
     void serviceUpdate(uint32_t nowMs);
     void updateReply(const char *reply, uint32_t nowMs);
     void sendChunk(uint32_t nowMs);

@@ -3,6 +3,10 @@
 #include "Arduino.h"
 class Config {
 public:
+    struct TimingProfile { uint16_t frequency; uint8_t enter, exit; };
+    void readC5TimingProfiles(TimingProfile (&out)[8]) {
+        for (unsigned i=0; i<8; ++i) out[i]={frequencies[i],enter,exit};
+    }
     bool persistOk = true;
     unsigned persistCalls = 0;
     bool write() { ++persistCalls; return persistOk; }
@@ -12,8 +16,12 @@ public:
     uint16_t frequencies[8] = {5658, 5695};
     const char* names[8] = {"Ann", "Bea", "Cal", "Dee", "Eli", "Flo", "Gus", "Hal"};
     std::string assignedNames[8];
-    uint8_t eventMode = 0, countdown = 1, pilotCount = 2;
+    uint8_t eventMode = 0, countdown = 1, pilotCount = 2, practiceMode = 0, lapPrefix = 1;
     uint8_t getEventMode() { return eventMode; }
+    uint8_t getPracticeMode() { return practiceMode; }
+    void setPracticeMode(uint8_t on) { practiceMode = on ? 1 : 0; }
+    uint8_t getLapPrefix() { return lapPrefix; }
+    const char* getGateName() { return ""; }
     bool setRaceLimits(uint8_t laps, uint16_t tenths, uint8_t blocks) {
         if (laps > 63 || tenths < 1 || tenths > 200 || blocks > 60) return false;
         maxLaps = laps; minLap = tenths * 100; heat = blocks; return true;
@@ -31,6 +39,11 @@ public:
     uint8_t getC5RaceMask() { return raceMask; }
     uint32_t getMinLapMs() { return minLap; }
     uint8_t getMaxHeatTime30s() { return heat; }
+    // 0 here keeps the older stop-at-the-horn tests exact; grace tests set it.
+    static constexpr uint8_t FINISH_GRACE_DEFAULT_S = 30, FINISH_GRACE_MAX_S = 120;
+    uint8_t grace = 0;
+    uint8_t getFinishGraceS() const { return grace; }
+    void setFinishGraceS(uint8_t seconds) { grace = seconds; }
     uint16_t getC5Frequency(uint8_t i) { return i < 8 ? frequencies[i] : 0; }
     uint8_t getC5EnterRssi(uint8_t) { return enter; }
     uint8_t getC5ExitRssi(uint8_t) { return exit; }

@@ -1,6 +1,6 @@
 # FPVGate feature reference
 
-Current scope: `V1.9.0`, normal build label `1.9.0-alpha-5`.
+Current scope: **FPVGate v1.9.1** (stable) with FPVGate C5MK 1.3.1.
 This page describes implemented behavior and its limits. It replaces older
 serial/Electron and pre-SD specifications. See [User guide](USER_GUIDE.md)
 for operating steps and [Hardware](HARDWARE_GUIDE.md) for board differences.
@@ -12,7 +12,7 @@ for operating steps and [Hardware](HARDWARE_GUIDE.md) for board differences.
 | Wi-Fi AP | `FPVGate_XXXX`, `fpvgate1`, `192.168.4.1`; 2.4 GHz, channel 6, maximum four AP clients |
 | Wi-Fi station | Saved SSID/password, router-assigned IP, initial failure fallback to AP |
 | USB RNDIS | `192.168.7.1/24`, Windows/Linux, six shipping environments |
-| Ethernet | W5500 on S3-ETH, DHCP then fixed `192.168.8.1/24` after 45 s without a lease |
+| Ethernet | W5500 on S3-ETH: DHCP, then the Static/Fallback IP (default `192.168.8.1/24`) after the DHCP Fallback Timeout (default 45 s, 5-120 s); or Static IP immediately on link-up. See [Networking](NETWORKING.md) |
 
 HTTP is port 80; the browser uses SSE `/events`. CDC serial remains for
 diagnostics/flashing, not the current browser connection. USB is full-speed;
@@ -36,17 +36,33 @@ C5MK AIO has a dedicated build identity and fixed C5 receiver.
 Each crossing uses an RSSI peak timestamp. C5 keeps a pass open across brief
 dips, requiring 300 ms below Exit before finalizing it. Gate 1 is the first
 crossing; real lap times are differences between later crossings.
-Minimum lap is 0.1–20.0 seconds, default 2.0. High timestamp resolution and
+Minimum lap is 0.1–20.0 seconds, default 2.0. C5 timing uses the midpoint of
+the peak plateau; RX5808/Novacore uses the first highest sample (see the
+[calibration guide](CALIBRATION_GUIDE.md#enter-exit-and-the-timing-point)). High timestamp resolution and
 live/Marshal agreement do not establish absolute physical timing accuracy.
 
 ## Calibration and diagnostics
 
 RX5808 capture supports baseline/pass recording, ignored regions and editable
-calculated thresholds. C5 has per-slot live traces, gain, Enter/Exit, pilot
-identity, Race participation and multi-pilot calibration. Changes are blocked
-while racing where they would alter the C5 detection setup.
+calculated thresholds. C5 has per-slot live traces, Enter/Exit, pilot
+identity, Race participation and auto-calibration with a preview before saving.
+During a C5 race, Enter/Exit, pilot names and Min Lap Time can be edited live
+(applied in RAM and on the C5, persisted at Stop), and the race so far can be
+marshalled live by clicking a pilot's name (after the race, the same click
+opens the saved race). Laps are recalculated from the SD
+RSSI trace in Visual Marshal once the race is saved; live recalculation was
+removed in rc.2 because it could replace laps recorded while it ran. A live
+Visual Marshal save is refused if a new lap arrived while it was open. C5 Gain
+is no longer on the Calibration screen (apps can still set it through the
+timing API). A false lap is discarded rather than deleted: it stops
+counting and folds into the next lap but stays on record and can be restored,
+like RotorHazard. Discarded passes are saved with the race. Channels
+and race participation stay locked while racing. The stored
+`autoThresholdEnabled`/`autoThresholdOffset` fields are not used by the v1.9.1
+detector.
 
-The diagnostics page exposes logs, debug RSSI and an 18-check self-test.
+The diagnostics page exposes logs, debug RSSI, SD remount, C5 checks and an
+18-check self-test (plus a C5 identity check when the C5 is selected).
 Tests report Pass/Fail/Skip based on available capabilities; they can write
 temporary storage files and test the buzzer. The small legacy debug overlay is
 for conventional RSSI; C5 has its own multi-trace debug window.
@@ -57,14 +73,16 @@ for conventional RSSI; C5 has its own multi-trace debug window.
 | --- | --- |
 | C5 Multi | S3 owns start, per-pilot finish, heat timeout and one history save |
 | Conventional Personal/Master/Slave | Retains the previous browser-dependent completion/save workflow |
-| Event Mode | Unreleased source records results/loads next heat on the gate; published Alpha 5 still uses browser processing |
+| Event Mode | The gate records results without a browser. Next Heat loads the next group and clears the lap table. |
+| Practice Mode | Instant start, no lap/heat limits; C5 keeps Gate 1 + the latest 63 laps per pilot in a ring buffer and saves only on request |
 | RotorHazard | Plugin controls node tuning and consumes timestamped passes; RH applies its race rules |
 
 C5 is exclusively Multi even with one racer; it cannot be daisy-chained as a
 Master/Slave. Conventional sync supports up to five configured peers.
 C5 limits are frozen at start. Zero max laps/heat means unlimited within the
 64-crossing-per-pilot storage cap; more than 63 requested real laps is rejected.
-Save failure keeps the session in RAM, blocks Start/Clear and permits Stop retry.
+Save failure keeps the session in RAM, blocks Start/Clear and permits Stop
+retry, or **Discard & Reset** (`POST /api/c5/race/discard`) to drop it.
 See [completion contract](GATE_RACE_COMPLETION.md).
 
 ## Event Mode
@@ -72,11 +90,11 @@ See [completion contract](GATE_RACE_COMPLETION.md).
 C5 Event Mode supports a roster, groups of up to eight, channel overrides,
 formats, repeated/rotating heat order, result records, import/export and
 seeding by roster/random/Elo/best lap/best consecutive three.
-Unreleased source adds browser-free result association and next-heat loading,
-with revision checks and recovery from already saved history. Editing, seeding
-and speech still use a page. See [Event progression](GATE_EVENT_PROGRESSION.md)
-for limits and remaining hardware qualification; existing published images
-are not updated by this source change.
+The gate associates results with their heats without a browser, with revision
+checks and recovery from already saved history. Editing, seeding and
+speech still use a page. The Node Editor experience presents the same event as
+a node workspace. See [Event progression](GATE_EVENT_PROGRESSION.md) and
+[Event Director](EVENT_DIRECTOR_UI.md).
 
 ## Race analysis and history
 
@@ -90,8 +108,9 @@ C5 v2 captures eight physical slots as peak-held bytes with elapsed timestamps
 at a nominal 20 ms interval. The 45,000-frame cap is about 15 minutes;
 recording can truncate or show gaps without extending detector precision.
 
-The editor can add/remove/move/recalculate crossings per pilot and saves all
-pilots together. Missing/corrupt/legacy remote traces use typed entry.
+The editor can add/remove/move/discard/recalculate crossings per pilot and
+saves all pilots together. Discarded passes are stored beside the counted laps
+(`discardedPasses`, milliseconds from the race start). Missing/corrupt/legacy remote traces use typed entry.
 Race JSON exports do not include binary sidecars; keep SD backups for traces.
 
 ## Audio and LEDs
@@ -103,8 +122,10 @@ not an installed synthesis engine. Speech needs an enabled browser, and OS
 voice availability determines fallback/offline behavior.
 
 Consecutive callouts use rolling two-/three-lap totals per pilot, excluding
-Gate 1. Voice rate/volume and hardware buzzer volume are independent.
-Stock alpha targets do not enable the unfinished I2S speaker path.
+Gate 1. The spoken prefix is None, Pilot Name, Channel ("R1") or Pilot Number,
+combined with *Lap # + Time* or *Time Only*. Voice rate/volume and hardware
+buzzer volume are independent. No v1.9.1 target enables the unfinished I2S
+speaker path.
 
 Ten RGB presets, colors, brightness, speed and manual override are available
 on boards with configured RGB hardware. External gate-controller webhooks
@@ -119,15 +140,18 @@ leader. Interface locales are English, German, Spanish, French and Simplified
 Chinese, with incomplete translation of newer C5/Event strings. Themes and
 custom colors are separate from pilot colors and voice language.
 
-Overlay routes include `/vert-OSD` and `/handcamOverlay`. They primarily use
+Overlay routes include `/osd.html`, `/vert-osd.html` (`/vert-OSD`) and `/handcamOverlay`. They primarily use
 single-pilot events; verify the selected race mode before streaming them.
 
 ## Storage and configuration management
 
-Config is EEPROM schema v24 with migrations. Web assets live in LittleFS and
+Config is EEPROM schema **v25** with migrations (v25 added Ethernet static IP
+fields, `ethDhcpTimeoutSec`, `gateName`, `lapPrefix` and `practiceMode`). Web assets live in LittleFS and
 are gzipped during the build. Canonical voice folders are `voice_*` at SD root.
-Race/event/track storage uses the storage layer; an SD failure does not
-guarantee that every feature or missing voice will transparently recover.
+Race/event/track storage uses the storage layer behind one recursive SD
+mutex (`Storage::SdGuard`). Use a microSD card **up to 32 GB, FAT32**. An SD
+failure does not guarantee that every feature or missing voice will
+transparently recover.
 
 | Partition table | App slot size | LittleFS offset | LittleFS size |
 | --- | --- | --- | --- |
@@ -143,14 +167,18 @@ and separately back up sidecars/event data.
 ## Updates and integrations
 
 Device updates use board identity and installed app/filesystem sizes to select
-compatible images. C5 link updates require a compatible C5 boot/update protocol,
-matching receiver-board firmware and stable power. Updating this repository
-does not publish/download firmware automatically.
+compatible images from the versioned firmware API; stable images are published
+to Cloudflare R2 by `.github/workflows/publish-firmware-r2.yml`. C5 link updates
+require a compatible C5 boot/update protocol, firmware for the matching
+receiver board (`c5mkaio`, `xiaoc5`, `c5zero`) and stable power.
+
+External timing clients use [API v1](FPVGATE_API_V1.md) (WebSocket/SSE, replay,
+UDP discovery, spectrum scan) and the [race results API](RACE_RESULTS_API.md).
 
 The [RotorHazard guide](ROTORHAZARD_INTEGRATION.md) documents plugin v2:
 the plugin connects to always-available HTTP endpoints, tunes nodes and reads
 its own SSE stream. Version 1 gate-to-RH posting and physical mode switches
-are obsolete for alpha operation. The independent Discord webhook worker
+are obsolete. The independent Discord webhook worker
 lives under `integrations/` and has no role in device timing.
 
 ## Validation limits
@@ -158,7 +186,7 @@ lives under `integrations/` and has no role in device timing.
 Bench results depend on board, receiver firmware and network. Neither a build,
 a self-test nor identical-input simulation proves RF/camera timing accuracy.
 Read [validation](../tools/VALIDATION_PLAN.md),
-[multi-pilot status](MULTI_PILOT_REVIEW.md) and
-[post-soak evidence](RH_POST_SOAK_INVESTIGATION.md) before making performance
+[multi-pilot status](engineering/MULTI_PILOT_REVIEW.md) and
+[post-soak evidence](engineering/RH_POST_SOAK_INVESTIGATION.md) before making performance
 or release-readiness claims.
 

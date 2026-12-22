@@ -25,9 +25,9 @@ when the RotorHazard API supports it; see the plugin's own split setup below.
 
 ## Requirements
 
-- FPVGate **1.9.0 alpha hardware-interface builds**, including this Alpha 5 source
-- Compatible FPVGate RotorHazard plugin v2; Alpha 5 timing comparisons use
-  **2.3.2-rc.1**. Keep the tested gate/plugin pair together.
+- FPVGate **v1.9.0 or later** (this guide: v1.9.1 stable)
+- FPVGate RotorHazard plugin **v2** (use the latest release; keep a tested
+  gate/plugin pair together on race day)
 - RotorHazard **4.4** or later (tested on 4.4.0 and 4.5.0-beta.1)
 - FPVGate and RotorHazard able to reach each other over the network: Wi-Fi (gate in Station mode), USB networking or Ethernet
 
@@ -45,11 +45,16 @@ when the RotorHazard API supports it; see the plugin's own split setup below.
 
 FPVGate must be reachable from the RotorHazard server. For Wi-Fi, in the FPVGate web UI:
 
-1. Go to **Settings > WiFi & Connection**
-2. Set **Connection Mode** to **Station** (join existing network)
-3. Enter your Wi-Fi SSID and password
-4. Click **Apply** (the device reboots)
-5. Note the gate's new IP address
+1. Go to **Configuration > Connections > Wi-Fi network**
+2. Enter your Wi-Fi **SSID** and **Password**
+3. Click **Apply WiFi Settings** (the device restarts in station mode)
+4. Note the gate's new IP address (router client list)
+
+Optionally set a **Gate Name** under **Connections > Gate identity** so the gate
+is easy to recognise. On the Waveshare S3-ETH you can use Ethernet instead:
+DHCP, or a fixed address with **Use Static IP** (see [Networking](NETWORKING.md)).
+USB networking (`192.168.7.1`) also works when RotorHazard runs on the laptop
+the gate is plugged into.
 
 ### Step 3: Point RotorHazard at the gate
 
@@ -88,9 +93,22 @@ The plugin talks to the gate over HTTP:
 | `GET /api/rh/clock` | The gate's clock in microseconds since boot. Polled every 5 s; this also keeps the link alive |
 | `POST /api/rh/node` | `{"node":0,"frequency":5732,"enter":125,"exit":95}`: tune one node. Replies with the node as stored |
 | `GET /api/rh/events` | Server-sent events (needs `Accept: text/event-stream`): `rhPass` for each pass, `rhRssi` 20 times a second |
+| `GET /api/rh/passes?since=n` | The passes after sequence number `n`, from the last 64. The plugin reads it after a reconnect to recover passes it missed |
 | `POST /api/rh/testPass?node=n` | A pass on node `n` (0-based) now, sent to RotorHazard exactly as a real one, to check a setup (a split gate, say) without flying. Doesn't touch the gate's own race. Only while the plugin is linked (409 otherwise) |
 
 While the plugin has polled the clock in the last 15 seconds, the gate is linked: it reports every pass to RotorHazard, including outside the gate's own races, and RotorHazard applies its own race rules.
+
+### Recovering missed passes
+
+Firmware with replay reports `"passSeq": true` from `/api/rh/info`. Each
+`rhPass` has a sequence number for that boot. When the event stream
+reconnects, the plugin requests `GET /api/rh/passes?since=<last seq>` and
+delivers missed passes at their original timestamps. The gate retains the
+latest 64 RotorHazard passes in memory. A gate reboot resets that history.
+On C5 gates, replay capture continues after the first RotorHazard clock
+poll even if the connection drops and the gate's own race is idle.
+
+After a gate reboot the sequence starts again under a new `bootId`, and the gate's clock restarts. The plugin resynchronises the clock, then recovers the passes recorded since the reboot. Passes made while the gate itself was restarting are not recorded anywhere.
 
 A pass starts when a node's RSSI rises above EnterAt and ends once it has stayed below ExitAt for 300 ms. A dip below ExitAt that recovers above EnterAt within that time (multipath as a quad flies through) stays part of the same pass, so one fly-through is reported once, timed at its highest peak.
 

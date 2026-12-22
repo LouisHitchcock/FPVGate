@@ -31,8 +31,9 @@ struct TestResult {
     String details;
     uint32_t duration_ms = 0;
 
-    // Convenience: treat SKIP as "not failing" for backwards-compat call sites.
-    bool passed() const { return status != TestStatus::Fail; }
+    bool passed() const { return status == TestStatus::Pass; }
+    bool skipped() const { return status == TestStatus::Skip; }
+    bool failed() const { return status == TestStatus::Fail; }
     const char* statusString() const {
         switch (status) {
             case TestStatus::Pass: return "pass";

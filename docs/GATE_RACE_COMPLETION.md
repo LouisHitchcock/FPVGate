@@ -1,9 +1,10 @@
 # C5 race completion on the gate
 
-Integrated into the refreshed Alpha 5 source and six-board packaging scope,
-together with the consecutive-lap announcer fixes.
-Physical closed-browser completion, failed storage recovery and all-six-board
-qualification are still required; this docs pass does not claim those tests.
+Shipped since FPVGate v1.9.0 on all six shipping boards. v1.9.1 adds Practice
+Mode (no automatic history save; optional **Save Practice Session** via
+`POST /api/c5/race/save`) and the **Discard & Reset** escape hatch
+(`POST /api/c5/race/discard`) for a save that cannot complete. Physical
+closed-browser and storage-failure testing is recorded per release.
 
 ## Behaviour
 
@@ -15,11 +16,23 @@ existing behaviour.
 - The roster, identities, minimum lap, maximum laps, heat time and track metadata
   are captured at the start. Gate 1 is recorded but does not count towards max laps.
 - Each racer finishes at their own lap limit and stops accumulating laps. The
-  race ends when every racer has finished. An enabled racer with no crossings
-  remains unfinished; use a heat limit or manual Stop for a DNS/DNF.
-- The configured heat time stops the race immediately, as the browser limit did.
-  Zero laps/time means unlimited. The existing 64-crossing storage cap still
-  applies; starts requesting more than 63 real laps are rejected.
+  race ends when every racer has finished. Use a heat limit or manual Stop
+  for a DNS/DNF.
+- A scored race also stops when one pilot fills the 64-crossing recording
+  capacity, including Gate 1 and discarded crossings. Practice rolls its
+  lap buffer and can continue past that point. A start requesting more than
+  63 real laps is rejected.
+- A configured heat time starts the finish lap grace, when enabled. Each
+  remaining racer's next qualifying lap finishes their race. The gate stops
+  when everybody finishes or after a short drain for crossings whose peak
+  was recorded before the cutoff. Zero disables the respective configured
+  lap or time limit.
+- A racer who has finished (lap limit reached, or their finish lap flown
+  after the horn) is locked out: later crossings are ignored, so flying past
+  the gate to a landing spot near it adds no laps while the others are still
+  finishing. The lockout is applied before a lap is counted, sent to browsers
+  or saved, for RF passes and manual laps alike. Discarding a finishing lap
+  in the Marshal reopens that racer. Covered by `tests/native/race-control.cpp`.
 - Automatic and manual stops save one history record with every racer's laps,
   including racers with no crossings. Legacy summary fields use the leader
   (most crossings, then lowest elapsed time). Stats and distance exclude Gate 1.
@@ -32,10 +45,12 @@ existing behaviour.
   Reconnecting restores laps and the saved record ID without posting another
   race. Older browser tabs are also prevented from creating a duplicate through
   `/races/save` while the gate owns a current session.
-- Browser speech and notes remain available with an open page. Unreleased alpha
-  source now also records Event results and loads the next heat on the gate;
-  see [Event progression](GATE_EVENT_PROGRESSION.md). Published Alpha 5 images
-  are unchanged, and physical qualification still blocks release sign-off.
+- Browser speech and notes remain available with an open page. The gate also
+  records Event results and loads the next heat; see
+  [Event progression](GATE_EVENT_PROGRESSION.md).
+- A failed save keeps the race in RAM and blocks Start/Clear. **Retry Save**
+  re-runs it; **Discard & Reset** drops the unsaved laps and returns to idle
+  (refused while a race is running or still busy).
 
 ## API
 
@@ -59,7 +74,7 @@ safe. `POST /timer/clearLaps` only accepts an idle, saved session.
 | `saveFailed` | Persistence failed; Stop retries, Start/Clear are blocked |
 | `eventManaged` | Firmware supports gate-side Events; not an Event-mode switch |
 | `eventFailed`, `error` | Event-specific save failure and diagnostic message |
-| `stopReason` | `manual`, `maxLaps`, `heatTime`, or empty |
+| `stopReason` | `manual`, `maxLaps`, `heatTime`, `lapCapacity`, or empty |
 | `finished` | Bitmask of racers who reached their lap limit |
 
 Wait for `busy: false` and `running: false` before treating a stop as complete.

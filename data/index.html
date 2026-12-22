@@ -207,6 +207,28 @@
             <span id="raceNotesIndicator" class="race-notes-indicator" style="display: none" data-i18n="race.notes_saved">Notes saved</span>
           </div>
         </div>
+        <div id="c5LapCapacityBanner" class="settings-callout settings-callout-warn" style="display: none;" role="status" data-i18n="race.c5_lap_capacity">Race ended at the recording limit of 64 crossings per pilot, including Gate 1.</div>
+        <div id="c5SaveFailedBanner" class="settings-callout settings-callout-warn" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #f59e0b; background: rgba(245,158,11,0.14);" role="alert">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span id="c5SaveFailedMessage" style="font-weight: 600;">Race history could not be saved.</span>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="c5RetrySaveButton" onclick="retryC5RaceSave()">Retry Save</button>
+              <button type="button" id="c5DiscardRaceButton" onclick="discardC5Race()" style="background: #dc2626; color: #fff;">Discard &amp; Reset</button>
+            </div>
+          </div>
+        </div>
+        <div id="practiceModeBadge" style="display: none; margin: 8px 0; padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(16,185,129,0.45); background: rgba(16,185,129,0.12); font-size: 13px; align-items: center; justify-content: space-between; gap: 8px;">
+          <span><strong>Practice Mode</strong> — instant start, no lap or heat limits, live calibration &amp; lap edits enabled.</span>
+        </div>
+        <div id="c5PracticeSaveBanner" class="settings-callout" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(59,130,246,0.45); background: rgba(59,130,246,0.12);">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span id="c5PracticeSaveMessage" style="font-weight: 600;">Practice session stopped (not auto-saved).</span>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="c5SavePracticeButton" onclick="saveC5PracticeSession()">Save Practice Session</button>
+              <button type="button" onclick="clearLaps()">Clear</button>
+            </div>
+          </div>
+        </div>
         <div id="raceCountdownOverlay" class="race-countdown-overlay" style="display: none;" aria-hidden="true">
           <span id="raceCountdownNumber">10</span>
         </div>
@@ -223,6 +245,7 @@
               <!-- Lap rows added dynamically -->
             </tbody>
           </table>
+          <div id="raceLiveStatus" class="race-live-status" aria-live="polite"></div>
         </div>
 
         <!-- Personal Mode: Lap Analysis -->
@@ -525,7 +548,7 @@
       <div class="modal-content marshal-modal-content">
         <div class="marshal-header">
           <div>
-            <h3 id="marshalTitle" style="margin: 0" data-i18n="history.edit_modal_title">Edit Race</h3>
+            <h3 id="marshalTitle" style="margin: 0; display: inline-flex; align-items: center; gap: 8px;"><span id="marshalTitleText" data-i18n="history.edit_modal_title">Edit Race</span><span id="marshalLiveBadge" class="marshal-live-badge" style="display:none">LIVE</span></h3>
             <p id="marshalMeta" class="marshal-meta" aria-live="polite"></p>
           </div>
           <button type="button" onclick="closeMarshalModal()" class="marshal-btn marshal-btn-secondary" data-i18n="history.close">Close</button>
@@ -583,6 +606,7 @@
                 <button type="button" class="marshal-btn marshal-zoom-btn" onclick="marshalZoomIn()" title="Zoom in" aria-label="Zoom in" data-i18n-title="history.marshal_zoom_in" data-i18n-aria-label="history.marshal_zoom_in">+</button>
                 <button type="button" class="marshal-btn marshal-zoom-btn" onclick="marshalZoomOut()" title="Zoom out" aria-label="Zoom out" data-i18n-title="history.marshal_zoom_out" data-i18n-aria-label="history.marshal_zoom_out">−</button>
                 <button type="button" class="marshal-btn marshal-zoom-btn" onclick="marshalZoomReset()" data-i18n="history.marshal_zoom_reset">Reset</button>
+                <button type="button" id="marshalRefreshLiveBtn" class="marshal-btn marshal-zoom-btn" onclick="refreshLiveMarshalTrace()" style="display:none" title="Fetch latest RSSI samples from the running race">↻ Live</button>
               </div>
             </div>
 
@@ -618,13 +642,24 @@
                 <input type="range" min="0" max="254" step="1" id="marshalExit" value="100" oninput="updateMarshalThresholds()" class="calib-slider exit-slider" aria-valuemin="0" aria-valuemax="254" />
                 <div class="calib-threshold-hint" data-i18n="history.marshal_exit_hint">Used only for Recalculate preview (does not change device config)</div>
               </div>
+              <div class="calib-threshold-item">
+                <div class="calib-threshold-header">
+                  <label for="marshalMinLap">Min Lap (s)</label>
+                  <span id="marshalMinLapSpan" class="calib-threshold-value">2.0s</span>
+                </div>
+                <input type="number" min="0.5" max="60" step="0.1" id="marshalMinLap" value="2.0" oninput="updateMarshalMinLap()" class="calib-select" style="width:100%;" />
+                <div class="calib-threshold-hint">Minimum lap time used by Recalculate preview</div>
+              </div>
             </div>
 
             <div class="marshal-actions">
               <button type="button" id="marshalRecalcBtn" onclick="marshalRecalculate()" class="marshal-btn" data-i18n="history.marshal_recalc">Recalculate Laps</button>
+              <button type="button" id="marshalApplyThresholdsBtn" onclick="marshalApplyThresholds()" class="marshal-btn" hidden style="display:none">Apply to Current Pilot</button>
+              <button type="button" id="marshalDiscardBtn" onclick="marshalToggleDiscardSelected()" class="marshal-btn" disabled hidden title="Keep the pass but stop it counting (restore it later)" data-i18n="history.marshal_discard_pass">Discard Selected</button>
               <button type="button" id="marshalDeleteBtn" onclick="marshalDeleteSelected()" class="marshal-btn marshal-btn-danger" disabled data-i18n="history.marshal_delete_pass">Delete Selected Pass</button>
-              <button type="button" onclick="saveRaceChanges()" class="marshal-btn marshal-btn-primary" data-i18n="history.edit_save">Save Changes</button>
+              <button type="button" id="marshalSaveBtn" onclick="saveRaceChanges()" class="marshal-btn marshal-btn-primary" data-i18n="history.edit_save">Save Changes</button>
             </div>
+            <p id="marshalThresholdStatus" role="status" hidden></p>
           </div>
 
           <aside class="marshal-list-col" aria-label="Pass list" data-i18n-aria-label="history.marshal_pass_list_aria">
@@ -841,6 +876,15 @@
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.race_setup.max_heat_time_tip">Tip: Set to 0 for unlimited heat time. Otherwise the race auto-stops after the selected duration.</div>
 
               <div class="config-item">
+                <label for="finishGrace" data-i18n="settings.race_setup.finish_grace">Finish Lap Grace:</label>
+                <div class="input-with-value">
+                  <span class="val">30s</span>
+                  <input type="range" id="finishGrace" step="5" min="0" max="120" value="30" oninput="updateFinishGrace(this,value)" />
+                </div>
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.race_setup.finish_grace_tip">When the heat time runs out, each pilot's next lap still counts and ends their race. The race stops once everyone has finished or this time runs out. 0 stops the race at the horn.</div>
+
+              <div class="config-item">
                 <label for="minLap" data-i18n="settings.race_setup.min_lap">Minimum Lap Time:</label>
                 <div class="input-with-value">
                   <span class="val">10.0s</span>
@@ -880,6 +924,7 @@
                     <option value="high" data-i18n="settings.tts.beep_high">High</option>
                     <option value="low" data-i18n="settings.tts.beep_low">Low</option>
                     <option value="double" data-i18n="settings.tts.beep_double">Double</option>
+                    <option value="muted" data-i18n="settings.tts.beep_muted">Muted (no beeps)</option>
                   </select>
                   <button type="button" id="previewBrowserBeep" onclick='beep(100, 330, "square")' data-i18n="settings.tts.beep_preview">Preview</button>
                 </div>
@@ -920,21 +965,37 @@
               <div class="config-item">
                 <label for="raceCountdownMode" data-i18n="settings.tts.race_countdown">Race Countdown:</label>
                 <select id="raceCountdownMode" onchange="onRaceCountdownModeChange(this)">
-                  <option value="0" data-i18n="settings.tts.countdown_options.less_than_5">Less than 5</option>
-                  <option value="1" selected data-i18n="settings.tts.countdown_options.ten_second">10 Second Countdown</option>
+                  <option value="0" selected data-i18n="settings.tts.countdown_options.less_than_5">Less than 5</option>
+                  <option value="1" data-i18n="settings.tts.countdown_options.ten_second">10 Second Countdown</option>
                 </select>
               </div>
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.tts.race_countdown_tip">Less than 5: classic TTS cue with a random start within ~5 seconds. 10 Second Countdown: visible 10..1..GO overlay.</div>
 
               <div class="config-item">
-                <label for="lapFormatSelect" data-i18n="settings.tts.format">Lap Announcement Format:</label>
-                <select id="lapFormatSelect" onchange="saveLapFormat()">
-                  <option value="full" selected data-i18n="settings.tts.format_options.full">Pilot + Lap + Time</option>
-                  <option value="laptime" data-i18n="settings.tts.format_options.laptime">Lap + Time</option>
-                  <option value="timeonly" data-i18n="settings.tts.format_options.timeonly">Time Only</option>
+                <label for="lapPrefixSelect">Prefix Before Time:</label>
+                <select id="lapPrefixSelect" onchange="saveLapPrefix()">
+                  <option value="0">None (no prefix)</option>
+                  <option value="1" selected>Pilot Name (e.g. "Louis")</option>
+                  <option value="2">Channel (e.g. "R1")</option>
+                  <option value="3">Pilot Number (e.g. "Pilot 1")</option>
                 </select>
               </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.tts.examples">Examples: "Louis Lap 5, 12.34" / "Lap 5, 12.34" / "12.34"</div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Spoken before each lap callout so pilots know whose time it is. Channel ("R1") works great for practice and multi-pilot heats.</div>
+
+              <div class="config-item">
+                <label for="lapFormatSelect" data-i18n="settings.tts.format">Time Detail:</label>
+                <select id="lapFormatSelect" onchange="saveLapFormat()">
+                  <option value="laptime" selected data-i18n="settings.tts.format_options.laptime">Lap # + Time (e.g. "Lap 5, 12.34")</option>
+                  <option value="timeonly" data-i18n="settings.tts.format_options.timeonly">Time Only (e.g. "12.34")</option>
+                </select>
+              </div>
+              <div id="lapAnnouncementPreviewRow" class="config-item" style="align-items: center;">
+                <label>Sample Callout:</label>
+                <div style="display: flex; gap: 8px; flex: 1; align-items: center; flex-wrap: wrap;">
+                  <code id="lapAnnouncementPreview" style="padding: 6px 10px; border-radius: 6px; background: var(--bg-secondary); font-size: 13px;">"Louis Lap 5, 12.34"</code>
+                  <button type="button" id="previewLapCalloutBtn" onclick="previewLapAnnouncement()">Test Callout</button>
+                </div>
+              </div>
 
               <div class="config-item">
                 <label for="voiceSelect" data-i18n="settings.tts.voice">Voice:</label>
@@ -1163,6 +1224,12 @@
               </div>
 
               <div class="config-item">
+                <label for="ledCount" data-i18n="settings.led.count">Number of LEDs:</label>
+                <input type="number" id="ledCount" class="cfg-number" min="1" max="64" step="1" value="3" onchange="updateLedCount(this.value)" />
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.count_tip">Number of WS2812 LEDs connected to the LED pin (1–64).</div>
+
+              <div class="config-item">
                 <label for="ledManualOverride" data-i18n="settings.led.manual">Manual LED Control:</label>
                 <div style="flex: 1">
                   <label class="switch">
@@ -1173,112 +1240,8 @@
               </div>
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.manual_tip">When enabled, race events won't affect LED settings</div>
 
-              <h3 style="margin-top: 24px" data-i18n="settings.led.gate_leds">Gate LEDs (Webhooks)</h3>
-              <div class="config-item">
-                <label for="gateLEDsEnabled" data-i18n="settings.led.enable_gate">Enable Gate LEDs:</label>
-                <div style="flex: 1">
-                  <label class="switch">
-                    <input type="checkbox" id="gateLEDsEnabled" onchange="toggleGateLEDs(this.checked)" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-              </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.gate_tip">Send webhooks to external LED controllers during race events</div>
-
-              <div id="gateLEDOptions" style="display: none; margin-left: 24px; margin-top: 12px">
-                <div class="config-item">
-                  <label for="webhookRaceStart" data-i18n="settings.led.race_start">Race Start Flash:</label>
-                  <div style="flex: 1">
-                    <label class="switch">
-                      <input type="checkbox" id="webhookRaceStart" onchange="toggleWebhookRaceStart(this.checked)" />
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.race_start_tip">Send /RaceStart webhook (2x Green flashes)</div>
-
-                <div class="config-item" style="margin-top: 12px">
-                  <label for="webhookRaceStop" data-i18n="settings.led.race_stop">Race Stop Flash:</label>
-                  <div style="flex: 1">
-                    <label class="switch">
-                      <input type="checkbox" id="webhookRaceStop" onchange="toggleWebhookRaceStop(this.checked)" />
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.race_stop_tip">Send /RaceStop webhook (2x Red flashes)</div>
-
-                <div class="config-item" style="margin-top: 12px">
-                  <label for="webhookLap" data-i18n="settings.led.lap_flash">Lap Flash:</label>
-                  <div style="flex: 1">
-                    <label class="switch">
-                      <input type="checkbox" id="webhookLap" onchange="toggleWebhookLap(this.checked)" />
-                      <span class="slider"></span>
-                    </label>
-                  </div>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.lap_flash_tip">Send /Lap webhook (White flash)</div>
-
-                <div class="config-item" style="margin-top: 16px">
-                  <label for="leaderColorMode" data-i18n="settings.led.race_leader_color">Race Leader Color:</label>
-                  <select id="leaderColorMode" onchange="saveLeaderColorMode()">
-                    <option value="0" data-i18n="settings.led.leader_disabled">Disabled</option>
-                    <option value="1" data-i18n="settings.led.leader_highest_lap">Highest Lap Count</option>
-                    <option value="2" data-i18n="settings.led.leader_fastest_lap" data-i18n="analysis.fastest_lap">Fastest Lap</option>
-                    <option value="3" data-i18n="settings.led.leader_fastest_3" data-i18n="analysis.fastest_3_consec">Fastest 3 Consecutive</option>
-                    <option value="4" data-i18n="settings.led.leader_most_recent">Most Recent Lap</option>
-                    <option value="5" data-i18n="settings.led.leader_fastest_average">Fastest Average</option>
-                  </select>
-                </div>
-                <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.led.leader_tip">Automatically set gate LEDs to the race leader's pilot color</div>
-
-                <h4 style="margin-top: 20px; margin-bottom: 12px" data-i18n="settings.led.gate_control_title">Gate LED Control</h4>
-
-                <!-- All Gates Master Control -->
-                <div style="padding: 14px; background-color: var(--bg-secondary); border-radius: 8px; margin-bottom: 12px">
-                  <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer" onclick="document.getElementById('allGatesPanel').style.display = document.getElementById('allGatesPanel').style.display === 'none' ? 'block' : 'none'">
-                    <span style="font-weight: bold; font-size: 15px" data-i18n="settings.led.all_gates">All Gates</span>
-                    <span style="font-size: 12px; color: var(--secondary-color)" data-i18n="settings.led.master_control">Master Control</span>
-                  </div>
-                  <div id="allGatesPanel" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color)">
-                    <div class="config-item" style="margin-bottom: 8px">
-                      <label style="min-width: 80px" data-i18n="settings.led.effect">Effect:</label>
-                      <select id="gateEffectAll" style="flex: 1">
-                        <option value="off" data-i18n="settings.led.effects.off">Off</option>
-                        <option value="solid" selected data-i18n="settings.led.effects.solid">Solid</option>
-                        <option value="rainbow" data-i18n="settings.led.effects.rainbow">Rainbow</option>
-                        <option value="fade" data-i18n="settings.led.effects.fade">Color Fade</option>
-                        <option value="pulse" data-i18n="settings.led.effects.pulse">Pulse</option>
-                        <option value="sparkle" data-i18n="settings.led.effects.sparkle">Sparkle</option>
-                      </select>
-                    </div>
-                    <div class="config-item" style="margin-bottom: 8px">
-                      <label style="min-width: 80px" data-i18n="settings.led.color">Color:</label>
-                      <input type="color" id="gateColorAll" value="#FF0000" style="height: 36px; flex: 1; max-width: 80px; border: 2px solid var(--border-color); border-radius: 4px" />
-                    </div>
-                    <div class="config-item" style="margin-bottom: 8px">
-                      <label style="min-width: 80px" data-i18n="settings.led.brightness_short">Brightness:</label>
-                      <div style="flex: 1; display: flex; align-items: center; gap: 8px">
-                        <input type="range" id="gateBrightnessAll" min="0" max="255" value="200" style="flex: 1" oninput="document.getElementById('gateBrightnessAllVal').textContent=this.value" />
-                        <span id="gateBrightnessAllVal" style="font-size: 13px; min-width: 28px">200</span>
-                      </div>
-                    </div>
-                    <div class="config-item" style="margin-bottom: 12px">
-                      <label style="min-width: 80px" data-i18n="settings.led.speed_short">Speed:</label>
-                      <div style="flex: 1; display: flex; align-items: center; gap: 8px">
-                        <input type="range" id="gateSpeedAll" min="1" max="100" value="50" style="flex: 1" oninput="document.getElementById('gateSpeedAllVal').textContent=this.value" />
-                        <span id="gateSpeedAllVal" style="font-size: 13px; min-width: 28px">50</span>
-                      </div>
-                    </div>
-                    <button onclick="sendToAllGates()" style="width: 100%; background-color: var(--accent-color)" data-i18n="settings.led.apply_all_gates">Apply to All Gates</button>
-                  </div>
-                </div>
-
-                <!-- Individual Gate Devices -->
-                <div id="gateDevicesList">
-                  <p style="color: var(--secondary-color); text-align: center; padding: 12px; font-size: 13px" data-i18n="settings.led.loading_gates">Loading gate devices...</p>
-                </div>
-              </div>
+              <h3 data-i18n="settings.led.gate_leds">Gate LED controllers</h3>
+              <div id="gateLedBehaviourMount" class="gl-mount"></div>
             </div>
 
             <!-- WiFi & Connection Section -->
@@ -1295,6 +1258,54 @@
                 <label for="pwd" data-i18n="settings.wifi.password">WiFi Password:</label>
                 <input type="password" id="pwd" maxlength="32" placeholder="Enter WiFi password" data-i18n-placeholder="settings.wifi.placeholder_pwd" />
               </div>
+
+              <section id="ntfySection">
+                <h3 data-i18n="settings.ntfy.title">Phone notifications (ntfy.sh)</h3>
+                <p data-i18n="settings.ntfy.description">Subscribe to the same topic in the ntfy app. When the gate joins Wi-Fi, tap the notification to open the gate. Choose a long, hard-to-guess topic because unprotected ntfy.sh topics are public.</p>
+                <div class="config-item">
+                  <label for="ntfyTopic" data-i18n="settings.ntfy.topic">ntfy topic</label>
+                  <div class="cfg-inline-field">
+                    <input type="text" id="ntfyTopic" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                    <button type="button" id="ntfySave" onclick="saveNtfyTopic()" data-i18n="settings.ntfy.save">Save topic</button>
+                  </div>
+                </div>
+                <p data-i18n="settings.ntfy.hint">Use letters, digits, underscores or hyphens. Save a blank topic to turn notifications off.</p>
+                <p id="ntfyStatus" role="status"></p>
+              </section>
+
+              <h3 data-i18n="settings.wifi.region_title">Wi-Fi Region</h3>
+              <div class="config-item">
+                <label for="wifiRegion" data-i18n="settings.wifi.region">Region</label>
+                <select id="wifiRegion" onchange="showWifiRegion(); autoSaveConfig()"></select>
+              </div>
+              <p id="wifiRegionPower"></p>
+              <p><strong data-i18n="settings.wifi.region_notice">It is your responsibility to select the region where the gate is used. The region sets the Wi-Fi transmit power.</strong></p>
+
+              <h3 data-i18n="settings.wifi.performance">Wi-Fi Performance</h3>
+              <div class="config-item">
+                <label for="wifiProfile">Profile</label>
+                <select id="wifiProfile" onchange="showWifiProfile()">
+                  <option value="0">Compatibility</option>
+                  <option value="1">Extended Range</option>
+                  <option value="2">Custom</option>
+                </select>
+              </div>
+              <div id="wifiCustom" hidden>
+                <div class="config-item">
+                  <label for="wifiChannel">Hotspot channel</label>
+                  <select id="wifiChannel"><option value="0">Automatic</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option></select>
+                </div>
+                <div class="config-item">
+                  <label for="wifiSleep">Station power</label>
+                  <select id="wifiSleep"><option value="0">Minimum modem sleep</option><option value="1">Always awake</option></select>
+                </div>
+                <div class="config-item">
+                  <label for="wifiAdaptive">Live telemetry</label>
+                  <select id="wifiAdaptive"><option value="0">Standard</option><option value="1">Adaptive</option></select>
+                </div>
+              </div>
+              <p id="wifiHint"></p>
+              <p>ELRS fixes the hotspot to channel 1. Restart to apply changes. Leave the SSID blank for hotspot mode.</p>
 
               <!-- Timer Address removed - hostname is now always fpvgate.local
               <h3 data-i18n="settings.sync.timer_address">Timer Address</h3>
@@ -1314,6 +1325,48 @@
               </div>
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.sync.timer_address_tip">Set unique address if using multiple FPVGate devices on same network</div>
               -->
+
+              <h3 data-i18n="settings.eth.identity_title">Gate Identity</h3>
+              <div class="config-item">
+                <label for="gateName" data-i18n="settings.eth.gate_name">Gate Name:</label>
+                <input type="text" id="gateName" maxlength="23" placeholder="e.g. Start Gate or Gate 1" data-i18n-placeholder="settings.eth.gate_name_placeholder" />
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.gate_name_tip">Shown in multi-gate discovery and third-party timing apps (RotorHazard, LapStream, SlapRF). Leave blank for default.</span></div>
+
+              <h3 data-i18n="settings.eth.title">Ethernet (Wired LAN)</h3>
+              <div id="ethLiveStatus" style="margin-bottom: 12px; padding: 10px 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color);">Ethernet status: checking...</div>
+              <div class="config-item">
+                <label for="ethStaticEnabled" data-i18n="settings.eth.static_ip">Use Static IP:</label>
+                <label class="switch">
+                  <input type="checkbox" id="ethStaticEnabled" onchange="updateEthernetFieldVisibility()" />
+                  <span class="slider round"></span>
+                </label>
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.static_ip_tip">Skip DHCP and assign the IP below immediately on cable link-up. Ideal for field use without a router.</span></div>
+              <div class="config-item">
+                <label for="ethIp" data-i18n="settings.eth.ip">Static / Fallback IP:</label>
+                <input type="text" id="ethIp" maxlength="15" placeholder="192.168.8.1" value="192.168.8.1" />
+              </div>
+              <div class="config-item">
+                <label for="ethSubnet" data-i18n="settings.eth.subnet">Subnet Mask:</label>
+                <input type="text" id="ethSubnet" maxlength="15" placeholder="255.255.255.0" value="255.255.255.0" />
+              </div>
+              <div class="config-item">
+                <label for="ethGateway" data-i18n="settings.eth.gateway">Gateway (optional):</label>
+                <input type="text" id="ethGateway" maxlength="15" placeholder="0.0.0.0" value="0.0.0.0" />
+              </div>
+              <div class="config-item">
+                <label for="ethDns" data-i18n="settings.eth.dns">DNS (optional):</label>
+                <input type="text" id="ethDns" maxlength="15" placeholder="0.0.0.0" value="0.0.0.0" />
+              </div>
+              <div class="config-item">
+                <label for="ethDhcpTimeoutSec" data-i18n="settings.eth.dhcp_timeout">DHCP Fallback Timeout (s):</label>
+                <input type="number" id="ethDhcpTimeoutSec" min="5" max="120" step="1" value="45" />
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px"><span data-i18n="settings.eth.dhcp_timeout_tip">Seconds to wait for a DHCP server before falling back to the IP above (used when Static IP is off).</span></div>
+              <div style="margin-top: 12px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; border-left: 4px solid var(--primary-color); font-size: 13px; line-height: 1.45;">
+                <strong>Direct Ethernet cable (no DHCP router):</strong> When Static IP is off, FPVGate waits for DHCP (default 45 s) and then automatically falls back to <code>192.168.8.1</code> (or your configured IP above). Set your laptop's Ethernet adapter to static IP <code>192.168.8.2</code>, subnet <code>255.255.255.0</code>, and open <code>http://192.168.8.1/</code>. Enable <strong>Use Static IP</strong> above to skip the DHCP wait entirely.
+              </div>
 
               <h3 data-i18n="settings.sync.title">Race Synchronization</h3>
               <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
@@ -1366,7 +1419,7 @@
               <h2 data-i18n="settings.elrs.title">ELRS Backpack</h2>
               <form id="elrsForm" onsubmit="saveElrsSettings(event)">
                 <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
-                  <p style="margin: 0" data-i18n="settings.elrs.description">Start and stop a race from a switch on your ExpressLRS radio, through its backpack. No extra hardware. Needs the C5 receiver, and FPVGate in hotspot mode, which moves to Wi-Fi channel 1. USB networking and Ethernet keep working.</p>
+                  <p style="margin: 0" data-i18n="settings.elrs.description">Talk to ExpressLRS backpacks on your binding phrase: start and stop a race from a switch on your radio (C5 receiver only), and show one pilot's lap times in their goggles. No extra hardware. Needs FPVGate in hotspot mode, which moves to Wi-Fi channel 1. USB networking and Ethernet keep working.</p>
                 </div>
                 <div class="config-item">
                   <label><input type="checkbox" id="elrsEnabled" /> <span data-i18n="settings.elrs.enable">Enable ELRS backpack</span></label>
@@ -1390,6 +1443,45 @@
                   <p style="margin: 0" data-i18n="settings.elrs.race_hint">On the radio, open the ExpressLRS Lua script, go to Backpack, and set DVR Rec to the switch you want. Never use your arm switch. Switch on starts the race, switch off stops it. The gate beeps when a race starts; no beep means it was refused, and the status below says why.</p>
                 </div>
 
+                <h3 data-i18n="settings.elrs.osd_title">Goggle lap times (OSD, experimental)</h3>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsOsd" /> <span data-i18n="settings.elrs.osd_enable">Show lap times in the pilot's goggles</span></label>
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdPilot" data-i18n="settings.elrs.osd_pilot">Pilot slot (C5 receiver):</label>
+                  <select id="elrsOsdPilot">
+                    <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+                    <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+                  </select>
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdLayout" data-i18n="settings.elrs.osd_layout">Layout:</label>
+                  <select id="elrsOsdLayout" onchange="clampElrsOsdPosition()">
+                    <option value="0" data-i18n="settings.elrs.osd_layout_rows">Two rows</option>
+                    <option value="1" data-i18n="settings.elrs.osd_layout_column">Narrow column</option>
+                  </select>
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdRow" data-i18n="settings.elrs.osd_row">Top row (0 is the top):</label>
+                  <input type="number" id="elrsOsdRow" min="0" max="13" step="1" value="3" onchange="clampElrsOsdPosition()" />
+                </div>
+                <div class="config-item">
+                  <label for="elrsOsdCol" data-i18n="settings.elrs.osd_col">Left column (0 is the left edge):</label>
+                  <input type="number" id="elrsOsdCol" min="0" max="18" step="1" value="1" onchange="clampElrsOsdPosition()" />
+                </div>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsOsdIdle" checked /> <span data-i18n="settings.elrs.osd_idle">Show gate status and RSSI between races</span></label>
+                </div>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsOsdClearOnStop" /> <span data-i18n="settings.elrs.osd_clear_on_stop">Hide lap times when the race stops</span></label>
+                </div>
+                <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color)">
+                  <p style="margin: 0" data-i18n="settings.elrs.osd_hint">Experimental and not yet tested on hardware. Needs an ExpressLRS backpack in the goggles on the same binding phrase; written for HDZero goggles. Shows the last lap and the best three consecutive laps. With the C5 receiver, choose the pilot's slot; with the built-in receiver the gate's own laps are shown.</p>
+                </div>
+                <div class="config-item">
+                  <button type="button" id="elrsOsdTest" onclick="testElrsOsd()" style="background-color: var(--secondary-color)" data-i18n="settings.elrs.osd_test">Send a display test</button>
+                </div>
+
                 <div style="display: flex; gap: 12px; margin-top: 16px">
                   <button type="submit" id="elrsSave" style="flex: 1" data-i18n="settings.elrs.save">Save and restart</button>
                   <button type="button" onclick="loadElrsSettings(false)" style="flex: 1; background-color: var(--secondary-color)" data-i18n="settings.elrs.refresh">Refresh status</button>
@@ -1400,60 +1492,8 @@
 
             <!-- Webhooks Section -->
             <div id="settings-webhooks" class="settings-section">
-              <h2 data-i18n="settings.webhooks.title">Webhooks</h2>
-
-              <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
-                <p style="margin: 0 0 8px 0"><strong data-i18n="settings.webhooks.description">Send HTTP POST requests to external LED controllers during race events.</strong></p>
-                <p style="margin: 0; color: var(--secondary-color)" data-i18n="settings.webhooks.sub_description">Configure IP addresses to trigger webhooks: /Lap, /RaceStart, /RaceStop, /GhostLap, /off, /flash</p>
-              </div>
-
-              <div class="config-item">
-                <label for="webhooksEnabled" data-i18n="settings.webhooks.enable">Enable Webhooks:</label>
-                <div style="flex: 1">
-                  <label class="switch">
-                    <input type="checkbox" id="webhooksEnabled" onchange="toggleWebhooks(this.checked)" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-              </div>
-              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.webhooks.enable_tip">Enable to send webhooks to configured devices</div>
-
-              <div id="webhooksContent" style="display: none">
-                <h3 data-i18n="settings.webhooks.endpoints">Webhook Endpoints</h3>
-
-                <div style="margin-bottom: 16px">
-                  <div class="config-item">
-                    <label for="webhookIP" data-i18n="settings.webhooks.controller_ip">LED Controller IP:</label>
-                    <input type="text" id="webhookIP" placeholder="e.g. 192.168.0.75" maxlength="15" pattern="\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}" style="flex: 1" data-i18n-placeholder="settings.webhooks.placeholder_ip" />
-                  </div>
-                  <button onclick="addWebhook()" style="width: 100%; margin-top: 8px" data-i18n="settings.webhooks.add">Add Webhook</button>
-                </div>
-
-                <div id="webhooksList" style="margin-top: 16px">
-                  <h4 style="margin-bottom: 12px" data-i18n="settings.webhooks.configured">Configured Webhooks</h4>
-                  <div id="webhooksListContent">
-                    <p style="color: var(--secondary-color); text-align: center; padding: 16px" data-i18n="settings.webhooks.no_webhooks">No webhooks configured yet</p>
-                  </div>
-                </div>
-
-                <div style="margin-top: 24px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px">
-                  <h4 style="margin: 0 0 8px 0" data-i18n="settings.webhooks.test">Test Webhook</h4>
-                  <p style="margin: 0 0 12px 0; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.webhooks.test_description">Send a test flash to all configured webhooks</p>
-                  <button onclick="testWebhook()" style="width: 100%; background-color: var(--accent-color)" data-i18n="settings.webhooks.send_test">Send Test Flash</button>
-                </div>
-
-                <div style="margin-top: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px">
-                  <h4 style="margin: 0 0 8px 0" data-i18n="settings.webhooks.events_title">Webhook Events:</h4>
-                  <ul style="margin: 0; padding-left: 20px; color: var(--secondary-color)">
-                    <li><strong>/Lap</strong> - <span data-i18n="settings.webhooks.event_lap">White flash (0.5s) on lap completion</span></li>
-                    <li><strong>/RaceStart</strong> - <span data-i18n="settings.webhooks.event_start">2x green flashes on race start</span></li>
-                    <li><strong>/RaceStop</strong> - <span data-i18n="settings.webhooks.event_stop">2x red flashes on race stop</span></li>
-                    <li><strong>/GhostLap</strong> - <span data-i18n="settings.webhooks.event_ghost">White flash on ghost lap (future)</span></li>
-                    <li><strong>/off</strong> - <span data-i18n="settings.webhooks.event_off">Turn off LEDs</span></li>
-                    <li><strong>/flash</strong> - <span data-i18n="settings.webhooks.event_flash">Manual white flash</span></li>
-                  </ul>
-                </div>
-              </div>
+              <h2 data-i18n="settings.webhooks.title">LED controllers</h2>
+              <div id="ledControllersMount" class="gl-mount"></div>
             </div>
 
             <!-- User Interface Section -->
@@ -1495,31 +1535,29 @@
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.ui.history_advanced_filters_tip">Show the full filter panel on the Race History tab: pilot, text, date and lap filters. Off shows just the sort dropdown. Remembered on this device.</div>
 
               <h3 data-i18n="settings.system.race_analytics_title">Race Analytics Display</h3>
-              <div data-i18n="settings.system.race_analytics_desc" style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color);">
-                Fastest lap, fastest 3 consecutive, best 3 laps and median lap are always shown on the Race tab. Choose which charts to show below them; each one you turn on gets a tab there.
-              </div>
+              <p class="cfg-section-lead" data-i18n="settings.system.race_analytics_desc">Fastest lap, fastest 3 consecutive, best 3 laps and median lap are always shown on the Race tab. Choose which charts to show below them; each one you turn on gets a tab there.</p>
 
-              <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 10px; padding: 12px; background-color: var(--bg-secondary); border-radius: 6px;">
-                <label class="switch" style="flex-shrink: 0;">
-                  <input type="checkbox" id="raceAnalyticsToggleConsistency" onchange="toggleRaceAnalyticsPanel('consistency', this.checked)" />
-                  <span class="slider"></span>
-                </label>
-                <div>
-                  <div style="font-weight: bold; font-size: 14px;">Consistency</div>
-                  <div style="font-size: 12px; color: var(--secondary-color); margin-top: 2px;">Show distribution and spread of lap times</div>
+              <div class="config-item">
+                <label for="raceAnalyticsToggleConsistency">Consistency:</label>
+                <div style="flex: 1">
+                  <label class="switch">
+                    <input type="checkbox" id="raceAnalyticsToggleConsistency" onchange="toggleRaceAnalyticsPanel('consistency', this.checked)" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
               </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Show distribution and spread of lap times</div>
 
-              <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 6px;">
-                <label class="switch" style="flex-shrink: 0;">
-                  <input type="checkbox" id="raceAnalyticsToggleLapTimes" onchange="toggleRaceAnalyticsPanel('lapTimes', this.checked)" />
-                  <span class="slider"></span>
-                </label>
-                <div>
-                  <div style="font-weight: bold; font-size: 14px;" data-i18n="analysis.panel_lap_times">Lap Times</div>
-                  <div style="font-size: 12px; color: var(--secondary-color); margin-top: 2px;" data-i18n="settings.system.race_analytics_lap_times_desc">Show per-lap trend chart for all pilots</div>
+              <div class="config-item">
+                <label for="raceAnalyticsToggleLapTimes" data-i18n="analysis.panel_lap_times">Lap Times</label>
+                <div style="flex: 1">
+                  <label class="switch">
+                    <input type="checkbox" id="raceAnalyticsToggleLapTimes" onchange="toggleRaceAnalyticsPanel('lapTimes', this.checked)" />
+                    <span class="slider"></span>
+                  </label>
                 </div>
               </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px" data-i18n="settings.system.race_analytics_lap_times_desc">Show per-lap trend chart for all pilots</div>
 
               <div id="eventDirectorPreferences"></div>
               <h3>Event Mode</h3>
@@ -1533,6 +1571,16 @@
                 </div>
               </div>
               <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Adds the Event tab for running club races and events: pilots, groups, heats and results. Needs the ESP32-C5 receiver. Saved on the gate, so every device sees it. Leave off for solo flying.</div>
+              <div class="config-item">
+                <label for="practiceMode">Practice Mode:</label>
+                <div style="flex: 1">
+                  <label class="switch">
+                    <input type="checkbox" id="practiceMode" onchange="applyPracticeMode(this.checked); autoSaveConfig()" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div style="font-size: 12px; color: var(--secondary-color); margin-left: 170px; margin-top: -8px">Start immediately with no countdown, no lap limit, and no heat timer. Keeps the latest 63 laps per pilot in RAM without growth and lets you optionally save the session after stopping.</div>
             </div>
 
             <!-- System Section -->
@@ -1840,6 +1888,18 @@
                 <a href="https://fpvgate.xyz/flasher" target="_blank" class="update-link" data-i18n="settings.firmware.open_page">Open Web Flasher</a>
               </div>
 
+              <section id="sdSetupSection" hidden>
+                <h3 data-i18n="settings.sd_setup.title">SD card setup</h3>
+                <div class="ota-panel">
+                  <p class="ota-hint" data-i18n="settings.sd_setup.description">Your browser downloads the official voice packs and sends them to the gate. Keep this page open during the transfer. Use a FAT32 card with 96 MB free. Existing files are kept.</p>
+                  <div class="ota-actions">
+                    <button type="button" id="sdSetupButton" onclick="startSdSetup()" disabled data-i18n="settings.sd_setup.install">Set up SD card</button>
+                    <progress id="sdSetupProgress" value="0" max="100" hidden aria-label="SD card setup progress" data-i18n-aria-label="settings.sd_setup.progress"></progress>
+                  </div>
+                  <div id="sdSetupStatus" class="ota-progress-text" role="status"></div>
+                </div>
+              </section>
+
               <!-- The C5 receiver has its own firmware and versions
                    (FPVGateC5MK). The gate sends it over the link, so it is
                    shown only once a C5 answers. -->
@@ -1878,44 +1938,12 @@
               </div>
             </div>
 
-            <!-- OSD Section -->
+            <!-- OSD Section: rendered by broadcast-settings.js -->
             <div id="settings-osd" class="settings-section">
               <h2 data-i18n="settings.osd.title">On Screen Displays</h2>
-
-              <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
-                <p style="margin: 0" data-i18n="settings.osd.description">Use these overlays as OBS Browser Sources for live streaming.</p>
-              </div>
-
-              <h3 style="margin-top: 0" data-i18n="settings.osd.horizontal">Horizontal OSD</h3>
-              <div style="margin-bottom: 8px; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.osd.horizontal_desc">Standard horizontal layout for 16:9 streams</div>
-              <div style="display: flex; gap: 8px; margin-bottom: 16px">
-                <button onclick="openHorizontalOSD()" style="flex: 1; padding: 10px 16px" data-i18n="settings.osd.open">Open</button>
-                <button onclick="copyHorizontalOSDUrl()" style="padding: 10px 16px; background-color: var(--secondary-color)" data-i18n="settings.osd.copy_url">Copy URL</button>
-              </div>
-
-              <h3 data-i18n="settings.osd.vertical">Vertical OSD</h3>
-              <div style="margin-bottom: 8px; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.osd.vertical_desc">Vertical layout for portrait streams or side panels</div>
-              <div style="display: flex; gap: 8px; margin-bottom: 16px">
-                <button onclick="openVerticalOSD()" style="flex: 1; padding: 10px 16px" data-i18n="settings.osd.open">Open</button>
-                <button onclick="copyVerticalOSDUrl()" style="padding: 10px 16px; background-color: var(--secondary-color)" data-i18n="settings.osd.copy_url">Copy URL</button>
-              </div>
-
-              <h3 data-i18n="settings.osd.handcam">Handcam Overlay</h3>
-              <div style="margin-bottom: 8px; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.osd.handcam_desc">Compact handcam-focused overlay with optional live RSSI panel</div>
-              <div style="display: flex; gap: 8px; margin-bottom: 16px">
-                <button onclick="openHandcamOverlay()" style="flex: 1; padding: 10px 16px" data-i18n="settings.osd.open">Open</button>
-                <button onclick="copyHandcamOverlayUrl()" style="padding: 10px 16px; background-color: var(--secondary-color)" data-i18n="settings.osd.copy_url">Copy URL</button>
-              </div>
-
-              <h3 data-i18n="settings.osd.obs_setup">OBS Browser Source Setup</h3>
-              <div style="padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px">
-                <ol style="margin: 0; padding-left: 20px; color: var(--text-color)">
-                  <li data-i18n="settings.osd.obs_step1">1. Click "Open" to preview the OSD in a new tab</li>
-                  <li data-i18n="settings.osd.obs_step2">2. Click "Copy URL" to copy the link</li>
-                  <li data-i18n="settings.osd.obs_step3">3. In OBS, add a Browser Source and paste the URL</li>
-                  <li data-i18n="settings.osd.obs_step4">4. Set width to 1920 and height to 1080 (or 1080x1920 for vertical)</li>
-                </ol>
-              </div>
+              <div id="osdBroadcastHost" class="osd-host"></div>
+              <div id="osdSingleHost" class="osd-host"></div>
+              <div id="osdCustomHost" class="osd-host"></div>
             </div>
 
             <!-- Diagnostics Section -->
@@ -1934,6 +1962,9 @@
                 </label>
               </div>
 
+
+              <button type="button" id="sdMountRetryButton" onclick="retrySdMount()" data-i18n="settings.diagnostics.sd_retry">Retry SD mount</button>
+              <p id="sdMountRetryStatus" role="status" aria-live="polite"></p>
 
               <h3 data-i18n="settings.diagnostics.hardware_tests">Hardware Tests</h3>
               <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
@@ -2085,7 +2116,7 @@
       (async () => {
         const styles = ["style.css", "settings-ui.css", "history-ui.css", "calib-styles.css"];
         for (const file of styles) { const style=document.createElement('style'); style.textContent=await download(file); document.head.appendChild(style); }
-        const scripts = ["jquery-3.7.1.min.js", "i18n.js", "audio-announcer.js", "smoothie.js", "history-filters.js", "script.js", "race-trace.js", "c5-multipilot.js", "event-director-ui.js", "event.js", "settings-ui.js", "history-analysis.js", "history-ui.js"], downloaded = [];
+        const scripts = ["jquery-3.7.1.min.js", "i18n.js", "audio-announcer.js", "smoothie.js", "history-filters.js", "script.js", "race-trace.js", "c5-multipilot.js", "event-director-ui.js", "event.js", "gate-leds.js", "broadcast-settings.js", "custom-overlays.js", "settings-ui.js", "history-analysis.js", "history-ui.js"], downloaded = [];
         for (const file of scripts) downloaded.push([file, await download(file)]);
         let executionError = null;
         const onError = event => { executionError = event.error || new Error(event.message); };

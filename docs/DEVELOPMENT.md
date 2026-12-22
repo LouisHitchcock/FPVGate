@@ -1,7 +1,7 @@
 # FPVGate development guide
 
-For the `V1.9.0` branch. The normal build label is
-`1.9.0-alpha-5`; `FPVGateC5MKAIO_EMAProbe` is a diagnostic variant.
+For FPVGate **v1.9.1**. Start from public GitHub `main` for contributions. `FPVGateC5MKAIO_EMAProbe` and the
+`FPVGateC5MKAIO_UARTTrace*` environments are diagnostic variants.
 Version strings come from `lib/VERSION/version.h`, not `platformio.ini`.
 
 ## Development setup
@@ -13,9 +13,9 @@ The PowerShell native script calls `g++` directly; the Jest config test also
 supports `CXX`.
 
 ```sh
-git clone --branch V1.9.0 https://github.com/LouisHitchcock/FPVGate.git
+git clone https://github.com/LouisHitchcock/FPVGate.git
 cd FPVGate
-python -m pip install platformio
+python -m pip install platformio==6.1.18
 npm install --prefix tests
 ```
 
@@ -45,7 +45,7 @@ Select the environment explicitly:
 
 Only the first six are packaged by `tools/package_release.py` and the manual
 CI matrix. `FPVGateLCDAIO.ini` is not included in `extra_configs`.
-See [hardware limitations](HARDWARE_GUIDE.md#choose-a-timer-and-receiver)
+See [hardware limitations](HARDWARE_GUIDE.md#choose-a-receiver)
 before treating retained targets as qualified builds.
 
 ## Building from source
@@ -64,14 +64,13 @@ the `pio` shim is unavailable in the active Python environment.
 
 Build both firmware and filesystem. `scripts/gzip_assets.py` compresses a staged
 copy of `data/` inside the build directory; edit uncompressed source assets.
-`scripts/patch_async_event_source.py` applies the disconnect-race fix to the
-downloaded web-server library. Do not hand-edit the PlatformIO dependency cache
+The [SSE build hook](../scripts/patch_async_sse_modern.py) patches the web-server library. Do not hand-edit the PlatformIO dependency cache
 as the permanent fix.
 
 Uploading LittleFS replaces the partition. Back up SD/flash history and traces
 first. EEPROM configuration is separate, and an erase/full reflash may also
 lose it. Partition changes need a full wired flash, not OTA; see
-[Getting started](GETTING_STARTED.md#upgrades-and-recovery).
+[Getting started](GETTING_STARTED.md#upgrading).
 
 ## Project structure
 
@@ -80,7 +79,7 @@ lose it. Partition changes need a full wired flash, not OTA; see
 | Source | Responsibility |
 | --- | --- |
 | `src/main.cpp` | Initialization, tasks and service polling |
-| `lib/CONFIG` | Board pins, EEPROM v24 and migrations |
+| `lib/CONFIG` | Board pins, EEPROM schema and migrations |
 | `lib/LAPTIMER` | Conventional timer |
 | `lib/RX5808` | Conventional RSSI receiver |
 | `lib/C5LINK` | UART protocol, sample queues and per-pilot peak detector |
@@ -96,9 +95,7 @@ lose it. Partition changes need a full wired flash, not OTA; see
 | `data/i18n.js`, `data/locales/` | Locale loading and translations |
 
 HTTP listens on port 80. Live browser data is `/events` SSE; RotorHazard uses
-its separate `/api/rh/events` stream. The current UI does not need the old
-Electron wrapper or Web Serial transport. Do not describe SSE as WebSocket
-port 81.
+its separate `/api/rh/events` stream. The embedded UI uses SSE. The separate [Timing API v1](FPVGATE_API_V1.md) also exposes WebSocket and SSE endpoints.
 
 ## Firmware development
 
@@ -145,6 +142,8 @@ Browser audio requires a gesture and may use OS voices even with SD packs.
 
 ## Testing
 
+The release-targeted contributor checks exercise the production C5MK AIO build, clock-mapped slots, lap discard, and offline FPVScores export and uploader behaviour. See [release validation](RELEASE_PROCESS.md#contributor-ci-and-release-validation) for the Cloudflare manifest and delivery checks.
+
 From the repository root:
 
 ```sh
@@ -176,7 +175,7 @@ for diagnostic variants and [validation plan](../tools/VALIDATION_PLAN.md)
 for device/load checks.
 
 A native simulator does not test FreeRTOS timing, real SD media, RF peaks or a
-camera timing reference. Read the [post-soak investigation](RH_POST_SOAK_INVESTIGATION.md)
+camera timing reference. Read the [post-soak investigation](engineering/RH_POST_SOAK_INVESTIGATION.md)
 before interpreting identical-input or live/Marshal comparisons as RF accuracy.
 
 ## Debugging

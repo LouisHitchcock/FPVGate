@@ -20,6 +20,8 @@ public:
         bool saveFailed = false;
         bool eventManaged = false;
         bool eventFailed = false;
+        bool practiceMode = false;
+        bool practiceUnsaved = false;
         uint32_t timestamp = 0;
         uint32_t savedTimestamp = 0;
         const char* reason = "";
@@ -34,6 +36,10 @@ public:
     bool consumeCountdownRequest();
     bool requestStop(); // also retries a failed save, without stopping twice
     bool requestClear();
+    bool requestDiscard();
+    bool requestSavePractice();
+    bool requestSyncRoster();
+    bool consumeSyncNotice();
     void update();
     Status status();
     const char* takeStateEvent();
@@ -45,21 +51,26 @@ private:
     RaceHistory* history_ = nullptr;
     C5RaceEvents* events_ = nullptr;
     bool historySaved_ = false;
-    enum class Command { None, Start, Stop, Clear };
+    bool practiceMode_ = false;
+    enum class Command { None, Start, Stop, Clear, Discard, SavePractice };
     Command command_ = Command::None;
     uint32_t requestedTimestamp_ = 0;
     bool stopAfterStart_ = false;
+    bool syncRosterRequested_ = false;
+    bool syncNoticePending_ = false;
     bool countdownRequested_ = false;
     bool countdownActive_ = false;
     uint32_t countdownUntilMs_ = 0;
     uint32_t lastTimestamp_ = 0;
     uint32_t heatMs_ = 0;
+    uint32_t graceMs_ = 0;
     float trackLength_ = 0;
     Status status_;
     RaceSession race_ = {};
     const char* event_ = nullptr;
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
     void start(uint32_t timestamp);
+    void syncLiveRoster();
     void finish(const char* reason);
     void save();
 };

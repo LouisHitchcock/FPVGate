@@ -102,6 +102,9 @@ class RaceRssiRecorder {
     uint32_t pendingSampleCount() const { return sampleCount; }
     uint16_t pendingIntervalMs() const { return intervalMs; }
     bool pendingTruncated() const { return truncated; }
+    bool isRecording() const { return recording; }
+    uint8_t getChannels() const { return channels; }
+    uint16_t getIntervalMs() const { return intervalMs; }
     // Rename pending capture to permanent sidecar for race timestamp; fills meta.
     bool attachToRace(uint32_t timestamp, RaceRssiMeta& outMeta);
     static String sidecarPathForTimestamp(uint32_t timestamp);
@@ -111,12 +114,15 @@ class RaceRssiRecorder {
     void cleanupOrphans();
 
     uint32_t droppedSamples() const { return dropped; }
+    bool timedOutOnEnd() const { return endTimedOut; }
+    bool flushActive(TickType_t timeout = pdMS_TO_TICKS(1500));
 
    private:
-    // One filled staging buffer handed to the writer task.
+    enum class WriteCmd : uint8_t { Data = 0, Flush = 1, Close = 2 };
     struct WriteJob {
         uint8_t index;
         uint16_t length;
+        WriteCmd cmd;
     };
 
     Storage* storage;
@@ -138,7 +144,9 @@ class RaceRssiRecorder {
     QueueHandle_t writeQueue;
     QueueHandle_t freeBuffers;
     TaskHandle_t writerTask;
+    SemaphoreHandle_t syncDone = nullptr;
     volatile bool writeFailed;
+    volatile bool endTimedOut = false;
 
     static void writerTaskEntry(void* arg);
     void runWriter();

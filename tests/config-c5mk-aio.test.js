@@ -13,6 +13,8 @@ const header = fs.readFileSync(path.join(root, 'lib/CONFIG/config.h'), 'utf8')
 function method(signature) {
     const start = source.indexOf(signature);
     if (start < 0) throw new Error(`Missing production method ${signature}`);
+    const lineEnd = source.indexOf('\n', start);
+    if (source.slice(start, lineEnd).trimEnd().endsWith('}')) return source.slice(start, lineEnd);
     const end = source.indexOf('\n}', start);
     return source.slice(start, end + 2);
 }
@@ -40,20 +42,63 @@ using std::min; using std::max;
 #define DEBUG(...) ((void)0)
 class JsonObject {}; class JsonDocument {}; class AsyncResponseStream {};
 using SemaphoreHandle_t = void*;
+constexpr int pdTRUE = 1, portMAX_DELAY = 1000;
+int stateDepth = 0;
+int xSemaphoreTakeRecursive(SemaphoreHandle_t, int) { ++stateDepth; return pdTRUE; }
+void xSemaphoreGiveRecursive(SemaphoreHandle_t) { assert(stateDepth > 0); --stateDepth; }
+int xSemaphoreTake(SemaphoreHandle_t, int) { return pdTRUE; }
+void xSemaphoreGive(SemaphoreHandle_t) {}
+struct portMUX_TYPE {};
+#define portMUX_INITIALIZER_UNLOCKED {}
+#define portENTER_CRITICAL(lock) ((void)(lock))
+#define portEXIT_CRITICAL(lock) ((void)(lock))
 ${header}
-static size_t strlcpy(char* dst, const char* src, size_t n) {
+static size_t testStrlcpy(char* dst, const char* src, size_t n) {
     size_t len = strlen(src); if (n) { size_t k = std::min(len, n - 1); memcpy(dst, src, k); dst[k] = 0; } return len;
 }
-struct Eeprom { laptimer_config_t image{}; void get(int, laptimer_config_t& out) { out = image; } } EEPROM;
+struct Eeprom {
+    laptimer_config_t image{};
+    void (*duringCommit)() = nullptr;
+    void get(int, laptimer_config_t& out) { out = image; }
+    void put(int, const laptimer_config_t& snapshot) { image = snapshot; }
+    bool commit() {
+        assert(stateDepth == 0);
+        if (duringCommit) duringCommit();
+        return true;
+    }
+} EEPROM;
+// Bind extracted firmware code to the fixture without shadowing host libc.
+#define strlcpy testStrlcpy
 ${helpers}
 ${method('void Config::initC5PilotIdentity()')}
+${method('void Config::initV25Fields()')}
+${method('void Config::initV26Fields()')}
 ${method('void Config::setDefaults(void)')}
 ${method('void Config::load(void)')}
 ${method('uint8_t Config::getReceiverRadio()')}
 ${method('void Config::setReceiverRadio(uint8_t radio)')}
-bool Config::write() { EEPROM.image = conf; modified = false; return true; }
+${method('uint16_t Config::getC5Frequency')}
+${method('uint8_t Config::getC5EnterRssi')}
+${method('uint8_t Config::getC5ExitRssi')}
+${method('uint8_t Config::getC5Gain')}
+${method('void Config::setC5PilotCount')}
+${method('void Config::setC5Profile')}
+${method('void Config::setC5PilotIdentity')}
+${method('void Config::setC5Gain')}
+${method('void Config::setEnterRssi')}
+${method('void Config::setExitRssi')}
+${method('void Config::readC5TimingProfiles')}
+${method('void Config::applyTimingBatch')}
+${method('void Config::applyTimingSlot')}
+${method('bool Config::write(void)')}
+#undef strlcpy
+static laptimer_config_t backup;
+bool Config::saveToSD(const laptimer_config_t& snapshot) { backup = snapshot; return true; }
 bool Config::loadFromSD() { return false; }
+Config* editing = nullptr;
 int main() {
+    configWriteMutex = &EEPROM;
+    configStateMutex = &backup;
     assert(strcmp(FPVGATE_BOARD_ID, "${boardId}") == 0);
     static_assert(C5_UART_TX_PIN == ${tx} && C5_UART_RX_PIN == ${rx}, "C5 wiring must match the board's documentation");
 #ifdef FPVGATE_C5MK_AIO
@@ -84,6 +129,40 @@ int main() {
         assert(c.getReceiverRadio() == (${defaultRadio} == 2 ? 2 : saved <= 2 ? saved : 0));
         assert(c.conf.frequency == 5695 && strcmp(c.conf.pilotName, "Preserve") == 0);
     }
+    c.setReceiverRadio(2);
+    c.modified = false;
+    const auto savedProfile = c.conf;
+    Config::TimingSlot slots[8]{};
+    slots[0] = {5658, 80, 65, "Pilot A", "", 0, true};
+    slots[1] = {0, 77, 62, "Pilot B", "", 0, false};
+    c.applyTimingBatch(slots, 3, 40, false);
+    Config::TimingProfile active[8]{};
+    c.readC5TimingProfiles(active);
+    assert(active[0].frequency == 5658 && active[0].enter == 80 && active[0].exit == 65);
+    assert(active[1].frequency == 0 && active[1].enter == 77 && active[1].exit == 62);
+    assert(c.getC5Gain() == 40);
+    assert(!c.modified);
+    assert(memcmp(&savedProfile, &c.conf, sizeof(c.conf)) == 0);
+    EEPROM.image = baseline;
+    EEPROM.image.version = 24U | CONFIG_MAGIC;
+    EEPROM.image.ethStaticEnabled = 0xff;
+    EEPROM.image.practiceMode = 0xff;
+    strcpy(EEPROM.image.pilotName, "V24Pilot");
+    c.load();
+    assert((c.conf.version & ~CONFIG_MAGIC_MASK) == 26U);
+    assert(strcmp(c.conf.pilotName, "V24Pilot") == 0);
+    assert(c.conf.ethStaticEnabled == 0 && c.conf.ethIp[0] == 192 && c.conf.ethIp[1] == 168 && c.conf.ethIp[2] == 8 && c.conf.ethIp[3] == 1);
+    assert(c.conf.ethDhcpTimeoutSec == 45 && c.conf.practiceMode == 0 && c.conf.gateName[0] == 0);
+    assert(c.conf.webhookNames[0][0] == 0);
+    c.setC5Gain(42);
+    editing = &c;
+    EEPROM.duringCommit = [] { editing->setC5Gain(65); };
+    assert(c.write());
+    assert(EEPROM.image.c5Gain == 42 && backup.c5Gain == 42);
+    assert(c.conf.c5Gain == 65 && c.modified);
+    EEPROM.duringCommit = nullptr;
+    assert(c.write());
+    assert(EEPROM.image.c5Gain == 65 && backup.c5Gain == 65 && !c.modified);
     puts("receiver defaults, 256 setter inputs, saved-config enforcement and pin map passed");
 }
 `;

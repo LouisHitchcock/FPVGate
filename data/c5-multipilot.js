@@ -54,6 +54,10 @@ const C5UI = (() => {
   let calib = { phase: "idle", ambient: [], samples: [], results: [] };
   let lastCards = 0;
   let geom = null;           // chart geometry from the last draw
+  let overlayGeom = null;    // debug overlay chart geometry from the last draw
+  const listeners = new Set();
+  let lastRaceState = false;
+  const emitChange = () => { listeners.forEach(fn => { try { fn(); } catch (_) {} }); };
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const now = () => performance.now() / 1000;
@@ -135,16 +139,35 @@ const C5UI = (() => {
           <div class="c5p-headctl">
             <select id="c5pBand" class="c5p-mini" title="Band">${bandOpts}</select>
             <button class="c5p-btn c5p-small" id="c5pFill" title="Put the band's channels in pilots 1-8">Fill</button>
-            <span class="c5p-step" title="Receiver gain"><span class="c5p-ctl-l">Gain</span><button class="c5p-btn c5p-small c5p-sq" data-gain="-1">−</button><input type="number" id="c5pGain" class="c5p-mini" min="0" max="89" value="${gain}"><button class="c5p-btn c5p-small c5p-sq" data-gain="1">+</button></span>
-            <button class="calib-wizard-btn" id="c5pCalStart" title="Measure the empty gate, then each pilot's passes, and set every threshold">Auto-calibrate</button>
+            <button class="calib-wizard-btn" id="c5pCalStart" title="Measure the empty gate and practice passes to suggest thresholds">Auto-calibrate</button>
           </div>
         </div>
         <div class="c5p-status" id="c5pStatus"><span class="c5p-dot"></span><span id="c5pStatusText">Waiting for data from FPVGate…</span><span class="c5p-save" id="c5pSave"></span></div>
         <div class="c5p-fillnote" id="c5pFillNote"></div>
+        <section class="c5p-livebar" id="c5pLiveBar" aria-label="Race adjustments" style="display:none">
+          <div class="c5p-lv-ml">
+            <label for="c5pLiveMinLap">Min lap</label>
+            <div class="c5p-lv-step">
+              <button type="button" class="c5p-lv-stepbtn" id="c5pLiveMinLapDec" aria-label="Decrease min lap">−</button>
+              <input type="number" id="c5pLiveMinLap" class="c5p-lv-inp" min="0.5" max="60" step="0.1" aria-label="Minimum lap time in seconds">
+              <span class="c5p-lv-unit">s</span>
+              <button type="button" class="c5p-lv-stepbtn" id="c5pLiveMinLapInc" aria-label="Increase min lap">+</button>
+            </div>
+          </div>
+          <div class="c5p-lv-rules">
+            <span class="c5p-lv-rule"><i class="c5p-lv-dot g"></i>Applies to new passes now</span>
+            <span class="c5p-lv-rule"><i class="c5p-lv-dot f"></i>Saved to flash on Stop</span>
+          </div>
+          <div class="c5p-lv-acts">
+            <span id="c5pLiveStatus" class="c5p-lv-status" role="status" aria-live="polite"></span>
+          </div>
+        </section>
         <div class="c5p-auto" id="c5pAuto">
           <span class="c5p-phase" id="c5pPhase"></span>
           <span class="c5p-count" id="c5pCalCount"></span>
           <button class="c5p-btn c5p-small" id="c5pCalStop" disabled>Calculate thresholds</button>
+          <button class="c5p-btn c5p-small" id="c5pCalApply" hidden>Apply suggestions</button>
+          <ul id="c5pCalPreview" hidden></ul>
         </div>
         <div class="c5p-main">
           <div class="c5p-left">
@@ -250,8 +273,6 @@ const C5UI = (() => {
 
   function wire() {
     $("#c5pFill").onclick = fillFromBand;
-    $("#c5pGain").onchange = e => setGain(+e.target.value);
-    document.querySelectorAll("[data-gain]").forEach(b => { b.onclick = () => setGain(gain + +b.dataset.gain); });
     $("#c5pWindow").onchange = e => { windowS = +e.target.value; };
     $("#c5pAllTh").onchange = e => { showAllThresholds = e.target.checked; };
     $("#c5pPause").onclick = () => {
@@ -261,7 +282,42 @@ const C5UI = (() => {
     };
     $("#c5pCalStart").onclick = startCalibration;
     $("#c5pCalStop").onclick = stopCalibration;
-
+    $("#c5pCalApply").onclick = applyCalibration;
+    const liveMinLapInp = $("#c5pLiveMinLap");
+    if (liveMinLapInp) {
+      const mlapEl = document.getElementById("minLap");
+      if (mlapEl && mlapEl.value) liveMinLapInp.value = mlapEl.value;
+      liveMinLapInp.onchange = async e => {
+        const sec = Math.max(0.5, Math.min(60, parseFloat(e.target.value) || 2));
+        e.target.value = sec.toFixed(1);
+        const mlap = document.getElementById("minLap");
+        if (mlap) mlap.value = sec.toFixed(1);
+        const st = $("#c5pLiveStatus");
+        if (st) st.textContent = "Updating min lap…";
+        try {
+          const r = await fetch("/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ minLap: Math.round(sec * 10) }),
+          });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          if (st) st.textContent = `Min lap set to ${sec.toFixed(1)}s`;
+        } catch (err) {
+          if (st) st.textContent = "Failed to update min lap";
+        }
+      };
+    }
+    const stepMinLap = (delta) => {
+      const inp = $("#c5pLiveMinLap");
+      if (!inp) return;
+      const cur = parseFloat(inp.value) || parseFloat(document.getElementById("minLap")?.value) || 2;
+      const next = Math.max(0.5, Math.min(60, Math.round((cur + delta) * 10) / 10));
+      inp.value = next.toFixed(1);
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const decBtn = $("#c5pLiveMinLapDec"), incBtn = $("#c5pLiveMinLapInc");
+    if (decBtn) decBtn.onclick = () => stepMinLap(-0.5);
+    if (incBtn) incBtn.onclick = () => stepMinLap(0.5);
     // The pilot rows and the selected-pilot editor share these handlers;
     // every pilot control carries its slot in data-i.
     const cards = document.getElementById("c5Panel");
@@ -296,10 +352,12 @@ const C5UI = (() => {
       } else if (t.classList.contains("c5p-pname") || t.classList.contains("c5p-pphon")) {
         pilots[i][t.classList.contains("c5p-pname") ? "name" : "phonetic"] = t.value.trim().slice(0, 20);
         scheduleSave();
+        emitChange();
       } else if (t.classList.contains("c5p-racechk")) {
         pilots[i].race = t.checked;
         refreshCardStates();
         scheduleSave();
+        emitChange();
       }
     });
     // Sliders and colours preview live; sliders save on change.
@@ -313,6 +371,7 @@ const C5UI = (() => {
       pilots[+t.dataset.i].color = t.value;
       refreshCardStates();
       scheduleSave();
+      emitChange();
     });
 
     const cv = document.getElementById("c5pChart");
@@ -340,6 +399,55 @@ const C5UI = (() => {
     };
     cv.addEventListener("pointerup", endDrag);
     cv.addEventListener("pointercancel", endDrag);
+    const handleChartDblClick = (e, g) => {
+      if (!live.race || typeof window.openLiveMarshalEditor !== "function") return;
+      const hit = hitTestChartPilot(e, g);
+      if (hit >= 0 && hit < 8) { focus = hit; refreshCardStates(); }
+      window.openLiveMarshalEditor(hit);
+    };
+    cv.addEventListener("dblclick", e => handleChartDblClick(e, geom));
+    const dbgCv = document.getElementById("debugC5Chart");
+    if (dbgCv && !dbgCv.dataset.marshalBound) {
+      dbgCv.dataset.marshalBound = "1";
+      dbgCv.addEventListener("dblclick", e => handleChartDblClick(e, overlayGeom));
+    }
+    cards.addEventListener("dblclick", e => {
+      if (!live.race || typeof window.openLiveMarshalEditor !== "function") return;
+      const row = e.target.closest(".c5p-row");
+      if (!row || e.target.matches("input")) return;
+      const slot = +row.dataset.i;
+      if (Number.isInteger(slot)) window.openLiveMarshalEditor(slot);
+    });
+  }
+
+  function hitTestChartPilot(e, g) {
+    let hit = focus;
+    if (!g || !g.box || !(g.span > 0)) return hit;
+    const x = e.offsetX, y = e.offsetY;
+    let bestDist = Infinity;
+    if (x > g.box.r && Array.isArray(g.labels) && g.labels.length) {
+      for (const l of g.labels) {
+        if (!pilots[l.i] || !pilots[l.i].freq || pilots[l.i].hidden || !pilots[l.i].race) continue;
+        const d = Math.abs((l.ly ?? l.y) - y);
+        if (d < bestDist) { bestDist = d; hit = l.i; }
+      }
+      if (bestDist < Infinity) return hit;
+    }
+    const tClick = g.t0 + clamp((x - g.box.l) / Math.max(1, g.box.r - g.box.l), 0, 1) * g.span;
+    for (let i = 0; i < 8; i++) {
+      if (!pilots[i].freq || pilots[i].hidden || !pilots[i].race) continue;
+      const h = hist[i];
+      if (!h || !h.t.length) continue;
+      let val = h.v[h.v.length - 1];
+      if (x <= g.box.r) {
+        const idx = lowerBound(h.t, tClick);
+        const k = idx >= h.t.length ? h.t.length - 1 : (idx > 0 && (tClick - h.t[idx - 1]) < (h.t[idx] - tClick) ? idx - 1 : idx);
+        val = h.v[k];
+      }
+      const d = Math.abs(g.Y(val) - y);
+      if (d < bestDist) { bestDist = d; hit = i; }
+    }
+    return hit;
   }
 
   function nearThreshold(y) {
@@ -351,16 +459,15 @@ const C5UI = (() => {
   }
 
   function setGain(v) {
-    if (live.race) return;
     v = clamp(Math.round(v) || 0, 0, 89);
     gain = v;
     const inp = $("#c5pGain");
     if (inp) inp.value = v;
     scheduleSave();
+    emitChange();
   }
 
   function setFreq(i, f, bandIndex) {
-    if (live.race) return;
     pilots[i].freq = f && inRange(f) ? f : 0;
     if (Number.isInteger(bandIndex)) pilots[i].bandIndex = bandIndex;
     hist[i].t.length = hist[i].v.length = 0;
@@ -368,11 +475,11 @@ const C5UI = (() => {
     calib.results[i] = undefined;
     refreshCardStates();
     scheduleSave();
+    emitChange();
   }
 
   // Keeps exit below enter: moving one past the other pushes it along.
   function setThreshold(i, which, v, dragging) {
-    if (live.race) return;
     if (!Number.isFinite(v)) return;
     const p = pilots[i];
     if (which === "enter") {
@@ -384,10 +491,10 @@ const C5UI = (() => {
     }
     refreshCardStates();
     if (!dragging) scheduleSave();
+    emitChange();
   }
 
   function fillFromBand() {
-    if (live.race) return;
     const idx = +$("#c5pBand").value;
     const b = bandTables().find(x => x.index === idx);
     if (!b) return;
@@ -409,6 +516,7 @@ const C5UI = (() => {
         : `Filled pilots 1–8 from ${b.label}.`;
     }
     scheduleSave();
+    emitChange();
   }
 
   // ---- saving ------------------------------------------------------------------------
@@ -441,7 +549,7 @@ const C5UI = (() => {
   function onRssi(d) {
     const t = now();
     const rssi = (d.rssi || []).map(v => Number(v) / RSSI_SCALE);
-    live = { on: !!d.on, started: d.started !== false, st: d.st || "", mhz: d.mhz || 0, gain: d.gain,
+    live = { on: !!d.on, hears: d.hears !== false, started: d.started !== false, st: d.st || "", mhz: d.mhz || 0, gain: d.gain,
              race: !!d.race, inside: d.in || [], at: t, scan: !!d.scan,
              racers: +d.racers || 0, multi: !!d.multi };
     recordLink(t, d);
@@ -458,15 +566,27 @@ const C5UI = (() => {
         h.v.splice(0, n);
       }
     }
-    recordCalibrationSample(rssi);
+    recordCalibrationSample(rssi, d);
+    if (live.race !== lastRaceState) { lastRaceState = live.race; emitChange(); }
     if (built) {
-      document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pGain, [data-gain], #c5pFill, #c5pBand").forEach(el => { el.disabled = live.race; });
+      document.querySelectorAll("#c5pCards input, #c5pEditor input, #c5pEditor select, #c5pFill, #c5pBand").forEach(el => { el.disabled = false; });
       $("#c5pCalStart").disabled = live.race || calib.phase === "ambient" || calib.phase === "recording";
-      if (live.race && (calib.phase === "ambient" || calib.phase === "recording")) {
-        calib.phase = "idle";
-        $("#c5pCalStop").disabled = true;
+      const liveBar = $("#c5pLiveBar");
+      if (liveBar) {
+        liveBar.style.display = live.race ? "flex" : "none";
+        const mlapLive = $("#c5pLiveMinLap");
+        const mlapCfg = document.getElementById("minLap");
+        if (live.race && mlapLive && mlapCfg && document.activeElement !== mlapLive && mlapCfg.value) {
+          mlapLive.value = mlapCfg.value;
+        }
       }
-      $("#c5pFocusHint").textContent = live.race ? "Race running — stop the race to change calibration." : "Drag the selected pilot's Enter and Exit lines on the chart.";
+      if (["ambient", "recording", "review"].includes(calib.phase) &&
+          (live.race || !live.on || !live.hears || !calibrationSetupMatches())) {
+        finishCalibration("Calibration stopped because the race, receiver or channel setup changed. Start again when ready.");
+      }
+      $("#c5pFocusHint").textContent = live.race
+        ? "Live race — double-click any pilot or trace on the graph to open the RSSI marshalling editor."
+        : "Drag the selected pilot's Enter and Exit lines on the chart.";
     }
   }
 
@@ -539,7 +659,19 @@ const C5UI = (() => {
       msg = "The C5 link isn't running. Save the configuration with the ESP32-C5 receiver selected.";
       cls = "c5p-bad";
     } else if (!live.on) {
-      msg = "No reply from the C5. Check the wiring (S3 D3 → C5 GPIO4, S3 D4 ← C5 GPIO5, GND) and that the C5 is powered.";
+      const board = (typeof window !== "undefined" && window.fpvgateBoard) || "";
+      if (board === "FPVGateC5MKAIO") {
+        msg = "No reply from the C5. Check that the AIO C5 firmware (c5mkaio, internal C5 D6/D7 UART) is flashed and the C5 is powered.";
+      } else if (board === "WaveshareS3ETH") {
+        msg = "No reply from the C5. Check the wiring (S3 GPIO43/44 header pins 21/22 → C5 UART, GND) and that the C5 is powered.";
+      } else {
+        msg = "No reply from the C5. Check the wiring (S3 D3 → C5 GPIO4, S3 D4 ← C5 GPIO5, GND) and that the C5 is powered.";
+      }
+      cls = "c5p-bad";
+    } else if (!live.hears) {
+      // Its status arrives, but it isn't receiving the gate's commands.
+      msg = "The C5 is sending but can't hear the gate, so it gets no pilot settings. Power the gate off and on. " +
+            "If it stays, check the S3 TX → C5 RX wire, or reflash the C5 with the firmware for this board.";
       cls = "c5p-bad";
     } else if (!enabled) {
       msg = "C5 online. No pilots set: pick a band and press Fill, or choose a frequency on a card.";
@@ -553,7 +685,6 @@ const C5UI = (() => {
         ? `C5 online · scanning ${plural} continuously`
         : `C5 online · ${live.st || "?"}${live.mhz ? " · tuning " + live.mhz + " MHz (" + channelName(live.mhz) + ")" : ""}` +
           ` · ${plural}, one ${SLOT_MS} ms slot each every ${enabled * SLOT_MS} ms (older C5 firmware)`;
-      msg += ` · gain ${live.gain ?? gain}`;
       const racers = pilots.map((_, i) => i).filter(isRacer);
       if (racers.length === 1) {
         msg += ` · single-pilot race: ${pilotLabel(racers[0])}`;
@@ -681,7 +812,8 @@ const C5UI = (() => {
     const box = overlay ? { l: 24, r: W - 58, t: 6, b: H - 14 } : { l: 36, r: W - 92, t: 10, b: H - 22 };
     const X = t => box.l + (t - t0) / span * (box.r - box.l);
     const Y = v => box.b - (v - yLo) / (yHi - yLo) * (box.b - box.t);
-    if (!overlay) geom = { Y, invY: y => yLo + (box.b - y) / (box.b - box.t) * (yHi - yLo), box };
+    const curGeom = { X, Y, invY: y => yLo + (box.b - y) / (box.b - box.t) * (yHi - yLo), box, t0, span, labels: [] };
+    if (overlay) overlayGeom = curGeom; else geom = curGeom;
     const text = css("--text-color") || "#999", grid = css("--border-color") || "#444";
 
     ctx.font = overlay ? "9px system-ui, sans-serif" : "11px system-ui, sans-serif";
@@ -762,6 +894,7 @@ const C5UI = (() => {
     });
     ctx.restore();
     drawLabels(ctx, box, labels, overlay);
+    curGeom.labels = labels;
     if (!overlay) drawHover(ctx, box, t0, X);
   }
 
@@ -826,58 +959,179 @@ const C5UI = (() => {
   }
 
   function startCalibration() {
-    if (live.race || !live.on || now() - live.at > 3 || !pilots.some(p => p.freq)) {
+    if (!calibrationLinkReady() || !pilots.some(p => p.freq)) {
       calib.phase = "blocked";
       $("#c5pPhase").textContent = "Stop the race, connect the receiver and assign a channel before calibrating.";
       return;
     }
-    calib = { phase: "ambient", ambient: [], samples: [], results: [] };
+    const session = { phase: "ambient", ambient: [], samples: [], results: [],
+                      setup: calibrationSetup(), lastSampleAt: null };
+    calib = session;
+    $("#c5pCalApply").hidden = true;
+    $("#c5pCalPreview").hidden = true;
+    $("#c5pCalCount").textContent = "";
     $("#c5pCalStart").disabled = true;
     $("#c5pCalStop").disabled = true;
     $("#c5pPhase").textContent = "Measuring the empty gate (5 s): keep every quad away…";
     setTimeout(() => {
-      if (calib.phase !== "ambient") return;
+      if (calib !== session || calib.phase !== "ambient") return;
+      if (!calibrationLinkReady() || !calibrationSetupMatches()) {
+        finishCalibration("Calibration stopped because the receiver or channel setup changed. Start again when ready.");
+        return;
+      }
       calib.phase = "recording";
+      calib.lastSampleAt = null;
       $("#c5pCalStop").disabled = false;
-      $("#c5pPhase").textContent = "Now fly every pilot through the gate a few times, then press Calculate.";
+      $("#c5pPhase").textContent = "Fly at least three separate passes per pilot, then calculate.";
     }, 5000);
   }
 
-  function recordCalibrationSample(rssi) {
+  function calibrationLinkReady() {
+    return !live.race && live.on && live.hears && now() - live.at <= 3;
+  }
+
+  function calibrationSetup() {
+    return JSON.stringify([gain, live.gain, pilots.map(p => [p.freq, p.name, p.enter, p.exit])]);
+  }
+
+  function calibrationSetupMatches() {
+    return calib.setup === calibrationSetup();
+  }
+
+  function recordCalibrationSample(rssi, data) {
     if (calib.phase !== "ambient" && calib.phase !== "recording") return;
-    const s = Array.from({ length: SLOTS }, (_, i) => Number(rssi[i]));
+    if (!calibrationLinkReady() || !calibrationSetupMatches() || data.ready === false) return;
+    const s = Array.from({ length: SLOTS }, (_, i) =>
+      pilots[i].freq && (!data.freq || data.freq[i] === pilots[i].freq) ? rssi[i] : undefined);
     const captured = calib.phase === "ambient" ? calib.ambient : calib.samples;
-    if (captured.length < 6000) captured.push(s);
+    if (captured.length >= 6000) return;
+    if (calib.lastSampleAt != null && live.at - calib.lastSampleAt > 0.35) captured.push([]);
+    captured.push(s);
+    calib.lastSampleAt = live.at;
     const c = $("#c5pCalCount");
     if (c) c.textContent = `${calib.ambient.length} ambient · ${calib.samples.length} flight samples`;
   }
 
+  function calibrationPassPeaks(samples, enter, exit) {
+    const peaks = [];
+    let peak = null;
+    // Start only after observing the outside of the gate. Discard an
+    // unfinished pass if the live stream has a gap.
+    let armed = false;
+    for (const sample of samples) {
+      if (!Number.isFinite(sample)) {
+        peak = null;
+        armed = false;
+      } else if (sample <= exit) {
+        if (peak !== null) peaks.push(peak);
+        peak = null;
+        armed = true;
+      } else if (armed && sample >= enter) {
+        peak = peak === null ? sample : Math.max(peak, sample);
+      }
+    }
+    return peaks;
+  }
+
+  function suggestCalibration(ambient, flight) {
+    if (ambient.length < 15) return { passes: 0 };
+    const floor = percentile(ambient, 0.5);
+    const noise = percentile(ambient, 0.95);
+    const peaks = calibrationPassPeaks(flight, noise + 12, noise + 4);
+    const passes = peaks.length;
+    if (passes < 3) return { passes };
+    const peak = percentile(peaks, 0.25);
+    const range = peak - floor;
+    const enter = clamp(Math.round(Math.max(noise + 8, floor + range * 0.55)), 1, 255);
+    const exit = clamp(Math.round(Math.max(noise + 3, floor + range * 0.25)), 0, enter - 1);
+    if (calibrationPassPeaks(flight, enter, exit).length !== passes) return { passes };
+    return { passes, enter, exit, floor: Math.round(floor), noise: Math.round(noise), peak: Math.round(peak) };
+  }
+
   function stopCalibration() {
     if (calib.phase !== "recording") return;
-    let applied = 0;
-    calib.results = pilots.map((p, i) => {
-      const amb = calib.ambient.map(s => s[i]).filter(Number.isFinite);
-      const fly = calib.samples.map(s => s[i]).filter(Number.isFinite);
-      if (!p.freq || amb.length < 3 || fly.length < 3) return undefined;
-      const floor = percentile(amb, 0.5), noise = percentile(amb, 0.95), peak = percentile(fly, 0.95);
-      const range = Math.max(0, peak - floor);
-      if (peak <= noise + 12) return undefined; // no clear gate pass: retain known thresholds
-      // A noise margin, then hysteresis so Exit sits below Enter.
-      const enter = clamp(Math.round(Math.max(noise + 8, floor + range * 0.55)), 1, 255);
-      const exit = clamp(Math.round(Math.max(noise + 3, floor + range * 0.25)), 0, enter - 1);
-      p.enter = enter;
-      p.exit = exit;
-      applied++;
-      return { floor: Math.round(floor), noise: Math.round(noise), peak: Math.round(peak) };
+    if (!calibrationLinkReady() || !calibrationSetupMatches()) {
+      finishCalibration("Calibration stopped because the receiver or channel setup changed. Start again when ready.");
+      return;
+    }
+    calib.results = pilots.map((p, i) => p.freq ? suggestCalibration(
+      calib.ambient.map(s => s[i]).filter(Number.isFinite), calib.samples.map(s => s[i])) : undefined);
+    const preview = $("#c5pCalPreview");
+    preview.replaceChildren();
+    calib.results.forEach((result, i) => {
+      if (!result) return;
+      const line = document.createElement("li");
+      line.textContent = result.enter == null
+        ? `${pilotLabel(i)}: ${result.passes} passes · no suggestion`
+        : `${pilotLabel(i)}: ${result.passes} passes · Enter ${result.enter}, Exit ${result.exit}`;
+      preview.appendChild(line);
     });
+    preview.hidden = false;
+    const ready = calib.results.some(result => result?.enter != null);
+    finishCalibration(ready ? "Review the suggested thresholds before applying." : "No reliable suggestions. Record three clear passes per pilot and try again.");
+    if (ready) {
+      calib.phase = "review";
+      $("#c5pCalApply").hidden = false;
+    }
+  }
+
+  function finishCalibration(message) {
     calib.phase = "done";
+    calib.ambient = [];
+    calib.samples = [];
     $("#c5pCalStart").disabled = false;
     $("#c5pCalStop").disabled = true;
-    $("#c5pPhase").textContent = applied
-      ? `Updated ${applied} pilot${applied === 1 ? "" : "s"}. Pilots without a clear pass keep their thresholds. Check the chart and wait for Saved.`
-      : "No clear passes above background noise. Thresholds unchanged. Try again with each quad passing the gate.";
+    $("#c5pCalApply").hidden = true;
+    $("#c5pPhase").textContent = message;
     refreshCardStates();
-    if (applied) scheduleSave();
+  }
+
+  function applyCalibration() {
+    if (calib.phase !== "review") return;
+    if (!calibrationLinkReady() || !calibrationSetupMatches()) {
+      finishCalibration("Calibration stopped because the receiver or channel setup changed. Start again when ready.");
+      return;
+    }
+    calib.results.forEach((result, i) => {
+      if (result?.enter == null) return;
+      pilots[i].enter = result.enter;
+      pilots[i].exit = result.exit;
+    });
+    finishCalibration("Suggested thresholds applied. Wait for Saved.");
+    scheduleSave();
+  }
+
+  function marshalThresholdTarget(recorded) {
+    const slot = recorded?.slot;
+    const pilot = Number.isInteger(slot) ? pilots[slot] : null;
+    if (!pilot?.name || pilot.name !== recorded.name || pilot.freq !== recorded.frequency ||
+        !pilot.freq || pilot.phonetic !== (recorded.callsign || "")) return null;
+    return { label: pilotLabel(slot), enter: pilot.enter, exit: pilot.exit };
+  }
+
+  async function saveMarshalThresholds(recorded, enter, exit) {
+    if (!calibrationLinkReady() || !marshalThresholdTarget(recorded) ||
+        !Number.isInteger(enter) || !Number.isInteger(exit) || exit < 0 || enter > 255 || exit >= enter) {
+      throw new Error("Stop the race and check the current pilot and channel before applying thresholds.");
+    }
+    const pilot = pilots[recorded.slot];
+    const previous = { enter: pilot.enter, exit: pilot.exit };
+    pilot.enter = enter;
+    pilot.exit = exit;
+    clearTimeout(saveTimer);
+    refreshCardStates();
+    setSaveState("saving");
+    try {
+      await saveConfig();
+      setSaveState("saved");
+    } catch (error) {
+      if (marshalThresholdTarget(recorded) && pilot.enter === enter && pilot.exit === exit) {
+        Object.assign(pilot, previous);
+        refreshCardStates();
+      }
+      setSaveState("error");
+      throw error;
+    }
   }
 
   // ---- public ---------------------------------------------------------------------------
@@ -913,8 +1167,7 @@ const C5UI = (() => {
       });
       refreshCardStates();
     }
-    const inp = $("#c5pGain");
-    if (inp && document.activeElement !== inp) inp.value = gain;
+    emitChange();
   }
 
   function getProfilesForSave() {
@@ -967,6 +1220,7 @@ const C5UI = (() => {
     }
     if (built) buildCards();
     scheduleSave();
+    emitChange();
     return noChannel;
   }
 
@@ -995,6 +1249,114 @@ const C5UI = (() => {
   }
   requestAnimationFrame(frame);
 
-  return { load, getProfilesForSave, getGain: () => gain, onRssi, onLap, setVisible, saveState: () => saveState, channelName,
-           getRacePilots, getSlots, applyHeat };
+  const PRESETS = {
+    r8: [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917],
+    imd6: [5658, 5695, 5760, 5800, 5880, 5917, 0, 0],
+    r4: [5658, 5732, 5843, 5917, 0, 0, 0, 0],
+  };
+
+  function setSlot(i, patch) {
+    if (i < 0 || i >= SLOTS || !patch) return;
+    const p = pilots[i];
+    let changed = false;
+    if ("freq" in patch) {
+      const f = patch.freq && inRange(+patch.freq) ? +patch.freq : 0;
+      if (f !== p.freq) {
+        p.freq = f;
+        hist[i].t.length = hist[i].v.length = 0;
+        laps[i] = { count: 0, last: null, best: null, flashUntil: 0 };
+        calib.results[i] = undefined;
+        changed = true;
+      }
+      if (Number.isInteger(patch.bandIndex)) p.bandIndex = patch.bandIndex;
+    }
+    if ("name" in patch) { p.name = String(patch.name || "").trim().slice(0, 20); changed = true; }
+    if ("phonetic" in patch) { p.phonetic = String(patch.phonetic || "").trim().slice(0, 20); changed = true; }
+    if ("color" in patch && /^#[0-9a-fA-F]{6}$/.test(patch.color)) { p.color = patch.color; changed = true; }
+    if ("race" in patch) { p.race = !!patch.race; changed = true; }
+    if (!changed) return;
+    if (built) {
+      const sel = document.querySelector(`.c5p-freq[data-i="${i}"]`);
+      if (sel && "freq" in patch) sel.innerHTML = freqOptions(p.freq, p.bandIndex);
+      refreshCardStates();
+    }
+    scheduleSave();
+    emitChange();
+  }
+
+  function applyBand(idx) {
+    const b = bandTables().find(x => x.index === +idx);
+    if (!b) return null;
+    const skipped = [];
+    for (let i = 0; i < SLOTS; i++) {
+      const f = b.freqs[i] || 0;
+      if (f && !inRange(f)) skipped.push(`${b.value}${i + 1} (${f} MHz)`);
+      pilots[i].freq = f && inRange(f) ? f : 0;
+      pilots[i].bandIndex = b.index;
+      hist[i].t.length = hist[i].v.length = 0;
+      laps[i] = { count: 0, last: null, best: null, flashUntil: 0 };
+    }
+    calib.results = [];
+    if (built) {
+      const bandSel = $("#c5pBand");
+      if (bandSel) bandSel.value = String(b.index);
+      buildCards();
+    }
+    scheduleSave();
+    emitChange();
+    return { label: b.label, skipped };
+  }
+
+  function applyPreset(id) {
+    const freqs = PRESETS[id];
+    if (!freqs) return false;
+    for (let i = 0; i < SLOTS; i++) {
+      const f = freqs[i] || 0;
+      if (f !== pilots[i].freq) {
+        hist[i].t.length = hist[i].v.length = 0;
+        laps[i] = { count: 0, last: null, best: null, flashUntil: 0 };
+      }
+      pilots[i].freq = f;
+      pilots[i].race = f > 0;
+    }
+    calib.results = [];
+    if (built) buildCards();
+    scheduleSave();
+    emitChange();
+    return true;
+  }
+
+  function focusSlot(i) {
+    focus = clamp(i | 0, 0, SLOTS - 1);
+    if (built) refreshCardStates();
+  }
+
+  function getState() {
+    return {
+      pilots: pilots.map((p, slot) => ({
+        slot, freq: p.freq, bandIndex: p.bandIndex, enter: p.enter, exit: p.exit,
+        name: p.name, phonetic: p.phonetic, color: colorOf(slot), race: p.race,
+        channel: channelName(p.freq, p.bandIndex), label: pilotLabel(slot),
+      })),
+      gain,
+      live: { ...live },
+      saveState,
+      minMhz: MIN_MHZ,
+      maxMhz: MAX_MHZ,
+    };
+  }
+
+  function getHistory() {
+    return { hist, now, pilots, live, gain, channelName, colorOf, pilotLabel };
+  }
+
+  function subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  return { load, getProfilesForSave, getGain: () => gain, setGain, onRssi, onLap, setVisible, saveState: () => saveState, channelName,
+           getRacePilots, getSlots, applyHeat, marshalThresholdTarget, saveMarshalThresholds,
+           getState, getHistory, getBandTables: () => bandTables().map(b => ({ ...b, usable: b.freqs.filter(f => f && inRange(f)).length })),
+           getFreqOptions: freqOptions, setSlot, applyBand, applyPreset, focusSlot, subscribe };
 })();

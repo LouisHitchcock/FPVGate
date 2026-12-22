@@ -2473,12 +2473,29 @@ footer {
 /* Unified Multi-Pilot Race Table */
 .unified-lap-table {
   margin-top: 16px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.unified-lap-table th,
+.unified-lap-table td {
+  border-top: 0;
+  border-left: 0;
+}
+
+.unified-lap-table th:first-child,
+.unified-lap-table td:first-child {
+  border-left: 1px solid var(--border-color);
 }
 
 .unified-lap-table thead th {
   position: sticky;
   top: 0;
   z-index: 10;
+  border-top: 1px solid var(--border-color);
+  background-clip: padding-box;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .unified-lap-table th.pilot-header {
@@ -2486,7 +2503,11 @@ footer {
   padding: 8px 12px;
   font-weight: 600;
   font-size: 14px;
+  background-color: var(--primary-color);
+  color: white;
   border-bottom: 3px solid currentColor;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .unified-lap-table th.lap-header {
@@ -2499,6 +2520,8 @@ footer {
   text-align: center;
   padding: 8px 12px;
   font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .unified-lap-table td.pilot-lap.fastest {
@@ -2523,6 +2546,62 @@ footer {
 
 .unified-lap-table td.pilot-lap .lap-gap.negative {
   color: #2ecc71;
+}
+
+/* Discard a lap (RotorHazard style): quiet until hovered, no outline */
+.unified-lap-table td.pilot-lap .lap-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.unified-lap-table .lap-discard-btn,
+.unified-lap-table .lap-restore-btn {
+  border: none;
+  background: transparent;
+  color: var(--secondary-color);
+  font: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.unified-lap-table .lap-discard-btn {
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 4px;
+  opacity: 0.35;
+}
+.unified-lap-table td.pilot-lap:hover .lap-discard-btn,
+.unified-lap-table .lap-discard-btn:focus-visible {
+  opacity: 1;
+}
+.unified-lap-table .lap-discard-btn:hover {
+  color: #e74c3c;
+  background: rgba(231, 76, 60, 0.12);
+}
+.unified-lap-table .lap-discarded {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--secondary-color);
+}
+.unified-lap-table .lap-discarded s {
+  opacity: 0.75;
+}
+.unified-lap-table .lap-restore-btn {
+  font-size: 11px;
+  padding: 1px 5px;
+  background: color-mix(in srgb, var(--secondary-color) 14%, transparent);
+}
+.unified-lap-table .lap-restore-btn:hover {
+  color: var(--text-color);
+}
+.race-live-status {
+  min-height: 1.2em;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--secondary-color);
 }
 
 .unified-lap-table td.lap-number {
