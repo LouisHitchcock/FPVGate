@@ -109,6 +109,9 @@ var maxHeatTime30s = 0;
 var finishGraceS = 30;     // seconds to finish the current lap after the heat time
 var heatGraceActive = false;
 var heatTimeoutId = null;
+// The heat limit and finish grace the current race started with (0 = none),
+// saved with the race so the Marshal can mark where overtime began.
+var raceHeatMs = 0, raceGraceMs = 0;
 var currentRaceSessionTimestamp = null;
 var pendingRaceSavePromise = null;
 var openRaceNotesOnRaceEnd = localStorage.getItem("openRaceNotesOnRaceEnd") === "1";
@@ -4391,8 +4394,10 @@ async function startRace() {
     heatTimeoutId = null;
   }
   heatGraceActive = false;
-  if (!isPractice && maxHeatTime30s > 0) {
-    const heatMs = maxHeatTime30s * 30 * 1000;
+  raceHeatMs = !isPractice && maxHeatTime30s > 0 ? maxHeatTime30s * 30 * 1000 : 0;
+  raceGraceMs = raceHeatMs ? finishGraceS * 1000 : 0;
+  if (raceHeatMs) {
+    const heatMs = raceHeatMs;
     // A gate-managed C5 race stops itself; the browser only announces.
     const browserStops = !c5ReceiverSelected() || !c5GateManaged;
     const finishHeat = () => {
@@ -6178,6 +6183,8 @@ function saveCurrentRace(options = {}) {
     totalDistance: totalRaceDistance,
     syncMode: raceSyncMode,
     minLapMs: Math.round(Number(minLapInput.value) * 1000),
+    heatMs: raceHeatMs,
+    graceMs: raceGraceMs,
   };
   
   if (c5Multi) {
@@ -7980,6 +7987,15 @@ async function openMarshalForSlot(slot) {
   if (pilot > 0) marshalSwitchPilot(pilot);
 }
 
+// A page reopened mid-race never saw the start, so fall back to the settings
+// the gate started the heat with.
+function liveHeatLimits() {
+  if (raceHeatMs) return { heatMs: raceHeatMs, graceMs: raceGraceMs };
+  const practice = typeof practiceMode !== "undefined" && practiceMode;
+  const heatMs = !practice && maxHeatTime30s > 0 ? maxHeatTime30s * 30000 : 0;
+  return { heatMs, graceMs: heatMs ? finishGraceS * 1000 : 0 };
+}
+
 async function openLiveMarshalEditor(initialSlot) {
   try { window.getSelection?.()?.removeAllRanges?.(); } catch (_) {}
   if (!raceRunning || !c5ReceiverSelected()) return;
@@ -8017,7 +8033,7 @@ async function openLiveMarshalEditor(initialSlot) {
     isLive: true,
     lapRevision: raceData.lapRevision,
     index: -1,
-    race: { syncMode: 3, minLapMs: curMinLapMs, timestamp: raceData?.timestamp || 0 },
+    race: { syncMode: 3, minLapMs: curMinLapMs, timestamp: raceData?.timestamp || 0, ...liveHeatLimits() },
     pilots,
     pilotIndex: startIdx,
     hasHistory: true,
@@ -8631,6 +8647,8 @@ function drawMarshalChart() {
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
+  drawMarshalOvertime(ctx, chart, viewStart, viewEnd);
+
   // Markers
   marshalState.absPasses.forEach((absMs, idx) => {
     if (absMs < viewStart - marshalState.intervalMs || absMs > viewEnd + marshalState.intervalMs) return;
@@ -8688,6 +8706,54 @@ function drawMarshalChart() {
   ctx.fillText(endLabel, padL + plotW - ctx.measureText(endLabel).width, h - 8);
 
   marshalState._chart = chart;
+}
+
+// Where the heat time ran out: everything after it is overtime, when only
+// pilots still on their finish lap can score. A dashed line shows the end of
+// the finish grace. Races saved before rc.3 carry no heat time and show none.
+function drawMarshalOvertime(ctx, chart, viewStart, viewEnd) {
+  const heatMs = Number(marshalState.race?.heatMs) || 0;
+  if (!heatMs || heatMs > viewEnd) return;
+  const { padT, padL, plotW, plotH } = chart;
+  const graceEnd = heatMs + (Number(marshalState.race.graceMs) || 0);
+  const x0 = Math.max(padL, marshalMsToX(heatMs, chart));
+  const ink = "#d08cff";
+  ctx.fillStyle = "rgba(208, 140, 255, 0.10)";
+  ctx.fillRect(x0, padT, padL + plotW - x0, plotH);
+  ctx.font = "bold 11px sans-serif";
+  const label = (text, x, y) => {
+    const tw = ctx.measureText(text).width;
+    const lx = Math.min(x + 4, padL + plotW - tw - 8);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+    ctx.fillRect(lx, y - 11, tw + 6, 14);
+    ctx.fillStyle = ink;
+    ctx.fillText(text, lx + 3, y);
+  };
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 2;
+  if (heatMs >= viewStart) {
+    ctx.beginPath();
+    ctx.moveTo(x0, padT);
+    ctx.lineTo(x0, padT + plotH);
+    ctx.stroke();
+    label("Time up " + formatMarshalClock(heatMs), x0, padT + plotH - 6);
+  } else label("Overtime", padL, padT + plotH - 6);
+  if (graceEnd > heatMs && graceEnd >= viewStart && graceEnd <= viewEnd) {
+    const xg = marshalMsToX(graceEnd, chart);
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(xg, padT);
+    ctx.lineTo(xg, padT + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    label("Grace ends", xg, padT + plotH - 22);
+  }
+}
+
+// 125000 -> "2:05"
+function formatMarshalClock(ms) {
+  const total = Math.round(ms / 1000);
+  return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
 
 function marshalRecalculate() {

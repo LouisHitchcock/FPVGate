@@ -244,6 +244,8 @@ void C5RaceControl::start(uint32_t timestamp) {
     race_.syncMode = 3;
     heatMs_ = practiceMode_ ? 0u : (uint32_t)config_->getMaxHeatTime30s() * 30000u;
     graceMs_ = heatMs_ ? (uint32_t)config_->getFinishGraceS() * 1000u : 0u;
+    race_.heatMs = heatMs_;
+    race_.graceMs = graceMs_;
     Track* track = timer_->getSelectedTrack();
     race_.trackId = track ? track->trackId : 0;
     race_.trackName = track ? track->name : "";

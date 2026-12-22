@@ -113,6 +113,10 @@ void RaceHistory::writeRaceObject(JsonObject raceObj, const RaceSession& race) c
     raceObj["totalDistance"] = race.totalDistance;
     raceObj["syncMode"] = race.syncMode;
     raceObj["minLapMs"] = race.minLapMs;
+    if (race.heatMs) {
+        raceObj["heatMs"] = race.heatMs;
+        raceObj["graceMs"] = race.graceMs;
+    }
 
     JsonArray lapsArray = raceObj["lapTimes"].to<JsonArray>();
     for (uint32_t lap : race.lapTimes) {
@@ -196,6 +200,8 @@ void RaceHistory::readRaceObject(JsonObject raceObj, RaceSession& race) const {
     race.totalDistance = raceObj["totalDistance"] | 0.0f;
     race.syncMode = raceObj["syncMode"] | 0;
     race.minLapMs = raceObj["minLapMs"] | 2000;
+    race.heatMs = raceObj["heatMs"] | 0u;
+    race.graceMs = race.heatMs ? (raceObj["graceMs"] | 0u) : 0u;
 
     JsonArray lapsArray = raceObj["lapTimes"];
     for (uint32_t lap : lapsArray) {

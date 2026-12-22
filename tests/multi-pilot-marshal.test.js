@@ -163,3 +163,24 @@ test('a pilot name opens the live editor while racing and the saved race once st
   expect(alert).toHaveBeenCalled();
   expect(calls).toEqual([]);
 });
+
+test('the marshal chart marks where the heat time ran out and where the grace ends', () => {
+  const draw = (race, view) => {
+    const texts = [], lines = [];
+    const ctx = { fillRect() {}, beginPath() {}, stroke() {}, setLineDash() {}, measureText: t => ({ width: t.length * 6 }),
+      fillText: t => texts.push(t), moveTo: x => lines.push(Math.round(x)), lineTo() {} };
+    const marshalState = { race, viewStartMs: view[0], viewSpanMs: view[1] - view[0] };
+    new Function('marshalState', 'ctx', `
+      ${extract('marshalMsToX')} ${extract('formatMarshalClock')} ${extract('drawMarshalOvertime')}
+      drawMarshalOvertime(ctx, { padL: 0, padT: 0, plotW: 1000, plotH: 100 }, ${view[0]}, ${view[1]});
+    `)(marshalState, ctx);
+    return { texts, lines };
+  };
+  // A 2:00 heat with 30 s grace, viewed over 0-200 s: line at 120 s, dashed line at 150 s.
+  expect(draw({ heatMs: 120000, graceMs: 30000 }, [0, 200000])).toEqual({ texts: ['Time up 2:00', 'Grace ends'], lines: [600, 750] });
+  // Zoomed in after the horn, the shading still says so.
+  expect(draw({ heatMs: 120000, graceMs: 30000 }, [130000, 140000]).texts).toEqual(['Overtime']);
+  // Unlimited heats and races saved before rc.3 show nothing.
+  expect(draw({ heatMs: 0 }, [0, 200000]).texts).toEqual([]);
+  expect(draw({}, [0, 200000]).texts).toEqual([]);
+});

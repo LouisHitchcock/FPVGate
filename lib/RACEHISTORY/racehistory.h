@@ -68,6 +68,10 @@ void readDiscardedPasses(JsonObject pilotObj, PilotData& pilot);
 
 struct RaceSession {
     uint32_t minLapMs = 2000;
+    // Heat time limit and finish grace the race ran with, 0 when unlimited
+    // (or saved before v1.9.1-rc.3). The Marshal marks where overtime began.
+    uint32_t heatMs = 0;
+    uint32_t graceMs = 0;
     uint32_t timestamp;
     uint32_t importedAt = 0; // Local import time; race timestamp remains unchanged.
     std::vector<uint32_t> lapTimes;  // Legacy: single pilot lap times

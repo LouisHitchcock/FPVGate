@@ -3912,6 +3912,8 @@ EEPROM:\n";
         // Sync mode
         race.syncMode = jsonObj["syncMode"] | 0;
         race.minLapMs = conf->getMinLapMs();
+        race.heatMs = jsonObj["heatMs"] | 0u;
+        race.graceMs = race.heatMs ? (jsonObj["graceMs"] | 0u) : 0u;
         
         JsonArray lapsArray = jsonObj["lapTimes"];
         for (uint32_t lap : lapsArray) {
@@ -4071,6 +4073,10 @@ EEPROM:\n";
                     raceObj["notes"] = race.notes;
                     raceObj["syncMode"] = race.syncMode;
                     raceObj["minLapMs"] = race.minLapMs;
+                    if (race.heatMs) {
+                        raceObj["heatMs"] = race.heatMs;
+                        raceObj["graceMs"] = race.graceMs;
+                    }
                     JsonArray lapsArray = raceObj["lapTimes"].to<JsonArray>();
                     for (uint32_t lap : race.lapTimes) {
                         lapsArray.add(lap);
