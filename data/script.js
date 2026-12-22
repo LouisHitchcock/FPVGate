@@ -2889,6 +2889,22 @@ function openTab(evt, tabName) {
   }
 }
 
+// The highlighted nav tab follows whichever page is showing, so code that
+// shows a page directly (startup does for Race) can never leave the wrong
+// tab lit or none at all.
+const NAV_LINK_FOR_TAB = { race: "nav-link-race", raceEvent: "nav-link-event", history: "nav-link-history", calib: "nav-link-calib" };
+function syncNavHighlight() {
+  const shown = [...document.getElementsByClassName("tabcontent")].find((t) => t.style.display !== "none");
+  const linkId = shown && NAV_LINK_FOR_TAB[shown.id];
+  if (!linkId) return;
+  for (const link of document.getElementsByClassName("tablinks")) link.classList.toggle("active", link.id === linkId);
+}
+(() => {
+  const observer = new MutationObserver(syncNavHighlight);
+  for (const panel of document.getElementsByClassName("tabcontent")) observer.observe(panel, { attributes: true, attributeFilter: ["style"] });
+  syncNavHighlight();
+})();
+
 function updateEnterRssi(obj, value) {
   enterRssi = parseInt(value);
   enterRssiSpan.textContent = enterRssi;
