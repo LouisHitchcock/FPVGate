@@ -82,6 +82,7 @@ Run **Configuration > Diagnostics > Run C5 Checks** with no race running.
 | Self-test **C5 identity** fails | The C5 did not report serial/firmware/board; check the link as above. |
 | *That firmware is for a different C5 board* | You picked a C5 image for another board. Choose the image that matches the receiver (c5mkaio vs xiaoc5 vs c5zero). |
 | A channel shows *not supported* | The C5 tunes 5180-5917 MHz only; Boscam E7/E8 (5925/5945) need an RX5808. |
+| A pilot who has finished still gets laps (for example passing the gate to land during the finish lap) | From v1.9.1-rc.2 the gate locks a finished pilot out ([race completion](GATE_RACE_COMPLETION.md)). Check that the gate firmware, not just the web pages, is rc.2 or later: v1.9.1-rc.1 and earlier have no finish lap on C5 gates. Check that the heat time and finish lap are saved on the gate (Race setup), not only shown in the browser. If it still happens, export the race from Race History so the saved laps can be checked. |
 
 More: [C5 multi-pilot guide](C5_MULTI_PILOT.md#troubleshooting).
 

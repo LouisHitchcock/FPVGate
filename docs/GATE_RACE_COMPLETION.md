@@ -27,6 +27,12 @@ existing behaviour.
   when everybody finishes or after a short drain for crossings whose peak
   was recorded before the cutoff. Zero disables the respective configured
   lap or time limit.
+- A racer who has finished (lap limit reached, or their finish lap flown
+  after the horn) is locked out: later crossings are ignored, so flying past
+  the gate to a landing spot near it adds no laps while the others are still
+  finishing. The lockout is applied before a lap is counted, sent to browsers
+  or saved, for RF passes and manual laps alike. Discarding a finishing lap
+  in the Marshal reopens that racer. Covered by `tests/native/race-control.cpp`.
 - Automatic and manual stops save one history record with every racer's laps,
   including racers with no crossings. Legacy summary fields use the leader
   (most crossings, then lowest elapsed time). Stats and distance exclude Gate 1.

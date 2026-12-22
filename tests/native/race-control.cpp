@@ -162,6 +162,24 @@ int main() {
         assert(race.pilots[0].lapTimes.size() == 2 && race.pilots[1].lapTimes.size() == 2);
     }
     {
+        // A pilot who has flown their finish lap is locked out: flying past
+        // the gate to a landing spot near it must not add laps while the
+        // other pilot is still finishing.
+        Fixture f(0, 1);
+        f.config.grace = 30;
+        f.start();
+        f.rfPass(0, 1000); f.rfPass(1, 1000);
+        f.rfPass(0, 12000); f.rfPass(1, 1000);
+        g_nowUs = (uint64_t)(f.timer.startMs + 33000) * 1000;
+        f.rfPass(0, 0);
+        assert(f.detector.totalLaps(0) == 3 && f.detector.finishedMask() == 1 && f.control.status().running);
+        for (int i = 0; i < 4; ++i) f.rfPass(0, 3000);
+        assert(f.detector.totalLaps(0) == 3);
+        f.rfPass(1, 2000);
+        assert(!f.control.status().running && f.detector.totalLaps(1) == 3);
+        assert(savedRaces[&f.history].front().pilots[0].lapTimes.size() == 3);
+    }
+    {
         // A pilot who never crosses again: the grace limit ends the race.
         Fixture f(0, 1);
         f.config.grace = 20;
