@@ -50,7 +50,7 @@ groups (Race setup, Device, Interface, Maintenance) are only sidebar headings.
 
 | Setting | Default | Range / options | Applies to | What it does / when to change it |
 | --- | --- | --- | --- | --- |
-| **Race Countdown** | 10 Second Countdown | *Less than 5* (spoken "arm your quad", then a random 1-5 s delay) · *10 Second Countdown* (visible 10..1..GO overlay) | Gate | How a race starts. Practice Mode skips the countdown entirely. |
+| **Race Countdown** | Less than 5 | *Less than 5* (spoken "arm your quad", then a random 1-5 s delay) · *10 Second Countdown* (visible 10..1..GO overlay) | Gate | How a race starts. Practice Mode skips the countdown entirely. |
 
 ---
 

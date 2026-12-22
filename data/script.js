@@ -96,7 +96,7 @@ var frequency = 0;
 var announcerRate = 1.0;
 // Pre-race countdown mode: 0 = "Less than 5" (classic random TTS+beep),
 // 1 = "10 Second Countdown" (visible 10..1..GO overlay)
-var raceCountdownMode = 1;
+var raceCountdownMode = 0;
 
 
 var lapNo = -1;

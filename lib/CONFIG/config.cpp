@@ -2208,8 +2208,9 @@ void Config::setDefaults(void) {
     conf.rhEnabled = 0;
     memset(conf.rhHostIP, 0, sizeof(conf.rhHostIP));
     conf.rhNodeIndex = 0;
-    // Pre-race countdown defaults: keep the post-merge 10-second visible countdown
-    conf.raceCountdownMode = 1;
+    // Pre-race countdown default for a new gate: "Less than 5", the classic
+    // call and random start. Migrations above keep an upgraded gate's choice.
+    conf.raceCountdownMode = 0;
     // Maximum heat time: 0 = unlimited (no auto-stop), else N * 30 seconds
     conf.maxHeatTime30s = 0;
     // Reserved slack for future ELRS Backpack fields
