@@ -14,7 +14,7 @@
 - Node Editor is a new Event Director Experience. It turns the Event tab into a node workspace: add pilots, form groups, wire formats and groups into rounds, and the heat preview updates as you rewire. Edits stay a draft until Apply, prepare heats and read results on the canvas, and switch to Club at any time on the same event. It replaces the heat-order prototype toggle.
 - Discard a false or short lap instead of deleting it, like RotorHazard. It stops counting and folds into the next lap but stays on record and can be restored, from the live race table, Visual Marshal and the race editor. Saved races keep discarded passes beside the counted laps. C5 receiver only.
 - Change pilots, seeding, groups and upcoming heats while a heat is running. Edits are held in the browser and saved once the race stops, so the C5 never loses samples to a flash write.
-- Double-click a pilot on the Race screen to open Visual Marshal on the race so far.
+- Click a pilot's name on the Race screen to open Visual Marshal: the live editor during the race, the saved race after it.
 - Set the number of WS2812 LEDs on the LED pin (1-64) under LEDs & gate control.
 - Add a Muted browser beep option.
 - Self-test and C5 receiver check results show in a full-width card with Copy results.
@@ -37,6 +37,18 @@
 - Timing API v1 race control returns 200 / 202 / 409 with a reason; skipped self-test checks report `"status":"skip"` and `"passed":null`.
 
 The C5 identity check passed on the physical C5MK AIO. An OTA flash with the Cloudflare flow was also confirmed on the bench.
+
+### rc.3
+
+- Event Director: Club pages reorganised (presets, pilots, race rules, groups, ready check), heat order Quick fill (take turns, back to back, snake, reverse) and running order, mid-event plan changes that keep finished heats, a shared Event menu (re-run from here, restart), and results with podium badges, pilot pages, race flow and a consistency view.
+- Node Editor gains Plan, Run and Results tabs, the Event menu, Re-run from here and Clear nodes; presets and templates clear the plan before loading.
+- The Guided style is removed; Club with the Tips and Timing checklist extras covers it.
+- New gates and event formats default to the Less than 5 countdown; results rank by best lap.
+- Click a pilot's name on the Race tab to open the Marshal on them. The Marshal chart marks where the heat time ran out and where the finish grace ends; races save `heatMs` and `graceMs`.
+- Marshal RSSI traces load about ten times faster (block reads from the SD card and the two-segment send budget).
+- Race History restyled to match the Event pages, with Event Director charts.
+- Multi-pilot broadcast overlay (`/broadcast.html`) with sponsor logos (`/api/sponsors`), and custom overlays on the SD card (`/api/overlays`, served at `/custom/<name>/`).
+- The nav highlight follows the visible page.
 
 ## 1.9.0
 
