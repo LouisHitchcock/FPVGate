@@ -713,6 +713,13 @@ RaceHistory::Lookup RaceHistory::getRaceByTimestamp(uint32_t timestamp, RaceSess
     return indexComplete ? Lookup::Missing : Lookup::Unavailable;
 }
 
+bool RaceHistory::hasTrace(uint32_t timestamp) const {
+    HistoryLock lock(0);
+    if (!lock.acquired) return false;
+    const auto entry = findRace(timestamp);
+    return entry != index.end() && entry->traceInterval;
+}
+
 static void writeResultRun(JsonObject out, const String& name, const String& callsign,
                            int slot, uint16_t frequency, const std::vector<uint32_t>& crossings) {
     out["name"] = name;

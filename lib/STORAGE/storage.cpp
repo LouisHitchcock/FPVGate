@@ -371,11 +371,13 @@ bool Storage::readBinaryFile(const String& path, std::vector<uint8_t>& out) {
     return true;
 }
 
-size_t Storage::readBinaryRange(const String& path, size_t offset, uint8_t* out, size_t len) {
+size_t Storage::readBinaryRange(const String& path, size_t offset, uint8_t* out, size_t len, size_t* fileSize) {
+    if (fileSize) *fileSize = 0;
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
         if (!lockSdGlobal(pdMS_TO_TICKS(500))) return 0;
         File file = SD.open(path, FILE_READ);
+        if (file && fileSize) *fileSize = file.size();
         size_t got = file && file.seek(offset) ? file.read(out, len) : 0;
         if (file) file.close();
         unlockSdGlobal();
@@ -383,6 +385,7 @@ size_t Storage::readBinaryRange(const String& path, size_t offset, uint8_t* out,
     }
 #endif
     File file = LittleFS.open(path, "r");
+    if (file && fileSize) *fileSize = file.size();
     size_t got = file && file.seek(offset) ? file.read(out, len) : 0;
     if (file) file.close();
     return got;

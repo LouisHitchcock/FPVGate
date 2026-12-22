@@ -52,6 +52,61 @@
 #include "debug.h"
 #include "storage.h"  // webAssetExists(): assets ship gzipped, see gzip_assets.py
 #include "asset_manifest.h"
+#include <esp_heap_caps.h>
+
+namespace {
+// Serves a streamed response from one file in large blocks. The async server
+// asks for about one TCP segment per callback, and each readBinaryRange()
+// opens, seeks and closes the file under the SD lock; in a /races folder with
+// many races that open dominates, so a 32 KB RSSI trace took ~20 opens and
+// several seconds. One block read covers many callbacks. The block lives in
+// PSRAM where the board has it; without PSRAM a small internal block still
+// cuts the opens, and if neither allocation succeeds it reads directly.
+class ReadAhead {
+   public:
+    ReadAhead(Storage* storage, const String& path) : storage_(storage), path_(path) {
+        buffer_ = static_cast<uint8_t*>(heap_caps_malloc(kPsramBlock, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        capacity_ = buffer_ ? kPsramBlock : 0;
+        if (!buffer_) {
+            buffer_ = static_cast<uint8_t*>(heap_caps_malloc(kInternalBlock, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+            capacity_ = buffer_ ? kInternalBlock : 0;
+        }
+    }
+    ~ReadAhead() { heap_caps_free(buffer_); }
+
+    // Reads the first block and the file size in one open. Returns false when
+    // the file cannot be read or nothing could be buffered.
+    bool prime(size_t& fileSize) {
+        if (!buffer_) return false;
+        start_ = 0;
+        count_ = storage_->readBinaryRange(path_, 0, buffer_, capacity_, &fileSize);
+        return count_ > 0;
+    }
+    const uint8_t* head() const { return buffer_; }
+    ReadAhead(const ReadAhead&) = delete;
+    ReadAhead& operator=(const ReadAhead&) = delete;
+
+    size_t read(size_t offset, uint8_t* out, size_t len) {
+        if (!buffer_) return storage_->readBinaryRange(path_, offset, out, len);
+        if (offset < start_ || offset >= start_ + count_) {
+            start_ = offset;
+            count_ = storage_->readBinaryRange(path_, offset, buffer_, capacity_);
+            if (!count_) return 0;
+        }
+        const size_t take = std::min(len, start_ + count_ - offset);
+        memcpy(out, buffer_ + (offset - start_), take);
+        return take;
+    }
+
+   private:
+    static constexpr size_t kPsramBlock = 32 * 1024;
+    static constexpr size_t kInternalBlock = 4 * 1024;
+    Storage* storage_;
+    String path_;
+    uint8_t* buffer_ = nullptr;
+    size_t capacity_ = 0, start_ = 0, count_ = 0;
+};
+}  // namespace
 
 #ifdef HAS_RGB_LED
 #include "rgbled.h"
@@ -1483,8 +1538,13 @@ void Webserver::startServices() {
         // which costs more heap than the cap saves.
         const bool stream = request->url().endsWith("/events") || request->url().endsWith("/ws");
         const String& url = request->url();
-        const bool webAsset = request->method() == HTTP_GET && !url.startsWith("/api/") &&
-            (url == "/" || url.lastIndexOf('.') > url.lastIndexOf('/'));
+        // RSSI traces are file downloads under /api/: the Marshal waits on the
+        // whole trace, and with one segment in flight every packet waits out
+        // the browser's delayed ACK (~40 ms each, seconds per trace).
+        const bool trace = request->method() == HTTP_GET &&
+            (url == "/api/marshal/rssi" || url.startsWith("/api/v1/traces/"));
+        const bool webAsset = trace || (request->method() == HTTP_GET && !url.startsWith("/api/") &&
+            (url == "/" || url.lastIndexOf('.') > url.lastIndexOf('/')));
         if (!stream) capSendBuffer(request, webAsset ? WEB_TCP_FILE_SEND_BUFFER : WEB_TCP_SEND_BUFFER);
         // serveStatic has opened the file but not read it yet. Arduino gives
         // every file a 4 KB stdio buffer; with the send cap above, each read
@@ -3399,6 +3459,21 @@ EEPROM:\n";
     // Use /api/marshal/rssi (NOT under /races/*). ESPAsyncWebServer can treat
     // /races as a prefix match, so /races/rssi previously returned the race list.
     auto sendTrace = [this](AsyncWebServerRequest* request, uint32_t timestamp) {
+        // Fast path: an indexed race with a trace keeps it at the timestamp's
+        // sidecar path. One open gives the header, the size and the first
+        // block, where the full lookup below costs four opens of the card.
+        if (history->hasTrace(timestamp)) {
+            auto reader = std::make_shared<ReadAhead>(storage, RaceRssiRecorder::sidecarPathForTimestamp(timestamp));
+            size_t bytes = 0;
+            const uint8_t* h = reader->prime(bytes) ? reader->head() : nullptr;
+            if (h && bytes >= RACE_RSSI_HEADER_SIZE && h[0] == 'F' && h[1] == 'G' && h[2] == 'R' && h[3] == 'H' && h[4] == 2) {
+                request->send(request->beginResponse("application/octet-stream", bytes,
+                    [reader](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                        return reader->read(index, buffer, maxLen);
+                    }));
+                return;
+            }
+        }
         RaceSession race{};
         const auto lookup = history->getRaceByTimestamp(timestamp, race);
         if (lookup == RaceHistory::Lookup::Unavailable) {
@@ -3425,9 +3500,10 @@ EEPROM:\n";
                 return;
             }
             // Bounded reads: a full eight-channel race never occupies device heap.
+            auto reader = std::make_shared<ReadAhead>(storage, tracePath);
             request->send(request->beginResponse("application/octet-stream", bytes,
-                [this, tracePath](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
-                    return storage->readBinaryRange(tracePath, index, buffer, maxLen);
+                [reader](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                    return reader->read(index, buffer, maxLen);
                 }));
             return;
         }
@@ -3486,8 +3562,11 @@ EEPROM:\n";
                     (uint8_t)((frames >> 16) & 0xFFu), (uint8_t)((frames >> 24) & 0xFFu),
                     truncFlag
                 });
+                // The recorder keeps appending past totalBytes; everything below it is
+                // already flushed, so blocks read ahead stay valid.
+                auto reader = std::make_shared<ReadAhead>(storage, String(RACE_RSSI_ACTIVE_PATH));
                 request->send(request->beginResponse("application/octet-stream", totalBytes,
-                    [this, hdr, totalBytes](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                    [hdr, totalBytes, reader](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
                         if (index >= totalBytes) return 0;
                         size_t avail = totalBytes - index;
                         size_t want = maxLen < avail ? maxLen : avail;
@@ -3501,7 +3580,12 @@ EEPROM:\n";
                             want -= hTake;
                         }
                         if (want > 0) {
-                            written += storage->readBinaryRange(RACE_RSSI_ACTIVE_PATH, index, buffer + written, want);
+                            // A block can end mid-request; keep filling from the next one.
+                            while (want > 0) {
+                                const size_t got = reader->read(index, buffer + written, want);
+                                if (!got) break;
+                                written += got; index += got; want -= got;
+                            }
                         }
                         return written;
                     }));

@@ -38,7 +38,8 @@ class Storage {
     bool appendBinaryFile(const String& path, const uint8_t* data, size_t len);
     bool readFile(const String& path, String& data);
     bool readBinaryFile(const String& path, std::vector<uint8_t>& out);
-    size_t readBinaryRange(const String& path, size_t offset, uint8_t* out, size_t len);
+    // fileSize, when given, receives the file's size from the same open.
+    size_t readBinaryRange(const String& path, size_t offset, uint8_t* out, size_t len, size_t* fileSize = nullptr);
     // Overwrite len bytes at offset without rewriting the rest of the file.
     bool patchBinaryFile(const String& path, size_t offset, const uint8_t* data, size_t len);
     bool fileSize(const String& path, size_t& out);

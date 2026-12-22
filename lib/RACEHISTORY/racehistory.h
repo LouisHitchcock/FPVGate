@@ -125,6 +125,8 @@ class RaceHistory {
     enum class Lookup { Found, Missing, Unavailable };
     size_t getRaceCount() const;
     Lookup getRaceByTimestamp(uint32_t timestamp, RaceSession& out) const;
+    // From the in-memory index, without reading the card: false when busy.
+    bool hasTrace(uint32_t timestamp) const;
     uint32_t latestTimestamp() const;
     // Called (without arguments) when the index needs rebuilding in the
     // background, e.g. after a clear fails part-way.
