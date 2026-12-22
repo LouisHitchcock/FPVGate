@@ -115,12 +115,13 @@ test('shared workflow switches persist independently of browser preferences', as
   expect(JSON.parse(localStorage.getItem('fpvgate.eventDirector.ui.v1') || '{}').requireReview).toBeUndefined();
 });
 
-test('guided setup adds a roster and previews the generated schedule', async () => {
+test('setup adds a roster and previews the generated schedule', async () => {
   const empty = { ...initial(), pilots: [], groups: [], active: null, schedule: { blocks: [], pos: 0, auto: true, requireReview: true }, races: [] };
   const p = await page(empty);
-  // A new event opens on the presets; Next walks through the sections.
+  // A new event opens on the presets; the side list walks through the sections.
   expect(document.querySelector('.ev-setup-nav [aria-current="step"]').dataset.uiSection).toBe('presets');
-  click('.ev-setup-steps [data-ui-section="pilots"]');
+  expect(document.querySelector('.ev-setup-steps')).toBeNull();
+  click('.ev-setup-nav [data-ui-section="pilots"]');
   document.querySelector('#evBulkPilots').value = 'Alex\nJamie\nSam'; click('[data-ui-act="bulk-pilots"]');
   click('.ev-setup-nav [data-ui-section="groups"]');
   change('[data-ui-rounds]', 2); click('[data-ui-act="build-schedule"]'); await p.event.flush();
@@ -236,10 +237,20 @@ test('channel clashes stay visible with explanations disabled', async () => {
   expect(document.querySelector('[role="alert"]').textContent).toContain('Ann and Bea share R1');
 });
 
-test('invalid stored preferences fall back to a usable guided layout', async () => {
+test('invalid stored preferences fall back to Club with tips and the checklist off', async () => {
   await page(initial(), '{broken');
   expect(document.querySelector('.ev-layout-dashboard')).not.toBeNull();
-  expect(document.querySelector('[data-ev-pref="preset"]').value).toBe('guided');
+  expect(document.querySelector('[data-ev-pref="preset"]').value).toBe('club');
+  expect([...document.querySelectorAll('[data-ev-pref="preset"] option')].map(o => o.value)).toEqual(['club', 'node']);
+  expect(document.querySelector('[data-ev-pref="tips"]').checked).toBe(false);
+  expect(document.querySelector('[data-ev-pref="checklist"]').checked).toBe(false);
+});
+
+test('a saved Guided style becomes Club and keeps its tips and checklist', async () => {
+  await page(initial(), JSON.stringify({ preset: 'guided', layout: 'dashboard', checklist: true, standings: true, tips: true, setupAll: false }));
+  expect(document.querySelector('[data-ev-pref="preset"]').value).toBe('club');
+  expect(document.querySelector('[data-ev-pref="tips"]').checked).toBe(true);
+  expect(document.querySelector('[data-ev-pref="checklist"]').checked).toBe(true);
 });
 
 test('a temporary storage lease conflict retries without declaring the tab stale', async () => {

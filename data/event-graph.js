@@ -720,7 +720,7 @@ export function mountEventGraph(root, api) {
 
   function defaultLayout() {
     const at = {}, gap = 18;
-    // Legacy / Guided events with no flow nodes keep the exact classic column positions.
+    // Legacy / Club events with no flow nodes keep the exact classic column positions.
     if (!seeders().length && !cutlines().length) {
       let y = 0;
       at.roster = { x: COL.roster, y };

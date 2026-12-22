@@ -4,7 +4,6 @@ const EventDirectorUI = (() => {
   const KEY = "fpvgate.eventDirector.ui.v1";
   const LAYOUTS = ["dashboard", "focused", "full-page"];
   const PRESETS = {
-    guided: { layout: "dashboard", checklist: true, standings: true, tips: true, setupAll: false },
     club: { layout: "dashboard", checklist: false, standings: true, tips: false, setupAll: false },
   };
   const EXTRAS = {
@@ -13,14 +12,14 @@ const EventDirectorUI = (() => {
     tips: ["Tips and explanations", "Short notes that explain each step and what happens next."],
     setupAll: ["Pilots & setup on one page", "Show every setup section on one scrolling page instead of one at a time."],
   };
-  let prefs = { preset: "guided", ...PRESETS.guided, details: false };
+  let prefs = { preset: "club", ...PRESETS.club, details: false };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
     if (saved && typeof saved === "object") {
-      // Version 1 had a Custom preset, an Auto layout and eight toggles. Keep
-      // what each director chose where it still has a meaning.
-      if (["guided", "club", "node"].includes(saved.preset)) prefs = { ...prefs, preset: saved.preset, ...PRESETS[saved.preset] };
-      else if (saved.preset === "custom") prefs = { ...prefs, preset: saved.wizard === false ? "club" : "guided" };
+      // Version 1 had a Custom preset, an Auto layout and eight toggles, and
+      // later a Guided style that was Club with tips and the checklist on.
+      // Both become Club; the saved extras below keep what was switched on.
+      if (saved.preset === "node") prefs.preset = "node";
       if (LAYOUTS.includes(saved.layout)) prefs.layout = saved.layout;
       for (const key of Object.keys(EXTRAS)) if (typeof saved[key] === "boolean") prefs[key] = saved[key];
       if (typeof saved.tips !== "boolean" && typeof saved.prompts === "boolean") prefs.tips = saved.prompts;
@@ -56,9 +55,7 @@ const EventDirectorUI = (() => {
   const svg = body => `<svg class="ev-mode-svg" viewBox="0 0 120 56" aria-hidden="true">${body}</svg>`;
   const bar = (x, y, w, h, o, accent) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(3, h / 2)}" fill="${accent ? "var(--cfg-accent)" : "currentColor"}" opacity="${o}"/>`;
   const MODE_CARDS = [
-    { id: "guided", title: "Guided", desc: "Step-by-step setup with tips and a timing checklist before each race. Good for new race directors.",
-      svg: svg(`${bar(8, 8, 104, 11, .14)}<circle cx="16" cy="13.5" r="3" fill="var(--cfg-accent)"/>${bar(24, 11.5, 46, 4, .55)}${bar(8, 23, 104, 11, .14)}<circle cx="16" cy="28.5" r="3" fill="var(--cfg-accent)"/>${bar(24, 26.5, 60, 4, .45)}${bar(8, 38, 104, 11, .09)}<circle cx="16" cy="43.5" r="3" fill="currentColor" opacity=".3"/>${bar(24, 41.5, 38, 4, .3)}`) },
-    { id: "club", title: "Club", desc: "The same pages without the hand-holding, for regular club nights.",
+    { id: "club", title: "Club", desc: "Pages for pilots, groups and heat order, then a run page for race day. Turn on tips below for explanations.",
       svg: svg(`${bar(8, 8, 54, 40, .12)}${bar(13, 14, 44, 6, .75, true)}${bar(13, 24, 38, 5, .32)}${bar(13, 32, 42, 5, .22)}${bar(13, 40, 30, 4, .18)}${bar(68, 8, 44, 40, .12)}${bar(74, 14, 22, 4, .45)}${bar(74, 23, 32, 5, .28)}${bar(74, 31, 26, 5, .24)}${bar(74, 39, 20, 4, .18)}`) },
     { id: "node", title: "Node Editor", desc: "Visual workspace for qualifiers, brackets and finals. Wire groups into stages.",
       svg: svg(`<path d="M36 17 C50 17, 50 28, 62 28 M36 39 C50 39, 50 28, 62 28 M84 28 L94 28" fill="none" stroke="var(--cfg-accent)" stroke-width="1.8" opacity="0.85"/>${bar(8, 10, 28, 14, .18)}${bar(13, 15, 18, 4, .5)}${bar(8, 32, 28, 14, .18)}${bar(13, 37, 18, 4, .5)}${bar(62, 21, 22, 14, .32, true)}${bar(66, 26, 14, 4, 1, true)}${bar(94, 21, 18, 14, .22)}${bar(98, 26, 10, 4, .55)}`) },
@@ -72,7 +69,7 @@ const EventDirectorUI = (() => {
       svg: svg(`${bar(8, 8, 104, 6, .3)}${bar(8, 18, 68, 30, .12)}${[0, 1, 2, 3].map(i => bar(12, 22 + i * 6.5, 60, 4, .3)).join("")}${bar(80, 18, 32, 30, .12)}${[0, 1, 2, 3].map(i => bar(84, 22 + i * 6.5, 24, 4, .25)).join("")}`) },
   ];
 
-  const presetName = id => ({ guided: "Guided", club: "Club", node: "Node Editor" }[id] || id);
+  const presetName = id => ({ club: "Club", node: "Node Editor" }[id] || id);
   const differs = () => PRESETS[prefs.preset] && Object.entries(PRESETS[prefs.preset]).some(([k, v]) => prefs[k] !== v);
 
   function cards(list, active, act) {
@@ -90,7 +87,7 @@ const EventDirectorUI = (() => {
     if (!host) return;
     const option = (value, text, sel) => `<option value="${value}"${sel === value ? " selected" : ""}>${text}</option>`;
     host.innerHTML = `<p class="cfg-section-lead">These choices only change how the Event tab looks in this browser. Every style edits the same event, so you can switch at any time.</p>
-      <select class="ev-pref-sr" data-ev-pref="preset" aria-label="Event director experience">${["guided", "club", "node"].map(p => option(p, presetName(p), prefs.preset)).join("")}</select>
+      <select class="ev-pref-sr" data-ev-pref="preset" aria-label="Event director experience">${["club", "node"].map(p => option(p, presetName(p), prefs.preset)).join("")}</select>
       <h4 class="ev-pref-h">Style</h4>
       <div class="ev-mode-cards" role="radiogroup" aria-label="Event director style">${cards(MODE_CARDS, prefs.preset, "set-preset")}</div>
       ${prefs.preset === "node" ? "" : `
@@ -661,14 +658,11 @@ const EventDirectorUI = (() => {
         ${keys.map(key => `<section class="ev-setup-part" id="evSetup-${key}"><div class="ev-setup-head"><div><h3>${SECTIONS[key][0]}</h3><p>${SECTIONS[key][1]}</p></div></div>${render(key)}</section>`).join("")}</div></div>`;
     }
     if (!SECTIONS[section]) section = current.doc.pilots.length || current.doc.groups.length ? "pilots" : "presets";
-    const index = keys.indexOf(section), [title, lead] = SECTIONS[section];
-    const guided = prefs.preset === "guided";
+    const [title, lead] = SECTIONS[section];
     return `<div class="ev-setup">
       <nav class="ev-setup-nav" aria-label="Event setup">${keys.map((key, i) => `<button type="button" data-ui-act="setup-section" data-ui-section="${key}" aria-current="${key === section ? "step" : "false"}">
         <span class="ev-setup-n">${i + 1}</span><span class="ev-setup-label"><b>${SECTIONS[key][0]}</b><small>${esc(sectionSummary(key))}</small></span>${sectionWarns(key) ? '<span class="ev-setup-warn" title="Needs attention">!</span>' : ""}</button>`).join("")}</nav>
-      <div class="ev-setup-body"><div class="ev-setup-head"><div><h3>${title}</h3><p>${lead}</p></div>${toggle}</div>${render(section)}
-        ${guided ? `<div class="ev-actions ev-setup-steps">${index ? button("setup-section", `Back: ${SECTIONS[keys[index - 1]][0]}`, `data-ui-section="${keys[index - 1]}"`) : ""}
-          ${index < keys.length - 1 ? primary("setup-section", `Next: ${SECTIONS[keys[index + 1]][0]}`, `data-ui-section="${keys[index + 1]}"`) : ""}</div>` : ""}</div></div>`;
+      <div class="ev-setup-body"><div class="ev-setup-head"><div><h3>${title}</h3><p>${lead}</p></div>${toggle}</div>${render(section)}</div></div>`;
   }
 
   // ---- results ------------------------------------------------------------------------------

@@ -318,9 +318,9 @@ get addresses like 192.168.4.x.
 | **Open Race Notes on Race End** | Off | On / Off | This browser | Opens notes automatically when a race stops. |
 | **Advanced Filters** (Race History) | Off | On / Off | This browser | Full pilot/text/date/lap filter panel instead of just the sort dropdown. |
 | **Consistency** / **Lap Times** charts | Off | On / Off | This browser | Adds chart tabs below the always-shown fastest lap, fastest 3 consecutive, best 3 and median stats. |
-| **Event Director > Experience** | Guided | Guided · Club · Node Editor · Custom | This browser | Presentation of the Event tab. Node Editor is a node workspace for wiring groups into rounds. Changing any individual option selects Custom; **Reset to preset** restores it. |
-| **Event Director > Layout** | Auto | Auto · Schedule dashboard · One race at a time · Full page (original layout) | This browser | |
-| **Event Director > panels** | Per preset | Guided event setup · Pre-race timing checklist · Explanations and next-step prompts · Upcoming pilots and channels · Full schedule · Standings · Detailed race statistics · Advanced grouping and schedule tools | This browser | Show or hide each panel. |
+| **Event Director > Style** | Club | Club · Node Editor | This browser | Presentation of the Event tab. Node Editor is a node workspace for wiring groups into rounds. A browser that had the old Guided style opens as Club with its extras kept. |
+| **Event Director > Race-day screen** | Dashboard | Dashboard · One race at a time · Classic | This browser | |
+| **Event Director > Extras** | Standings on; the rest off | Timing checklist · Standings on the Run page · Tips and explanations · Pilots & setup on one page | This browser | Show or hide each extra. **Reset to defaults** restores the Club defaults. |
 
 ### Race workflow
 

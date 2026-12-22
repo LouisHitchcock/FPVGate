@@ -1267,8 +1267,6 @@ details.ev-section[open] > summary::before { content: "▾ "; }
 .ev-setup-body { min-width: 0; }
 .ev-setup-head h3 { margin: 0 0 4px; font-size: 22px; }
 .ev-setup-head p { margin: 0 0 16px; color: var(--secondary-color); }
-.ev-setup-steps { justify-content: space-between; margin-top: 8px; }
-.ev-setup-steps .ev-primary { margin-left: auto; }
 .ev-setup-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 12px 0; }
 .ev-fields-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ev-setup-fields label, .ev-bulk-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--secondary-color); }
@@ -1390,7 +1388,7 @@ details.ev-section[open] > summary::before { content: "▾ "; }
 .ev-simple-statistics .ev-table:not(.ev-results-table) th:nth-last-child(-n+2), .ev-simple-statistics .ev-table:not(.ev-results-table) td:nth-last-child(-n+2) { display: none; }
 .ev-simple-statistics .ev-leaderboard th:nth-child(n+4), .ev-simple-statistics .ev-leaderboard td:nth-child(n+4),
 .ev-simple-statistics [data-act="elo-info"], .ev-simple-statistics .ev-elo { display: none; }
-.ev-director-card button, .ev-director-tabs button, .ev-setup-steps button { min-height: 42px; }
+.ev-director-card button, .ev-director-tabs button { min-height: 42px; }
 @media (max-width: 900px) {
   .ev-setup { grid-template-columns: 1fr; }
   .ev-setup-nav { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }

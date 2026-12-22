@@ -602,9 +602,9 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
   clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important;
 }
 #settingsModal .ev-mode-cards{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0 12px;
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px;margin:8px 0 12px;
 }
-@media(max-width:680px){#settingsModal .ev-mode-cards{grid-template-columns:1fr}}
+@media(max-width:680px){#settingsModal .ev-mode-cards{grid-auto-flow:row}}
 #settingsModal .ev-mode-card{
   display:flex!important;flex-direction:column;align-items:stretch;gap:6px;text-align:left;
   padding:10px 11px!important;margin:0!important;border-radius:9px!important;

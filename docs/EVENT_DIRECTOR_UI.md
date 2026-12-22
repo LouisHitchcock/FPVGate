@@ -58,8 +58,6 @@ browser (and is also under Extras in the display settings).
 5. **Event**: a ready check with counts and any problems, the shared race
    workflow switches, the event file actions and Start over, in two columns.
 
-The Guided style adds Back and Next buttons between sections.
-
 ### Changing the plan mid-event
 
 Heats that are finished, skipped or loaded on the gate are fixed; everything
@@ -154,12 +152,11 @@ the picker, or go back with All results.
 **Configuration > User Interface > Event Director** has three choices, each
 shown as a picture:
 
-- **Style**: Guided, Club or Node Editor. Guided adds Back/Next in setup,
-  tips and the timing checklist. Club shows the same pages without them.
-  Node Editor turns the Event tab into a node workspace: add pilots, form
+- **Style**: Club or Node Editor. Club is the page-based setup and run
+  screens described above. Node Editor turns the Event tab into a node workspace: add pilots, form
   groups, wire formats and groups into rounds, and watch the heat preview
   update as you rewire. Edits stay a draft until Apply, and you can switch
-  back to Guided or Club at any time on the same event. Above the canvas,
+  back to Club at any time on the same event. Above the canvas,
   **Plan**, **Run** and **Results** switch between the workspace and the
   same Run event and Results pages as Club (Run is where you prepare each
   heat, go to the Race screen, skip or re-run heats and confirm results), and the **Event** menu has Re-run heats, Restart event and
@@ -168,14 +165,17 @@ shown as a picture:
   Loading a template, built-in or from a file, always clears the plan first;
   if the event already has results or a loaded heat, it offers to restart
   the event so the new plan starts at Heat 1.
-- **Race-day screen** (Guided and Club): Dashboard puts the schedule beside
+- **Race-day screen** (Club): Dashboard puts the schedule beside
   the current race. One race at a time gives the current race the full width
   with the heats in a strip below. Classic restores the original single page
   editor with grouping and channel controls at the top, heats, groups and
   standings on the left, pilots on the right and race formats below;
   selecting a heat there loads it, as in the original editor.
-- **Extras**: Timing checklist, Standings on the Run page, and Tips and
-  explanations. Changing one keeps the style and shows Reset to defaults.
+- **Extras**: Timing checklist, Standings on the Run page, Tips and
+  explanations, and Pilots & setup on one page. Only Standings is on by
+  default; turn on Tips for short notes explaining each step. Changing one
+  keeps the style and shows Reset to defaults. A browser that used the old
+  Guided style opens as Club with its tips and checklist still on.
 
 Preferences apply only to this browser. Preferences saved by earlier
 versions are carried over. On a narrow screen the dashboard puts the

@@ -2,7 +2,7 @@
 // cutlines, node layout and race workflow) without its pilots or results, so
 // a club can reuse a format. Saved to the gate's SD card
 // (/api/event-templates) or to a file. Used by the Node Editor
-// (event-graph.js) and, as "event presets", by the Guided and Club pages
+// (event-graph.js) and, as "event presets", by the Club pages
 // (event-director-ui.js).
 
 export const TEMPLATE_VERSION = 1;
@@ -15,7 +15,7 @@ const isIdList = value => Array.isArray(value) && value.every(isId);
 const WORKFLOW_KEYS = ["requireReview", "auto", "autoChannels"];
 const ORDER_KINDS = ["rotate", "each"];
 
-// A plan the Guided and Club pages can rebuild for any roster size: one
+// A plan the Club pages can rebuild for any roster size: one
 // rotate or repeat block over every group, and no bracket nodes. Returns
 // { rounds, kind } or null for plans that only the Node Editor can rebuild.
 export function simplePlan(event) {
@@ -56,7 +56,7 @@ export function makeTemplate(event, name) {
     graphFlow: e.graphFlow || null,
     graphLayout: e.graphLayout || {},
     workflow: Object.fromEntries(WORKFLOW_KEYS.filter(k => typeof e.schedule?.[k] === "boolean").map(k => [k, e.schedule[k]])),
-    // Lets the Guided and Club pages regroup a different roster size.
+    // Lets the Club pages regroup a different roster size.
     club: simplePlan(e),
   };
 }
@@ -139,7 +139,7 @@ export function applyTemplateTo(event, template) {
   return (flow?.seeders || []).filter(s => (s.source || "roster") === "roster");
 }
 
-// Built-in presets for the Guided and Club pages. Each one regroups the
+// Built-in presets for the Club pages. Each one regroups the
 // roster by groupSize and repeats the groups `club.rounds` times.
 const preset = (name, summary, art, format, club, extra = {}) => ({
   fpvgateTemplate: TEMPLATE_VERSION, name, summary, art, builtin: true,

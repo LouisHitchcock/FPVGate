@@ -977,7 +977,7 @@ const RaceEvent = (() => {
     return seq.length;
   }
 
-  // Event presets (event-templates.js) on the Guided and Club pages. A simple
+  // Event presets (event-templates.js) on the Club pages. A simple
   // preset regroups whatever roster is here; a bracket plan keeps its groups
   // and the roster fills its first stage. Pilots always stay.
   function applyPreset(template, lib) {

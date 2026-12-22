@@ -157,7 +157,7 @@ C5 selected. The **Event** tab has *Run event*, *Pilots & setup* and
 *Results*. Build a roster, groups of up to eight, formats (most laps/fastest
 time, first to the lap limit, fastest lap, fastest 3 consecutive) and a heat
 order. Seed by roster order, random, Elo, best 3 consecutive or fastest lap.
-Pick a display experience (Guided, Club, Node Editor or Custom) under
+Pick a display style (Club or Node Editor) under
 **User Interface > Event Director**.
 
 The gate records each saved race against its heat. **Next Heat** or **Confirm

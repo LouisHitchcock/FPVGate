@@ -18,9 +18,9 @@ const empty = () => ({
   formats: [{ id: 1, name: "Open practice", maxLaps: 0, timeLimitS: 120, minLapS: 3, countdown: 1, win: "first_to" }],
   schedule: { blocks: [], pos: 0, auto: true, requireReview: true, autoChannels: true },
 });
-// An event as the Guided experience leaves it: no layout information at all.
-const guided = () => ({
-  version: 3, name: "Guided League", nextId: 40, gateRevision: 7, seed: "roster", groupSize: 3, band: "R", active: null, races: [],
+// An event as the Club pages leave it: no layout information at all.
+const clubEvent = () => ({
+  version: 3, name: "Club League", nextId: 40, gateRevision: 7, seed: "roster", groupSize: 3, band: "R", active: null, races: [],
   pilots: ["Ana", "Ben", "Cy", "Dee", "Eli", "Fay", "Gus", "Hal", "Ivy"].map((name, i) => ({ id: i + 1, name, freq: [5658, 5732, 5806][i % 3], enter: 120, exit: 100 })),
   formats: [{ id: 20, name: "3 laps", maxLaps: 3, timeLimitS: 0, minLapS: 3, countdown: 1, win: "first_to" },
     { id: 21, name: "Final · 5 laps", maxLaps: 5, timeLimitS: 0, minLapS: 3, countdown: 1, win: "first_to" }],
@@ -297,13 +297,7 @@ async function run() {
     assert.match(await g.work.locator(".ng-live-now").textContent(), /ON DECK · Heat 2 · Group A/, "Live indicator did not update after Next Heat");
     await shot(page, "node-editor-results.png");
 
-    // ---- 5. Guided and Club see the same event --------------------------------------------------
-    await setExperience(page, "guided");
-    await openEvent(page);
-    await page.getByRole("button", { name: "Pilots & setup" }).click();
-    await page.getByRole("button", { name: "4. Review" }).click();
-    assert.match(await page.locator("#eventPanel").textContent(), /8 pilots · 2 groups · 6 races/);
-    await shot(page, "guided-same-event.png");
+    // ---- 5. Club sees the same event -------------------------------------------------------------
     await setExperience(page, "club");
     await openEvent(page);
     assert.equal(await g.work.count(), 0, "Node workspace left behind in Club");
@@ -311,25 +305,25 @@ async function run() {
     await shot(page, "club-same-event.png");
     await context.close();
 
-    // ---- A Guided-created event opens as a readable graph; a stale draft is caught ---------------
-    event = guided();
+    // ---- A Club-created event opens as a readable graph; a stale draft is caught -----------------
+    event = clubEvent();
     writes.length = 0;
     const second = await newPage();
     const p2 = second.page, g2 = ui(p2);
-    // Experience is browser-local: a fresh browser starts in Guided and is switched here.
+    // Experience is browser-local: a fresh browser starts in Club and is switched here.
     await openApp(p2);
     await setExperience(p2, "node");
     await openEvent(p2);
     await g2.work.waitFor();
-    assert.equal(await g2.work.locator(".ng-card").count(), 1 + 2 + 4 + 2 + 1 + 1, "Unexpected node count for the Guided event");
-    assert.equal(await g2.work.locator(".ng-wire").count(), 4 + 4 + 4 + 2 + 1, "Unexpected wire count for the Guided event");
+    assert.equal(await g2.work.locator(".ng-card").count(), 1 + 2 + 4 + 2 + 1 + 1, "Unexpected node count for the Club event");
+    assert.equal(await g2.work.locator(".ng-wire").count(), 4 + 4 + 4 + 2 + 1, "Unexpected wire count for the Club event");
     const boxes = await g2.work.locator(".ng-card").evaluateAll(cards => cards.map(c => c.getBoundingClientRect()).map(r => [r.left, r.top, r.right, r.bottom]));
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       const [a, b] = [boxes[i], boxes[j]];
       assert(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], "Generated layout overlaps nodes");
     }
     assert.deepEqual(await g2.preview(), ["Group A", "Group B", "Group C", "Group A", "Group B", "Group C", "Final"]);
-    await shot(p2, "node-editor-guided-event.png");
+    await shot(p2, "node-editor-club-event.png");
 
     await g2.node("block-30").locator(".ng-title").click();
     await g2.field("times").fill("1");
@@ -347,7 +341,7 @@ async function run() {
 
     // ---- Narrow screen with touch: the same rewire by finger -----------------------------------
     await second.context.close();
-    event = guided();
+    event = clubEvent();
     const phone = await newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
     const p3 = phone.page, g3 = ui(p3);
     await p3.addInitScript(() => localStorage.setItem("fpvgate.eventDirector.ui.v1", JSON.stringify({ preset: "node" })));
@@ -579,7 +573,7 @@ async function run() {
         } catch (error) { console.warn("ffmpeg conversion skipped:", error.message); }
       }
     }
-    console.log("Node Editor passed: lazy load, 8 pilots → A/B, format and rotation wired by mouse, swap and move, apply/reload layout, prepare and results, Guided/Club parity, Guided graph, stale draft, phone touch rewire, SlapRF templates/seeder/cutline/ace/ladder/zippyq/wire-drop.");
+    console.log("Node Editor passed: lazy load, 8 pilots → A/B, format and rotation wired by mouse, swap and move, apply/reload layout, prepare and results, Club parity, Clubd graph, stale draft, phone touch rewire, SlapRF templates/seeder/cutline/ace/ladder/zippyq/wire-drop.");
   } finally {
     await browser.close();
   }

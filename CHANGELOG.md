@@ -11,7 +11,7 @@
 - C5 auto-calibration suggests per-pilot thresholds from distinct practice passes and previews them before saving.
 - Visual Marshal can apply the selected pilot's Enter and Exit values to a matching pilot and channel in the current C5 setup.
 - Diagnostics can retry SD mounting while the gate is idle. Race History shows Marshal for races with an RSSI trace and Edit for other races.
-- Node Editor is a new Event Director Experience. It turns the Event tab into a node workspace: add pilots, form groups, wire formats and groups into rounds, and the heat preview updates as you rewire. Edits stay a draft until Apply, prepare heats and read results on the canvas, and switch to Guided or Club at any time on the same event. It replaces the heat-order prototype toggle.
+- Node Editor is a new Event Director Experience. It turns the Event tab into a node workspace: add pilots, form groups, wire formats and groups into rounds, and the heat preview updates as you rewire. Edits stay a draft until Apply, prepare heats and read results on the canvas, and switch to Club at any time on the same event. It replaces the heat-order prototype toggle.
 - Discard a false or short lap instead of deleting it, like RotorHazard. It stops counting and folds into the next lap but stays on record and can be restored, from the live race table, Visual Marshal and the race editor. Saved races keep discarded passes beside the counted laps. C5 receiver only.
 - Change pilots, seeding, groups and upcoming heats while a heat is running. Edits are held in the browser and saved once the race stops, so the C5 never loses samples to a flash write.
 - Double-click a pilot on the Race screen to open Visual Marshal on the race so far.
