@@ -137,6 +137,77 @@ int Webserver::checkTemplateWrite(AsyncWebServerRequest* request, String& path, 
     return 0;
 }
 
+// Sponsor logos for the broadcast overlay: transparent PNGs on the SD card,
+// named like templates. The overlay loads each one once and keeps it, so the
+// card is not read again while a race runs.
+static constexpr const char* SPONSOR_DIR = "/sponsors";
+static constexpr const char* SPONSOR_UPLOAD = "/sponsors/upload.tmp";
+static constexpr size_t SPONSOR_MAX_BYTES = 512u * 1024u;
+static constexpr size_t SPONSOR_MAX_COUNT = 12;
+
+static String sponsorPath(const String& name) { return String(SPONSOR_DIR) + "/" + name + ".png"; }
+
+int Webserver::checkSponsorWrite(AsyncWebServerRequest* request, String& path, const char*& error) {
+    const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+    if (!validTemplateName(name)) { error = "Use a name of 1 to 40 letters, numbers, spaces, - or _"; return 400; }
+    if (!storage->isSDAvailable()) { error = "Insert an SD card to save sponsor logos"; return 503; }
+    if (networkLocked()) { error = "Stop the race before changing sponsor logos"; return 409; }
+    if (request->contentLength() == 0 || request->contentLength() > SPONSOR_MAX_BYTES) { error = "Logo is empty or larger than 512 KB"; return 413; }
+    path = sponsorPath(name);
+    return 0;
+}
+
+// Custom overlays: the user's own OBS pages, one folder each under /overlays
+// on the SD card, served at /custom/<name>/<file>. Files sit directly in the
+// folder (no subfolders) and names allow no slashes or leading dots, so a
+// request can never reach outside its overlay. A page served from the gate
+// can call its API and event stream without any CORS setup.
+static constexpr const char* OVERLAY_DIR = "/overlays";
+static constexpr const char* OVERLAY_UPLOAD = "/overlays/upload.tmp";
+static constexpr size_t OVERLAY_MAX_FILE_BYTES = 1024u * 1024u;
+static constexpr size_t OVERLAY_MAX_FILES = 40;
+static constexpr size_t OVERLAY_MAX_COUNT = 16;
+
+// Only these types are stored and served; anything else is refused.
+static const char* overlayMime(const String& file) {
+    static const char* const types[][2] = {
+        {".html", "text/html"}, {".htm", "text/html"}, {".css", "text/css"},
+        {".js", "application/javascript"}, {".mjs", "application/javascript"}, {".json", "application/json"},
+        {".png", "image/png"}, {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".gif", "image/gif"},
+        {".webp", "image/webp"}, {".svg", "image/svg+xml"}, {".woff", "font/woff"}, {".woff2", "font/woff2"},
+        {".ttf", "font/ttf"}, {".otf", "font/otf"}, {".mp3", "audio/mpeg"}, {".wav", "audio/wav"},
+        {".ogg", "audio/ogg"}, {".mp4", "video/mp4"}, {".webm", "video/webm"}, {".txt", "text/plain"},
+    };
+    String lower = file;
+    lower.toLowerCase();
+    for (const auto& type : types) if (lower.endsWith(type[0])) return type[1];
+    return nullptr;
+}
+
+static bool validOverlayFile(const String& file) {
+    if (file.length() < 1 || file.length() > 64 || !isalnum(static_cast<unsigned char>(file[0]))) return false;
+    for (size_t i = 0; i < file.length(); ++i) {
+        const char c = file[i];
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '_') return false;
+    }
+    return file.indexOf("..") < 0 && overlayMime(file) != nullptr;
+}
+
+static String overlayFolder(const String& name) { return String(OVERLAY_DIR) + "/" + name; }
+static String overlayPath(const String& name, const String& file) { return overlayFolder(name) + "/" + file; }
+
+int Webserver::checkOverlayWrite(AsyncWebServerRequest* request, String& path, const char*& error) {
+    const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+    const String file = request->hasParam("file") ? request->getParam("file")->value() : String();
+    if (!validTemplateName(name)) { error = "Use an overlay name of 1 to 40 letters, numbers, spaces, - or _"; return 400; }
+    if (!validOverlayFile(file)) { error = "Unsupported file name or type"; return 400; }
+    if (!storage->isSDAvailable()) { error = "Insert an SD card to save overlays"; return 503; }
+    if (networkLocked()) { error = "Stop the race before changing overlays"; return 409; }
+    if (request->contentLength() == 0 || request->contentLength() > OVERLAY_MAX_FILE_BYTES) { error = "File is empty or larger than 1 MB"; return 413; }
+    path = overlayPath(name, file);
+    return 0;
+}
+
 void Webserver::requestWifiStackReinit() {
     if (networkLocked() || radioPolicy.scanning) return;
     elrsBackpack.stop();
@@ -3144,6 +3215,155 @@ EEPROM:\n";
     ntfySettings->setFilter([](AsyncWebServerRequest* request) { return request->url() == "/api/ntfy"; });
     server.addHandler(ntfySettings);
 
+    // ---------------------------------------------------------- custom overlays
+    // Registered before serveStatic so /custom/... never probes LittleFS.
+    server.on("/api/overlays", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        const bool sd = storage->isSDAvailable();
+        doc["sd"] = sd;
+        doc["maxFileBytes"] = OVERLAY_MAX_FILE_BYTES;
+        doc["maxFiles"] = OVERLAY_MAX_FILES;
+        doc["maxCount"] = OVERLAY_MAX_COUNT;
+        JsonArray list = doc["overlays"].to<JsonArray>();
+        std::vector<String> folders;
+        if (sd && storage->listDir(OVERLAY_DIR, folders, true)) {
+            for (const String& name : folders) {
+                if (!validTemplateName(name)) continue;
+                std::vector<String> files;
+                if (!storage->listDir(overlayFolder(name), files)) continue;
+                JsonObject item = list.add<JsonObject>();
+                item["name"] = name;
+                size_t total = 0;
+                bool index = false;
+                JsonArray names = item["files"].to<JsonArray>();
+                for (const String& file : files) {
+                    if (!validOverlayFile(file)) continue;
+                    size_t bytes = 0;
+                    storage->fileSize(overlayPath(name, file), bytes);
+                    total += bytes;
+                    if (file == "index.html") index = true;
+                    names.add(file);
+                }
+                item["bytes"] = total;
+                item["index"] = index;
+            }
+        }
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+    server.on("/api/overlays", HTTP_POST,
+        [this](AsyncWebServerRequest *request) {
+            String path;
+            const char* error = nullptr;
+            const int status = checkOverlayWrite(request, path, error);
+            if (status) {
+                JsonDocument result; result["error"] = error;
+                String out; serializeJson(result, out);
+                if (overlayUploadRequest_ == request && storage->isSDAvailable()) storage->deleteFile(OVERLAY_UPLOAD);
+                request->send(status, "application/json", out);
+            } else if (overlayUploadRequest_ != request) {
+                request->send(409, "application/json", "{\"error\":\"Another file is being saved, or the overlay or file limit is reached\"}");
+            } else if (!overlayUploadOk_ || overlayUploadBytes_ != request->contentLength() ||
+                       !storage->replaceFileSafely(OVERLAY_UPLOAD, overlayUploadPath_)) {
+                storage->deleteFile(OVERLAY_UPLOAD);
+                request->send(500, "application/json", "{\"error\":\"Could not write the file to the SD card\"}");
+            } else {
+                request->send(200, "application/json", "{\"status\":\"OK\"}");
+            }
+            if (overlayUploadRequest_ == request) overlayUploadRequest_ = nullptr;
+        },
+        nullptr,
+        [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0) {
+                String path;
+                const char* error = nullptr;
+                if (overlayUploadRequest_ || checkOverlayWrite(request, path, error)) return;
+                const String name = request->getParam("name")->value();
+                const String folder = overlayFolder(name);
+                storage->mkdir(OVERLAY_DIR);
+                std::vector<String> entries;
+                if (!storage->exists(folder)) {
+                    if (storage->listDir(OVERLAY_DIR, entries, true) && entries.size() >= OVERLAY_MAX_COUNT) return;
+                    if (!storage->mkdir(folder)) return;
+                } else if (!storage->exists(path)) {
+                    if (storage->listDir(folder, entries) && entries.size() >= OVERLAY_MAX_FILES) return;
+                }
+                overlayUploadRequest_ = request;
+                overlayUploadPath_ = path;
+                overlayUploadBytes_ = 0;
+                overlayUploadOk_ = storage->writeBinaryFile(OVERLAY_UPLOAD, nullptr, 0);
+                request->onDisconnect([this, request]() {
+                    if (overlayUploadRequest_ == request) overlayUploadRequest_ = nullptr;
+                });
+            }
+            if (overlayUploadRequest_ != request) return;
+            if (index != overlayUploadBytes_ || overlayUploadBytes_ + len > OVERLAY_MAX_FILE_BYTES) overlayUploadOk_ = false;
+            if (overlayUploadOk_) overlayUploadOk_ = storage->appendBinaryFile(OVERLAY_UPLOAD, data, len);
+            overlayUploadBytes_ += len;
+        });
+
+    // ?name= removes the whole overlay; adding &file= removes one file.
+    server.on("/api/overlays", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        const String file = request->hasParam("file") ? request->getParam("file")->value() : String();
+        const String folder = overlayFolder(name);
+        if (!validTemplateName(name) || (file.length() && !validOverlayFile(file))) {
+            request->send(400, "application/json", "{\"error\":\"invalid overlay or file name\"}");
+        } else if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use overlays\"}");
+        } else if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before changing overlays\"}");
+        } else if (!storage->exists(file.length() ? overlayPath(name, file) : folder)) {
+            request->send(404, "application/json", "{\"error\":\"overlay not found\"}");
+        } else {
+            bool ok = true;
+            if (file.length()) {
+                ok = storage->deleteFile(overlayPath(name, file));
+            } else {
+                std::vector<String> files;
+                storage->listDir(folder, files);
+                for (const String& f : files) ok = storage->deleteFile(folder + "/" + f) && ok;
+                ok = ok && storage->removeDir(folder);
+            }
+            if (ok) request->send(200, "application/json", "{\"status\":\"OK\"}");
+            else request->send(500, "application/json", "{\"error\":\"Could not delete the overlay\"}");
+        }
+    });
+
+    // /custom/<name>/<file>. "/custom" also claims every path below it.
+    server.on("/custom", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        const String& url = request->url();  // already URL-decoded
+        const int slash = url.indexOf('/', 8);
+        const String name = slash < 0 ? url.substring(8) : url.substring(8, slash);
+        String file = slash < 0 ? String() : url.substring(slash + 1);
+        if (url.length() <= 8 || !validTemplateName(name)) {
+            request->send(404, "text/plain", "Overlay not found");
+            return;
+        }
+        if (slash < 0) {
+            // Relative links in the page need the trailing slash.
+            request->redirect("/custom/" + name + "/");
+            return;
+        }
+        if (!file.length()) file = "index.html";
+        const String path = overlayPath(name, file);
+        size_t bytes = 0;
+        if (!validOverlayFile(file) || !storage->isSDAvailable() || !storage->exists(path) ||
+            !storage->fileSize(path, bytes) || bytes > OVERLAY_MAX_FILE_BYTES) {
+            request->send(404, "text/plain", "Overlay file not found");
+            return;
+        }
+        AsyncWebServerResponse* response = request->beginResponse(overlayMime(file), bytes,
+            [this, path](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+                return storage->readBinaryRange(path, index, buffer, maxLen);
+            });
+        // Edits should show on the next OBS refresh.
+        response->addHeader("Cache-Control", "no-cache");
+        request->send(response);
+    });
+
     // Serve other static files from LittleFS only
     // "no-cache" means revalidate, not "do not cache". The browser keeps the
     // file and asks whether it has changed; the server answers 304 and sends
@@ -3449,6 +3669,117 @@ EEPROM:\n";
             request->send(404, "application/json", "{\"error\":\"template not found\"}");
         } else if (!storage->deleteFile(templatePath(name))) {
             request->send(500, "application/json", "{\"error\":\"Could not delete the template\"}");
+        } else {
+            request->send(200, "application/json", "{\"status\":\"OK\"}");
+        }
+    });
+
+    server.on("/api/sponsors", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc;
+        const bool sd = storage->isSDAvailable();
+        doc["sd"] = sd;
+        doc["maxBytes"] = SPONSOR_MAX_BYTES;
+        doc["maxCount"] = SPONSOR_MAX_COUNT;
+        JsonArray list = doc["sponsors"].to<JsonArray>();
+        std::vector<String> files;
+        if (sd && storage->listDir(SPONSOR_DIR, files)) {
+            for (const String& file : files) {
+                if (!file.endsWith(".png")) continue;
+                const String name = file.substring(0, file.length() - 4);
+                size_t bytes = 0;
+                if (!validTemplateName(name) || !storage->fileSize(sponsorPath(name), bytes)) continue;
+                JsonObject item = list.add<JsonObject>();
+                item["name"] = name;
+                item["bytes"] = bytes;
+            }
+        }
+        String out;
+        serializeJson(doc, out);
+        request->send(200, "application/json", out);
+    });
+
+    // A separate path: "/api/sponsors" would also claim "/api/sponsors/...".
+    server.on("/api/sponsor-image", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        const String path = sponsorPath(name);
+        size_t bytes = 0;
+        if (!validTemplateName(name) || !storage->isSDAvailable() || !storage->exists(path) ||
+            !storage->fileSize(path, bytes) || bytes == 0 || bytes > SPONSOR_MAX_BYTES) {
+            request->send(404, "application/json", "{\"error\":\"logo not found\"}");
+            return;
+        }
+        AsyncWebServerResponse* response = request->beginResponse("image/png", bytes,
+            [this, path](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+                return storage->readBinaryRange(path, index, buffer, maxLen);
+            });
+        // The overlay asks with ?v=<size>, so a replaced logo gets a new URL.
+        response->addHeader("Cache-Control", "max-age=86400");
+        request->send(response);
+    });
+
+    server.on("/api/sponsors", HTTP_POST,
+        [this](AsyncWebServerRequest *request) {
+            String path;
+            const char* error = nullptr;
+            const int status = checkSponsorWrite(request, path, error);
+            if (status) {
+                JsonDocument result; result["error"] = error;
+                String out; serializeJson(result, out);
+                if (sponsorUploadRequest_ == request && storage->isSDAvailable()) storage->deleteFile(SPONSOR_UPLOAD);
+                request->send(status, "application/json", out);
+            } else if (sponsorUploadRequest_ != request) {
+                request->send(409, "application/json", "{\"error\":\"Another logo is being saved, the limit of 12 is reached, or the file is not a PNG\"}");
+            } else if (!sponsorUploadOk_ || sponsorUploadBytes_ != request->contentLength() ||
+                       !storage->replaceFileSafely(SPONSOR_UPLOAD, sponsorUploadPath_)) {
+                storage->deleteFile(SPONSOR_UPLOAD);
+                request->send(500, "application/json", "{\"error\":\"Could not write the logo to the SD card\"}");
+            } else {
+                request->send(200, "application/json", "{\"status\":\"OK\"}");
+            }
+            if (sponsorUploadRequest_ == request) sponsorUploadRequest_ = nullptr;
+        },
+        nullptr,
+        [this](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+            if (index == 0) {
+                String path;
+                const char* error = nullptr;
+                // PNG files start with this signature; anything else is refused.
+                static const uint8_t png[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+                if (sponsorUploadRequest_ || checkSponsorWrite(request, path, error) || len < 8 || memcmp(data, png, 8) != 0) return;
+                storage->mkdir(SPONSOR_DIR);
+                if (!storage->exists(path)) {
+                    std::vector<String> files;
+                    size_t count = 0;
+                    if (storage->listDir(SPONSOR_DIR, files))
+                        for (const String& file : files) if (file.endsWith(".png")) ++count;
+                    if (count >= SPONSOR_MAX_COUNT) return;
+                }
+                sponsorUploadRequest_ = request;
+                sponsorUploadPath_ = path;
+                sponsorUploadBytes_ = 0;
+                sponsorUploadOk_ = storage->writeBinaryFile(SPONSOR_UPLOAD, nullptr, 0);
+                request->onDisconnect([this, request]() {
+                    if (sponsorUploadRequest_ == request) sponsorUploadRequest_ = nullptr;
+                });
+            }
+            if (sponsorUploadRequest_ != request) return;
+            if (index != sponsorUploadBytes_ || sponsorUploadBytes_ + len > SPONSOR_MAX_BYTES) sponsorUploadOk_ = false;
+            if (sponsorUploadOk_) sponsorUploadOk_ = storage->appendBinaryFile(SPONSOR_UPLOAD, data, len);
+            sponsorUploadBytes_ += len;
+        });
+
+    server.on("/api/sponsors", HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+        const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        if (!validTemplateName(name)) {
+            request->send(400, "application/json", "{\"error\":\"invalid logo name\"}");
+        } else if (!storage->isSDAvailable()) {
+            request->send(503, "application/json", "{\"error\":\"Insert an SD card to use sponsor logos\"}");
+        } else if (networkLocked()) {
+            request->send(409, "application/json", "{\"error\":\"Stop the race before changing sponsor logos\"}");
+        } else if (!storage->exists(sponsorPath(name))) {
+            request->send(404, "application/json", "{\"error\":\"logo not found\"}");
+        } else if (!storage->deleteFile(sponsorPath(name))) {
+            request->send(500, "application/json", "{\"error\":\"Could not delete the logo\"}");
         } else {
             request->send(200, "application/json", "{\"status\":\"OK\"}");
         }

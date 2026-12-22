@@ -227,10 +227,21 @@ Controllers work over Wi-Fi station, the gate's hotspot or Ethernet.
 
 ## Overlays (OBS)
 
-**Configuration > Streaming & overlays**: Horizontal OSD (`/osd.html`),
-Vertical OSD (`/vert-osd.html`) and Handcam Overlay (`/handcamOverlay`), each
-with Open and Copy URL. Add them as OBS Browser Sources at 1920 × 1080
-(1080 × 1440 vertical). Check them with your race mode before going live.
+**Configuration > Streaming & overlays** has three groups:
+
+- **Multi-pilot broadcast** (`/broadcast.html`): pilot tags, clock, timing
+  tower, standings strip, callouts, lineup and results cards for a grid of up
+  to eight feeds. Pick a preset, theme and feed area; the preview at the top
+  updates as you go. Sponsor PNGs uploaded here (SD card) rotate on the clock,
+  between races or in a corner. **Demo race in OBS** adds `demo=1` so scenes
+  can be set up without flying.
+- **Single-pilot overlays**: Horizontal OSD (`/osd.html`), Vertical OSD
+  (`/vert-osd.html`) and Handcam Overlay (`/handcamOverlay`).
+- **Custom overlays**: your own pages, uploaded to the SD card and served at
+  `/custom/<name>/`. See [Custom overlays](CUSTOM_OVERLAYS.md).
+
+Add them as OBS Browser Sources at 1920 × 1080 (1080 × 1440 vertical). Check
+them with your race mode before going live.
 
 ## Battery monitoring
 

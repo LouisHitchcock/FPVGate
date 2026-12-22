@@ -632,7 +632,20 @@ bool Storage::forEachFile(const String& path, const std::function<bool(const Str
     return ok;
 }
 
-bool Storage::listDir(const String& path, std::vector<String>& files) {
+bool Storage::removeDir(const String& path) {
+#ifdef HAS_SD_CARD_SUPPORT
+    if (sdAvailable) {
+        if (!lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
+        bool ok = SD.rmdir(path);
+        if (ok) markUsedBytesDirty();
+        unlockSdGlobal();
+        return ok;
+    }
+#endif
+    return LittleFS.rmdir(path);
+}
+
+bool Storage::listDir(const String& path, std::vector<String>& files, bool directories) {
     files.clear();
     
 #ifdef HAS_SD_CARD_SUPPORT
@@ -651,7 +664,7 @@ bool Storage::listDir(const String& path, std::vector<String>& files) {
             bool isDirectory = false;
             String name = root.getNextFileName(&isDirectory);
             if (!name.length()) break;
-            if (!isDirectory) files.push_back(name.substring(name.lastIndexOf('/') + 1));
+            if (isDirectory == directories) files.push_back(name.substring(name.lastIndexOf('/') + 1));
         }
         unlockSdGlobal();
         return true;
@@ -668,7 +681,7 @@ bool Storage::listDir(const String& path, std::vector<String>& files) {
         bool isDirectory = false;
         String name = root.getNextFileName(&isDirectory);
         if (!name.length()) break;
-        if (!isDirectory) files.push_back(name.substring(name.lastIndexOf('/') + 1));
+        if (isDirectory == directories) files.push_back(name.substring(name.lastIndexOf('/') + 1));
     }
     return true;
 }

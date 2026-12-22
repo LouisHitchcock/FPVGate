@@ -16,6 +16,7 @@ in-app updater.
 | **Settings** | [Settings reference](SETTINGS_REFERENCE.md): all 13 Configuration pages, every control, default and range |
 | **Accurate laps** | [Calibration guide](CALIBRATION_GUIDE.md) · [ESP32-C5 multi-pilot](C5_MULTI_PILOT.md) |
 | **Racing** | [User guide](USER_GUIDE.md) · [Features](FEATURES.md) · [Gate race completion](GATE_RACE_COMPLETION.md) |
+| **Streaming** | [OBS overlays](USER_GUIDE.md#overlays-obs) · [Custom overlays](CUSTOM_OVERLAYS.md) |
 | **Events** | [Event Director & Node Editor](EVENT_DIRECTOR_UI.md) · [Gate-managed Event progression](GATE_EVENT_PROGRESSION.md) |
 | **External timing & APIs** | [RotorHazard](ROTORHAZARD_INTEGRATION.md) · [Timing API v1 (SlapRF / Lapstream)](FPVGATE_API_V1.md) · [Race results API](RACE_RESULTS_API.md) · [ELRS race control](ELRS_RACE_CONTROL.md) · [ELRS goggle lap times](ELRS_BACKPACK_OSD.md) |
 | **Problems** | [Troubleshooting](TROUBLESHOOTING.md) |

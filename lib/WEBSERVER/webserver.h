@@ -202,6 +202,20 @@ class Webserver : public TransportInterface {
     String templateUploadPath_;
     size_t templateUploadBytes_ = 0;
     bool templateUploadOk_ = false;
+    // Sponsor logos for the broadcast overlay (/api/sponsors), saved the same
+    // way as templates: streamed to SPONSOR_UPLOAD, then swapped in.
+    int checkSponsorWrite(AsyncWebServerRequest* request, String& path, const char*& error);
+    AsyncWebServerRequest* sponsorUploadRequest_ = nullptr;
+    String sponsorUploadPath_;
+    size_t sponsorUploadBytes_ = 0;
+    bool sponsorUploadOk_ = false;
+    // Custom overlays (/api/overlays): user pages in /overlays/<name>/ on the
+    // SD card, uploaded one file at a time the same way, served at /custom/.
+    int checkOverlayWrite(AsyncWebServerRequest* request, String& path, const char*& error);
+    AsyncWebServerRequest* overlayUploadRequest_ = nullptr;
+    String overlayUploadPath_;
+    size_t overlayUploadBytes_ = 0;
+    bool overlayUploadOk_ = false;
 
     // C5 firmware image (/api/c5/firmware), for C5Link::requestUpdate().
     struct C5Image {

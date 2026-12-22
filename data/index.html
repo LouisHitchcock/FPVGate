@@ -1938,44 +1938,12 @@
               </div>
             </div>
 
-            <!-- OSD Section -->
+            <!-- OSD Section: rendered by broadcast-settings.js -->
             <div id="settings-osd" class="settings-section">
               <h2 data-i18n="settings.osd.title">On Screen Displays</h2>
-
-              <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 14px">
-                <p style="margin: 0" data-i18n="settings.osd.description">Use these overlays as OBS Browser Sources for live streaming.</p>
-              </div>
-
-              <h3 style="margin-top: 0" data-i18n="settings.osd.horizontal">Horizontal OSD</h3>
-              <div style="margin-bottom: 8px; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.osd.horizontal_desc">Standard horizontal layout for 16:9 streams</div>
-              <div style="display: flex; gap: 8px; margin-bottom: 16px">
-                <button onclick="openHorizontalOSD()" style="flex: 1; padding: 10px 16px" data-i18n="settings.osd.open">Open</button>
-                <button onclick="copyHorizontalOSDUrl()" style="padding: 10px 16px; background-color: var(--secondary-color)" data-i18n="settings.osd.copy_url">Copy URL</button>
-              </div>
-
-              <h3 data-i18n="settings.osd.vertical">Vertical OSD</h3>
-              <div style="margin-bottom: 8px; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.osd.vertical_desc">Vertical layout for portrait streams or side panels</div>
-              <div style="display: flex; gap: 8px; margin-bottom: 16px">
-                <button onclick="openVerticalOSD()" style="flex: 1; padding: 10px 16px" data-i18n="settings.osd.open">Open</button>
-                <button onclick="copyVerticalOSDUrl()" style="padding: 10px 16px; background-color: var(--secondary-color)" data-i18n="settings.osd.copy_url">Copy URL</button>
-              </div>
-
-              <h3 data-i18n="settings.osd.handcam">Handcam Overlay</h3>
-              <div style="margin-bottom: 8px; font-size: 13px; color: var(--secondary-color)" data-i18n="settings.osd.handcam_desc">Compact handcam-focused overlay with optional live RSSI panel</div>
-              <div style="display: flex; gap: 8px; margin-bottom: 16px">
-                <button onclick="openHandcamOverlay()" style="flex: 1; padding: 10px 16px" data-i18n="settings.osd.open">Open</button>
-                <button onclick="copyHandcamOverlayUrl()" style="padding: 10px 16px; background-color: var(--secondary-color)" data-i18n="settings.osd.copy_url">Copy URL</button>
-              </div>
-
-              <h3 data-i18n="settings.osd.obs_setup">OBS Browser Source Setup</h3>
-              <div style="padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px">
-                <ol style="margin: 0; padding-left: 20px; color: var(--text-color)">
-                  <li data-i18n="settings.osd.obs_step1">1. Click "Open" to preview the OSD in a new tab</li>
-                  <li data-i18n="settings.osd.obs_step2">2. Click "Copy URL" to copy the link</li>
-                  <li data-i18n="settings.osd.obs_step3">3. In OBS, add a Browser Source and paste the URL</li>
-                  <li data-i18n="settings.osd.obs_step4">4. Set width to 1920 and height to 1080 (or 1080x1440 for vertical)</li>
-                </ol>
-              </div>
+              <div id="osdBroadcastHost" class="osd-host"></div>
+              <div id="osdSingleHost" class="osd-host"></div>
+              <div id="osdCustomHost" class="osd-host"></div>
             </div>
 
             <!-- Diagnostics Section -->
@@ -2148,7 +2116,7 @@
       (async () => {
         const styles = ["style.css", "settings-ui.css", "history-ui.css", "calib-styles.css"];
         for (const file of styles) { const style=document.createElement('style'); style.textContent=await download(file); document.head.appendChild(style); }
-        const scripts = ["jquery-3.7.1.min.js", "i18n.js", "audio-announcer.js", "smoothie.js", "history-filters.js", "script.js", "race-trace.js", "c5-multipilot.js", "event-director-ui.js", "event.js", "gate-leds.js", "settings-ui.js", "history-analysis.js", "history-ui.js"], downloaded = [];
+        const scripts = ["jquery-3.7.1.min.js", "i18n.js", "audio-announcer.js", "smoothie.js", "history-filters.js", "script.js", "race-trace.js", "c5-multipilot.js", "event-director-ui.js", "event.js", "gate-leds.js", "broadcast-settings.js", "custom-overlays.js", "settings-ui.js", "history-analysis.js", "history-ui.js"], downloaded = [];
         for (const file of scripts) downloaded.push([file, await download(file)]);
         let executionError = null;
         const onError = event => { executionError = event.error || new Error(event.message); };

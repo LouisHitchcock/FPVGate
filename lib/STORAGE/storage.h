@@ -49,7 +49,10 @@ class Storage {
     bool recoverFile(const String& path);
     bool exists(const String& path);
     bool mkdir(const String& path);
-    bool listDir(const String& path, std::vector<String>& files);
+    // Names of the files in path, or of its subfolders when directories is set.
+    bool listDir(const String& path, std::vector<String>& files, bool directories = false);
+    // Removes an empty folder.
+    bool removeDir(const String& path);
     // Calls fn(name) for each regular file in `path` without building a list
     // of every name (a large /races holds thousands). The SD lock is taken
     // per directory step, so fn may call other Storage methods. Return false

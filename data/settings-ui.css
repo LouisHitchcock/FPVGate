@@ -785,3 +785,77 @@ html.configuration-open,html.configuration-open body{overflow:hidden}
 #settingsModal .cfg-disclosure-body{padding:6px 16px 16px;border-top:1px solid color-mix(in srgb,var(--cfg-strong) 8%,transparent)}
 #settingsModal .cfg-disclosure-body>div[style*="margin-left: 170px"],#settingsModal .cfg-disclosure-body .cfg-help{margin:-2px 0 8px!important;padding:0;color:var(--cfg-muted)!important;font-size:12px!important}
 @media(max-width:580px){#settingsModal .cfg-inline-field{flex-wrap:wrap}#settingsModal .cfg-inline-field button{width:100%}#settingsModal .cfg-disclosure-head{padding:12px 14px}#settingsModal .cfg-disclosure-body{padding:6px 14px 14px}}
+
+/* On Screen Displays (broadcast-settings.js). Self-contained osd-* rules. */
+#settingsModal .osd-host{margin:0 0 8px}
+#settingsModal .osd-note{margin:0 0 10px;font-size:12.5px;line-height:1.5;color:var(--cfg-muted)}
+#settingsModal .osd-warn{font-size:12.5px;color:var(--rf-warn,#e0a000)}
+#settingsModal .osd-h{margin:22px 0 8px;padding:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--cfg-accent);border-bottom:1px solid var(--cfg-divider)}
+#settingsModal .osd-hero{display:flex;flex-direction:column;gap:8px}
+#settingsModal .osd-preview{position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0b1018;box-shadow:0 0 0 1px var(--cfg-divider)}
+#settingsModal .osd-preview iframe{position:absolute;left:0;top:0;width:1920px;height:1080px;border:0;transform-origin:0 0;pointer-events:none}
+#settingsModal .osd-preview-tag{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);padding:3px 8px;border-radius:99px;background:#000a;color:#fff;font-size:11px;font-weight:600;letter-spacing:.04em;pointer-events:none}
+#settingsModal .osd-url{display:flex;gap:6px;align-items:center}
+#settingsModal .osd-url input{flex:1;min-width:0;font-family:ui-monospace,Consolas,monospace;font-size:12px!important}
+#settingsModal .osd-url button{flex:none;margin:0}
+#settingsModal .osd-panel{border-radius:10px;background:color-mix(in srgb,var(--cfg-side) 55%,transparent);padding:2px 14px}
+#settingsModal .osd-panel-tight{display:grid;grid-template-columns:1fr 1fr;column-gap:24px}
+#settingsModal .osd-panel-h{padding:10px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--cfg-muted)}
+#settingsModal .osd-toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;cursor:pointer;border-top:1px solid var(--cfg-divider)}
+#settingsModal .osd-panel-h+.osd-toggle,#settingsModal .osd-panel-tight>.osd-toggle,#settingsModal .osd-spots>.osd-toggle:first-child{border-top:0}
+#settingsModal .osd-toggle-copy,#settingsModal .osd-field-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+#settingsModal .osd-toggle-copy b,#settingsModal .osd-field-copy b{font-size:13.5px;font-weight:600;color:var(--cfg-strong)}
+#settingsModal .osd-toggle-copy small,#settingsModal .osd-field-copy small{font-size:12px;line-height:1.45;color:var(--cfg-muted)}
+#settingsModal .osd-elements{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#settingsModal .osd-elements>.osd-panel:first-child{grid-row:span 2}
+#settingsModal .osd-cards{display:grid;gap:10px}
+#settingsModal .osd-cards-5{grid-template-columns:repeat(5,minmax(0,1fr))}
+#settingsModal .osd-cards-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+#settingsModal .osd-cards-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+#settingsModal .osd-card{display:flex!important;flex-direction:column;align-items:stretch;gap:6px;text-align:left;padding:9px 10px!important;margin:0!important;border-radius:10px!important;background:color-mix(in srgb,var(--cfg-side) 65%,transparent)!important;border:1px solid transparent!important;color:var(--cfg-strong)!important;cursor:pointer;transition:background .14s ease,border-color .14s ease}
+#settingsModal .osd-card:hover{background:color-mix(in srgb,var(--cfg-strong) 7%,var(--cfg-side))!important;filter:none!important}
+#settingsModal .osd-card.is-active{background:color-mix(in srgb,var(--cfg-accent) 13%,var(--cfg-side))!important;border-color:color-mix(in srgb,var(--cfg-accent) 60%,transparent)!important}
+#settingsModal .osd-card-art{border-radius:6px;background:var(--rf-well);padding:4px;overflow:hidden}
+#settingsModal .osd-svg{display:block;width:100%;height:auto;color:var(--cfg-strong)}
+#settingsModal .osd-card-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#settingsModal .osd-card-head strong{font-size:13px;font-weight:600}
+#settingsModal .osd-card small{font-size:11.5px;line-height:1.4;color:var(--cfg-muted);font-weight:400}
+#settingsModal .osd-pill{display:inline-flex;padding:2px 7px;border-radius:99px;font-size:10.5px;font-weight:600;white-space:nowrap;background:color-mix(in srgb,var(--cfg-accent) 20%,transparent);color:var(--cfg-accent)}
+#settingsModal .osd-single-card{cursor:default}
+#settingsModal .osd-single-card:hover{background:color-mix(in srgb,var(--cfg-side) 65%,transparent)!important}
+#settingsModal .osd-single-actions{display:flex;gap:6px;margin-top:auto;padding-top:4px}
+#settingsModal .osd-single-actions button{flex:1}
+#settingsModal .osd-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 24px;padding:11px 0;border-top:1px solid var(--cfg-divider)}
+#settingsModal .osd-layout>.osd-field:not([hidden]){border-top:1px solid var(--cfg-divider)}
+#settingsModal .osd-layout>.osd-field:not([hidden]):first-child{border-top:0}
+#settingsModal .osd-seg{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:2px;padding:3px;border-radius:8px;background:var(--rf-well);max-width:420px}
+#settingsModal .osd-seg button{min-height:30px;margin:0!important;padding:4px 11px!important;border-radius:6px;background:transparent!important;color:var(--cfg-body)!important;font-size:12.5px;white-space:nowrap}
+#settingsModal .osd-seg button:hover{background:color-mix(in srgb,var(--cfg-strong) 8%,transparent)!important;filter:none!important}
+#settingsModal .osd-seg button.is-active{background:var(--cfg-action)!important;color:var(--cfg-action-ink)!important;font-weight:600}
+#settingsModal .osd-sponsors{padding:12px 14px 4px}
+#settingsModal .osd-logos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:0 0 10px}
+#settingsModal .osd-logos>.osd-note,#settingsModal .osd-logos>.osd-warn{grid-column:1/-1;margin:0}
+#settingsModal .osd-logo{position:relative;margin:0;border-radius:8px;overflow:hidden;background:repeating-conic-gradient(#2a3340 0 25%,#1d242e 0 50%) 0 0/14px 14px}
+#settingsModal .osd-logo img{display:block;width:100%;height:70px;object-fit:contain;padding:8px;box-sizing:border-box}
+#settingsModal .osd-logo figcaption{display:flex;justify-content:space-between;gap:6px;padding:4px 8px;background:#000a;color:#fff;font-size:11px}
+#settingsModal .osd-logo figcaption span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#settingsModal .osd-logo figcaption small{opacity:.7;flex:none}
+#settingsModal .osd-logo-del{position:absolute;top:4px;right:4px;width:24px;min-width:24px;height:24px;min-height:24px;margin:0!important;padding:0!important;border-radius:50%;background:#000b!important;color:#fff!important;font-size:16px;line-height:1}
+#settingsModal .osd-logo-del:hover{background:#c0392b!important}
+#settingsModal .osd-upload{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 6px}
+#settingsModal .osd-upload-btn{display:inline-flex;align-items:center;min-height:34px;padding:6px 14px;border-radius:5px;background:var(--cfg-action);color:var(--cfg-action-ink);font-size:13px;font-weight:600;cursor:pointer}
+#settingsModal .osd-upload-btn.is-disabled{opacity:.5;pointer-events:none}
+#settingsModal .osd-upload-msg{font-size:12.5px;color:var(--cfg-muted)}
+#settingsModal .osd-upload-msg.is-bad{color:var(--rf-bad,#e74c3c)}
+#settingsModal .osd-spots{border-top:1px solid var(--cfg-divider);margin-top:6px}
+#settingsModal .osd-spots>.osd-toggle:first-child{border-top:0}
+@media(max-width:900px){#settingsModal .osd-cards-5{grid-template-columns:repeat(3,minmax(0,1fr))}#settingsModal .osd-cards-4{grid-template-columns:repeat(2,minmax(0,1fr))}#settingsModal .osd-elements{grid-template-columns:1fr}#settingsModal .osd-elements>.osd-panel:first-child{grid-row:auto}}
+@media(max-width:620px){#settingsModal .osd-cards-5,#settingsModal .osd-cards-3{grid-template-columns:repeat(2,minmax(0,1fr))}#settingsModal .osd-panel-tight{grid-template-columns:1fr}#settingsModal .osd-panel-tight>.osd-toggle+.osd-toggle{border-top:1px solid var(--cfg-divider)}#settingsModal .osd-field{grid-template-columns:1fr}#settingsModal .osd-seg{justify-content:flex-start;max-width:none}}
+#settingsModal .osd-co-actions{display:grid;grid-template-columns:1fr 1fr}
+#settingsModal .osd-co-add{margin-top:10px;padding:2px 14px 12px}
+#settingsModal .osd-co-form{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin:8px 0 10px}
+#settingsModal .osd-co-name{display:flex;flex-direction:column;gap:4px;flex:1;min-width:180px;font-size:12px;color:var(--cfg-muted)}
+#settingsModal .osd-upload-alt{background:var(--cfg-button);color:var(--cfg-strong)}
+#settingsModal .osd-co-del{background:color-mix(in srgb,var(--rf-bad,#e74c3c) 22%,var(--cfg-button))!important}
+#settingsModal .osd-co-trust{margin:10px 0 0;padding-top:10px;border-top:1px solid var(--cfg-divider)}
+#settingsModal .osd-note a{color:var(--cfg-accent)}

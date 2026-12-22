@@ -1146,7 +1146,9 @@ const SettingsUI = (() => {
     const remaining=[...source.ui.children].filter(n=>n.tagName!=='H2'&&n.tagName!=='H3');
     add(pages.ui,'Race controls & charts','raceDisplay',remaining);
     add(pages.ui,'Event Director','eventDisplay',[prefs]);
-    add(pages.osd,'Broadcast overlays','overlays',contents(source.osd));
+    add(pages.osd,'Multi-pilot broadcast','broadcast',[$('osdBroadcastHost')].filter(Boolean));
+    add(pages.osd,'Single-pilot overlays','singleOverlays',[$('osdSingleHost')].filter(Boolean));
+    add(pages.osd,'Custom overlays','customOverlays',[$('osdCustomHost')].filter(Boolean));
     tuningHost=element('div','rt-host');tuningHost.id='cfgReceiverTuning';pages.tuning.append(tuningHost);
     add(pages.maintenance,'Gate firmware','firmware',gateFirmware);
     c5Group=add(pages.maintenance,'C5 receiver firmware','c5Firmware',[c5]);

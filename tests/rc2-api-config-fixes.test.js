@@ -172,9 +172,10 @@ describe('v1.9.1-rc.2 API & config audit fixes', () => {
     expect(payload.board).toBeUndefined();
   });
 
-  test('Vertical OSD instructions match 1080x1440 in index.html and all locale files', () => {
-    expect(read('data/index.html')).toContain('1080x1440 for vertical');
-    expect(read('data/index.html')).not.toContain('1080x1920 for vertical');
+  test('Vertical OSD size is 1080x1440 in the overlay picker and all locale files', () => {
+    const picker = read('data/broadcast-settings.js');
+    expect(picker).toMatch(/title: "Vertical OSD", path: "\/vert-osd\.html", size: "1080 x 1440"/);
+    expect(picker).not.toMatch(/1080 x 1920/);
     for (const file of ['en.json', 'de.json', 'es.json', 'fr.json', 'zh-CN.json']) {
       const locale = JSON.parse(read(`data/locales/${file}`));
       const step4 = locale.settings.osd.obs_step4;
