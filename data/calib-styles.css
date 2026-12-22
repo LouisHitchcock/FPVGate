@@ -220,6 +220,10 @@
 .multi-pilot-standings-table th:first-child { text-align: center; }
 .multi-pilot-standings-table .mps-pilot { text-align: left; font-weight: bold; }
 .multi-pilot-standings-table .mps-name { display: inline-flex; align-items: center; gap: 8px; }
+/* Pilot names open the marshal editor; they look like names, not buttons. */
+.multi-pilot-standings-table .mps-name-marshal { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.multi-pilot-standings-table .mps-name-marshal:hover, .unified-lap-table th.pilot-header-marshal:hover { text-decoration: underline; }
+.unified-lap-table th.pilot-header-marshal { cursor: pointer; }
 .multi-pilot-standings-table .mps-fastest { color: #4CAF50; font-weight: bold; }
 .multi-pilot-standings-table .mps-gap { color: var(--secondary-color); }
 .multi-pilot-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pilot-color); flex: none; }

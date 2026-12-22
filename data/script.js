@@ -1562,7 +1562,9 @@ function renderMultiPilotRaceView() {
           : "";
         return `<tr${rowDbl}>
           <td class="mps-pos">${started ? i + 1 : "-"}</td>
-          <td class="mps-pilot"><span class="mps-name"><span class="multi-pilot-dot" style="--pilot-color:${colorHex}"></span>${escapeHtml(r.pilot.name || `Pilot ${i + 1}`)}</span></td>
+          <td class="mps-pilot">${rowSlot >= 0
+            ? `<button type="button" class="mps-name mps-name-marshal" onclick="openMarshalForSlot(${rowSlot})" title="Open ${escapeHtml(r.pilot.name || `Pilot ${i + 1}`)} in the marshal editor">`
+            : `<span class="mps-name">`}<span class="multi-pilot-dot" style="--pilot-color:${colorHex}"></span>${escapeHtml(r.pilot.name || `Pilot ${i + 1}`)}${rowSlot >= 0 ? "</button>" : "</span>"}</td>
           <td>${r.completedCount}</td>
           <td>${last}</td>
           <td${r.best !== null && r.best === overallBest ? ' class="mps-fastest"' : ""}>${r.best !== null ? r.best.toFixed(3) + "s" : "--"}</td>
@@ -1596,9 +1598,9 @@ function renderMultiPilotRaceView() {
     const localBadge = pilot.isLocal ? ' â˜…' : '';
     const hdrSlot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
     const hdrDbl = hdrSlot >= 0
-      ? ` ondblclick="openLiveMarshalEditor(${hdrSlot})"${raceRunning ? ' title="Double-click to open live RSSI marshal editor"' : ''} style="border-top: 4px solid ${colorHex};${raceRunning ? ' cursor: pointer;' : ''}"`
-      : ` style="border-top: 4px solid ${colorHex};"`;
-    headerHtml += `<th class="pilot-header"${hdrDbl}>${escapeHtml(pilot.name)}${localBadge}</th>`;
+      ? ` onclick="openMarshalForSlot(${hdrSlot})" class="pilot-header pilot-header-marshal" title="Open ${escapeHtml(pilot.name)} in the marshal editor" style="border-top: 4px solid ${colorHex};"`
+      : ` class="pilot-header" style="border-top: 4px solid ${colorHex};"`;
+    headerHtml += `<th${hdrDbl}>${escapeHtml(pilot.name)}${localBadge}</th>`;
   }
   headerHtml += '</tr>';
   thead.innerHTML = headerHtml;
@@ -7960,6 +7962,22 @@ function liveMarshalLaps(p) {
   let at = 0;
   lapTimes.forEach((ms, k) => { at += ms; if (discarded.includes(k)) discardedPasses.push(at); });
   return { lapTimes, discardedPasses };
+}
+
+// A pilot's name on the Race tab opens the marshal editor on that pilot: the
+// live editor while the race runs, the saved race once it has stopped (the
+// Race tab keeps showing it until Next Heat).
+async function openMarshalForSlot(slot) {
+  if (raceRunning) return openLiveMarshalEditor(slot);
+  try { await (pendingRaceSavePromise || c5CompletionPromise); } catch (_) {}
+  const timestamp = currentRaceSessionTimestamp || c5CompletedTimestamp;
+  if (!timestamp) { alert("This race has not been saved yet, so there is nothing to marshal."); return; }
+  let index = raceHistoryData.findIndex(r => r.timestamp === timestamp);
+  if (index < 0 && await loadRaceHistory()) index = raceHistoryData.findIndex(r => r.timestamp === timestamp);
+  if (index < 0) { alert("This race is not in Race History yet. Try again in a moment."); return; }
+  openRaceEditor(index);
+  const pilot = marshalState ? marshalState.pilots.findIndex(p => p.slot === Number(slot)) : -1;
+  if (pilot > 0) marshalSwitchPilot(pilot);
 }
 
 async function openLiveMarshalEditor(initialSlot) {

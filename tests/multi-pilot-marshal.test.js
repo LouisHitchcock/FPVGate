@@ -136,3 +136,30 @@ test('live Marshal sends its lap revision and preserves discard marks on conflic
   expect(document.getElementById('marshalSaveBtn').disabled).toBe(false);
   expect(document.getElementById('marshalMeta').textContent).toContain('Live laps changed');
 });
+
+test('a pilot name opens the live editor while racing and the saved race once stopped', async () => {
+  const calls = [];
+  const make = (env) => new Function('env', `
+    let { raceRunning, currentRaceSessionTimestamp, c5CompletedTimestamp, raceHistoryData } = env;
+    const pendingRaceSavePromise = null, c5CompletionPromise = null, alert = env.alert;
+    let marshalState = null;
+    const openLiveMarshalEditor = slot => env.calls.push(['live', slot]);
+    const loadRaceHistory = async () => { raceHistoryData = env.later || raceHistoryData; return raceHistoryData; };
+    const openRaceEditor = index => { env.calls.push(['saved', index]); marshalState = { pilots: raceHistoryData[index].pilots }; };
+    const marshalSwitchPilot = index => env.calls.push(['pilot', index]);
+    async ${extract('openMarshalForSlot')}
+    return openMarshalForSlot;
+  `)(env);
+  await make({ calls, raceRunning: true, raceHistoryData: [] })(3);
+  expect(calls).toEqual([['live', 3]]);
+  calls.length = 0;
+  // Stopped and saved, but Race History not loaded yet: it loads, then opens on slot 5's pilot.
+  const race = { timestamp: 500, pilots: [{ slot: 1 }, { slot: 5 }] };
+  await make({ calls, raceRunning: false, currentRaceSessionTimestamp: 500, raceHistoryData: [], later: [{ timestamp: 9 }, race] })(5);
+  expect(calls).toEqual([['saved', 1], ['pilot', 1]]);
+  calls.length = 0;
+  const alert = jest.fn();
+  await make({ calls, raceRunning: false, currentRaceSessionTimestamp: null, c5CompletedTimestamp: 0, raceHistoryData: [], alert })(0);
+  expect(alert).toHaveBeenCalled();
+  expect(calls).toEqual([]);
+});

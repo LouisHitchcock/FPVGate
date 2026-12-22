@@ -123,9 +123,9 @@ laps), with a banner saying why. Reopening the page picks the
 race up from the gate.
 
 **Live editing (C5):** during a race you can adjust a pilot's Enter/Exit, name
-and the Min Lap Time from the Calibration tab, and double-click a pilot on
+and the Min Lap Time from the Calibration tab, and click a pilot's name on
 the Race screen to open Visual Marshal
-on the race so far. Changes apply immediately and are saved to flash at Stop.
+on the race so far (or on the saved race, once it has stopped). Changes apply immediately and are saved to flash at Stop.
 Channels stay locked.
 See [Live mid-race editing](CALIBRATION_GUIDE.md#live-mid-race-editing-c5).
 

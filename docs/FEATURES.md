@@ -48,7 +48,8 @@ calculated thresholds. C5 has per-slot live traces, Enter/Exit, pilot
 identity, Race participation and auto-calibration with a preview before saving.
 During a C5 race, Enter/Exit, pilot names and Min Lap Time can be edited live
 (applied in RAM and on the C5, persisted at Stop), and the race so far can be
-marshalled live by double-clicking a pilot. Laps are recalculated from the SD
+marshalled live by clicking a pilot's name (after the race, the same click
+opens the saved race). Laps are recalculated from the SD
 RSSI trace in Visual Marshal once the race is saved; live recalculation was
 removed in rc.2 because it could replace laps recorded while it ran. A live
 Visual Marshal save is refused if a new lap arrived while it was open. C5 Gain

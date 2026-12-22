@@ -176,8 +176,11 @@ thresholds are wrong.
   a conflict response.
 - **Discard** a false or short lap with the **✕** next to it in the live race
   table (see [Discarding a lap](#discarding-a-lap)).
-- **Double-click** a pilot's name or lap column on the Race screen to open
-  Visual Marshal on the race so far. Move, add or discard crossings, adjust
+- **Click** a pilot's name on the Race screen (the lap table header or the
+  standings) to open Visual Marshal on that pilot. During the race it opens
+  the race so far; once the race has stopped it opens the saved race, so a
+  race director can marshal a heat before pressing Next Heat. Double-clicking
+  a lap column also opens the live editor. Move, add or discard crossings, adjust
   Min Lap, refresh the trace, and **Save Changes** to replace that race's
   live laps (`POST /api/c5/race/setLaps`). The editor saves against the lap
   revision from `GET /api/c5/race`. If a crossing or another edit supersedes
