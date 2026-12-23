@@ -31,11 +31,109 @@ RFC 2131 defines SELECTING (requested address and server ID), INIT-REBOOT (reque
 3. Add low-overhead counters for DHCP negotiation and failures, last ACK address and MAC, USB readiness drops and RNDIS data initialization. Compare captures before changing USB startup ordering.
 4. Add native regression tests and build every configured USB environment. Document an isolated NetworkManager profile, the temporary static fallback, and Linux/Windows acceptance. Treat all physical qualification as outstanding until measured.
 
+## Result after the initial audit
+
+The private DHCP implementation now validates option boundaries, handles
+PAD/END and standard option overload, uses the complete pbuf chain, and
+separates selection, cached leases, renewal and release. It tracks client IDs
+when provided and echoes them in replies. It retains broadcast for initial
+replies and NAK and uses unicast for a valid renewal. It handles a direct USB
+link, without relay, DHCPINFORM or lease persistence. An unknown cached
+same-subnet INIT-REBOOT request after gate power loss is left to rediscover.
+
+The USB gateway is zero and OFFER/ACK omit router and DNS. Reply egress is
+explicitly USB. The Espressif lwIP input matcher checks a PCB's bound netif
+before considering IPv4 broadcast delivery. This is source evidence for
+isolation. Simultaneous operation still needs a wire capture. RNDIS
+negotiation and boot ordering were retained.
+
+The native DHCP fixture exercises production handlers with synthetic lwIP
+pbufs, including a four-segment chain, malformed options and datagrams,
+multiple client identifiers, address mismatches, simulated send failures,
+OFFER/ACK/NAK, cached requests, unicast renewal and explicit release. It
+checks router and DNS omission. Its fake socket verifies the selected
+output interface and destination. It cannot exercise NetworkManager,
+Windows, lwIP hardware timing or actual USB transfers.
+
 ## References
 
 - [RFC 2131, sections 4.1 and 4.3](https://www.rfc-editor.org/rfc/rfc2131.html)
 - [RFC 2132, sections 3 and 9](https://www.rfc-editor.org/rfc/rfc2132.html)
 - [RFC 6842, client identifier in replies](https://www.rfc-editor.org/rfc/rfc6842.html)
 - [ESP-IDF v4.4.7 DHCP server](https://github.com/espressif/esp-idf/blob/v4.4.7/components/lwip/apps/dhcpserver/dhcpserver.c)
+- [Espressif lwIP UDP input and interface binding](https://github.com/espressif/esp-lwip/blob/2.1.3-esp/src/core/udp.c)
 - [Linux rndis_host](https://github.com/torvalds/linux/blob/v6.12/drivers/net/usb/rndis_host.c)
 - [NetworkManager connection and IP settings](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nm-settings-nmcli.html)
+
+## Hardware validation
+
+Record device target, application and filesystem builds, OS/version, USB port
+and cable, NetworkManager version, Wi-Fi/Ethernet topology, connection
+profile, lease timing, status JSON and packet captures. Use the original
+`dfc9828f` firmware and candidate on the same hardware and host when practical.
+Keep a known-good Windows build available for comparison.
+
+### Linux
+
+Run on Debian 13 and Ubuntu with NetworkManager. Replace the example with
+the detected USB interface. Identify it by comparing `nmcli device status`
+before and after plugging the board in.
+
+```sh
+usb=enx7e4fad1e1bec
+lsusb -t
+nmcli device status
+nmcli -f GENERAL,IP4,DHCP4 device show "$usb"
+nmcli -f NAME,UUID,TYPE,DEVICE con show --active
+ip -4 addr show dev "$usb"
+ip -4 route show table all
+ip -4 route get 192.168.7.1
+ip -4 route show default
+journalctl -b -u NetworkManager --no-pager
+sudo tcpdump -ni "$usb" -vv -w fpvgate-usb-dhcp.pcap \
+  'arp or (udp and (port 67 or port 68))'
+```
+
+Keep the capture running from before connection through the first lease.
+Use a fresh automatic profile first and check OFFER/ACK for the absence of
+options 3 and 6. If the existing uplink fails, compare active connection
+UUIDs, routes and DNS before/after. A disappearing connection UUID, competing
+default route, or overlapping connected route each points to a different
+problem. Inspect the intended wired profile's interface/MAC binding and
+gateway, DNS, route settings before using `nmcli device connect` again.
+Use the [dedicated static fallback](../USB_NETWORKING.md#debian--networkmanager-workaround)
+for recovery while collecting logs.
+
+### Windows
+
+Run on Windows 10 and 11. Confirm the RNDIS adapter and CDC serial port appear
+alongside the existing uplink. Inspect `Get-NetAdapter`,
+`Get-NetIPConfiguration`, `Get-NetRoute -AddressFamily IPv4`, and
+`Get-DnsClientServerAddress` before and after connecting. Capture DHCP with
+Wireshark on the USB adapter if available. Verify the FPVGate address, no
+default USB route or USB-provided DNS, and unchanged connectivity through the
+existing uplink. Renew the lease on the named USB adapter only, or capture a
+natural lease renewal. Avoid releasing the uplink adapter.
+
+### Repeat on each OS
+
+| Scenario | Acceptance evidence |
+| --- | --- |
+| Fresh USB connection and cold device power-on | DHCP lease and dashboard access without manual configuration. Capture USB discovery, first DISCOVER and retry timing. |
+| Existing wired Ethernet, then existing Wi-Fi | USB access plus continued IP connectivity and DNS via the same uplink. No new USB default route. |
+| Repeated USB disconnect/reconnect, gate power cycle, host reboot | Same host USB MAC for the same unit. Automatic recovery on each cycle. Record time to lease, cached-address handling and retries. |
+| Renewal and rebinding | Unicast ACK for a known valid `ciaddr`. Check that later broadcasts or a link interruption recover. Test RELEASE followed by re-acquisition. |
+| USB and gate Wi-Fi AP simultaneously | Independent address pools and reply interfaces, both dashboards accessible. Repeat with STA if available. |
+| Sustained dashboard traffic and CDC serial | Complete responses under repeated page reloads and live updates, CDC serial traffic simultaneously, no USB stalls or gate resets, and normal race/timing behaviour. Use the [reliability procedure](../../tools/VALIDATION_PLAN.md). |
+| Second USB-enabled hardware configuration | Verify a non-AIO target and the intended Ethernet/USB switching on Waveshare S3-ETH. Confirm two units report distinct host MACs. |
+
+Collect `/api/usbnet/status` from Wi-Fi when USB fails, and again after
+recovery. `rndisDataReady` describes RNDIS packet-filter negotiation.
+`rxBeforeReady` includes any frame dropped before application IPv4
+readiness, including while USB networking is intentionally suspended.
+`dhcp.ready` reports the USB DHCP socket. DHCP reply counters reflect
+successful lwIP submissions and must be correlated with the wire capture.
+Treat captures and status JSON containing client identifiers as private.
+
+No physical validation of the candidate has been performed. Hazard's Debian
+result applies to the dedicated static profile on the reported setup.

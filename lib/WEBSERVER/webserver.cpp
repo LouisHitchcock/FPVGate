@@ -2909,6 +2909,8 @@ EEPROM:\n";
         if (request->hasParam("repair")) usbnet_txfe_set_enabled(request->getParam("repair")->value() != "0");
         usbnet_counters_t c = {};
         usbnet_counters(&c);
+        usbnet_dhcp_status_t d = {};
+        usbnet_dhcp_status(&d);
         usbnet_txfe_status_t t = {};
         usbnet_txfe_status(&t);
         JsonDocument doc(&webJsonAllocator);
@@ -2919,12 +2921,33 @@ EEPROM:\n";
         doc["heap"] = ESP.getFreeHeap();
         doc["heapMin"] = ESP.getMinFreeHeap();
         doc["rx"] = c.rx;
+        doc["rxBeforeReady"] = c.rx_before_ready;
+        doc["rndisDataReady"] = c.rndis_data_ready;
         doc["queued"] = c.queued;
         doc["sent"] = c.sent;
         doc["dropped"] = c.dropped;
         doc["deferLost"] = c.defer_lost;
         doc["poolFree"] = c.pool_free;
         doc["poolLow"] = c.pool_low;
+        JsonObject dhcp = doc["dhcp"].to<JsonObject>();
+        dhcp["ready"] = d.ready;
+        dhcp["discover"] = d.discover;
+        dhcp["offer"] = d.offer;
+        dhcp["request"] = d.request;
+        dhcp["ack"] = d.ack;
+        dhcp["nak"] = d.nak;
+        dhcp["release"] = d.release;
+        dhcp["rejected"] = d.rejected;
+        dhcp["txErrors"] = d.tx_errors;
+        if (d.ack) {
+            char ip[16], mac[18];
+            snprintf(ip, sizeof(ip), "%u.%u.%u.%u", d.client_ip[0], d.client_ip[1], d.client_ip[2], d.client_ip[3]);
+            snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x",
+                     d.client_mac[0], d.client_mac[1], d.client_mac[2],
+                     d.client_mac[3], d.client_mac[4], d.client_mac[5]);
+            dhcp["lastClientIp"] = ip;
+            dhcp["lastClientMac"] = mac;
+        }
         JsonObject txfe = doc["txfe"].to<JsonObject>();
         txfe["running"] = t.running;
         txfe["enabled"] = t.enabled;

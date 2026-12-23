@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +24,7 @@ typedef struct {
     uint32_t in_xfer_done;    // IN transfer completions (these re-arm can_xmit)
 } usbnet_driver_status_t;
 void usbnet_driver_status(usbnet_driver_status_t *status);
+bool usbnet_rndis_data_ready(void);
 #ifdef __cplusplus
 }
 #endif

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //#include "esp_common.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "lwip/inet.h"
@@ -26,8 +27,6 @@
 #include "dhcpserver/dhcpserver_options.h"
 
 #if ESP_DHCP
-
-#define BOOTP_BROADCAST 0x8000
 
 #define DHCP_REQUEST        1
 #define DHCP_REPLY          2
@@ -93,16 +92,14 @@
 
 #define MAX_STATION_NUM CONFIG_LWIP_DHCPS_MAX_STATION_NUM
 
-#define DHCPS_STATE_OFFER 1
-#define DHCPS_STATE_DECLINE 2
-#define DHCPS_STATE_ACK 3
-#define DHCPS_STATE_NAK 4
-#define DHCPS_STATE_IDLE 5
-#define DHCPS_STATE_RELEASE 6
 
 typedef struct _list_node {
 	void *pnode;
 	struct _list_node *pnext;
+    bool bound;
+    bool declined;
+    u8_t id_len;
+    u8_t id[];
 } list_node;
 
 ////////////////////////////////////////////////////////////////////////////////////
@@ -113,8 +110,6 @@ static struct netif   *dhcps_netif = NULL;
 static ip4_addr_t  broadcast_dhcps;
 static ip4_addr_t server_address;
 static ip4_addr_t dns_server = {0};
-static ip4_addr_t client_address;        //added
-static ip4_addr_t client_address_plus;
 static ip4_addr_t s_dhcps_mask = {
 #ifdef USE_CLASS_B_NET
         .addr = PP_HTONL(LWIP_MAKEU32(255, 240, 0, 0))
@@ -124,7 +119,7 @@ static ip4_addr_t s_dhcps_mask = {
     };
 
 static list_node *plist = NULL;
-static bool renew = false;
+static unsigned lease_count;
 
 static dhcps_lease_t dhcps_poll;
 static dhcps_time_t dhcps_lease_time = DHCPS_LEASE_TIME_DEF;  //minute
@@ -363,53 +358,8 @@ static u8_t *add_offer_options(u8_t *optptr)
     *optptr++ = ip4_addr3(&ipadd);
     *optptr++ = ip4_addr4(&ipadd);
 
-    if (dhcps_router_enabled(dhcps_offer)) {
-        esp_netif_ip_info_t if_ip;
-        memset(&if_ip , 0x00, sizeof(esp_netif_ip_info_t));
-        esp_netif_get_ip_info(dhcps_netif->state, &if_ip);
-
-        ip4_addr_t* gw_ip = (ip4_addr_t*)&if_ip.gw;
-
-        if (!ip4_addr_isany_val(*gw_ip)) {
-            *optptr++ = DHCP_OPTION_ROUTER;
-            *optptr++ = 4;
-            *optptr++ = ip4_addr1(gw_ip);
-            *optptr++ = ip4_addr2(gw_ip);
-            *optptr++ = ip4_addr3(gw_ip);
-            *optptr++ = ip4_addr4(gw_ip);
-        }
-    }
-
-    // Upstream emits this option unconditionally, falling back to the server's
-    // own address when no DNS server is configured. A device that is not a
-    // resolver must not claim to be one: the host would send real lookups here
-    // and get nothing. Omitting the option leaves the host's existing resolvers
-    // untouched. Only USB defines this; the WiFi AP copy is unaffected.
-#ifdef DHCPS_OMIT_DNS_WHEN_UNSET
-    if (dhcps_dns_enabled(dhcps_dns)) {
-        *optptr++ = DHCP_OPTION_DNS_SERVER;
-        *optptr++ = 4;
-        *optptr++ = ip4_addr1(&dns_server);
-        *optptr++ = ip4_addr2(&dns_server);
-        *optptr++ = ip4_addr3(&dns_server);
-        *optptr++ = ip4_addr4(&dns_server);
-    }
-#else
-    *optptr++ = DHCP_OPTION_DNS_SERVER;
-    *optptr++ = 4;
-    if (dhcps_dns_enabled(dhcps_dns)) {
-        *optptr++ = ip4_addr1(&dns_server);
-        *optptr++ = ip4_addr2(&dns_server);
-        *optptr++ = ip4_addr3(&dns_server);
-        *optptr++ = ip4_addr4(&dns_server);
-    }else {
-        *optptr++ = ip4_addr1(&ipadd);
-        *optptr++ = ip4_addr2(&ipadd);
-        *optptr++ = ip4_addr3(&ipadd);
-        *optptr++ = ip4_addr4(&ipadd);
-    }
-#endif
-
+    // This USB-only server never advertises a gateway or resolver. Leave
+    // the host's existing route and DNS alone, independent of the AP server.
     ip4_addr_t broadcast_addr = { .addr = (ipadd.addr & s_dhcps_mask.addr) | ~s_dhcps_mask.addr };
     *optptr++ = DHCP_OPTION_BROADCAST_ADDRESS;
     *optptr++ = 4;
@@ -452,664 +402,310 @@ static u8_t *add_end(u8_t *optptr)
     return optptr;
 }
 
-/******************************************************************************
- * FunctionName : create_msg
- * Description  : create response message
- * Parameters   : m -- DHCP message info
- * Returns      : none
-*******************************************************************************/
-static void create_msg(struct dhcps_msg *m)
+struct pbuf *dhcps_pbuf_alloc(u16_t len)
 {
-    ip4_addr_t client;
-
-
-    client.addr = *((uint32_t *) &client_address);
-
-    m->op = DHCP_REPLY;
-
-    m->htype = DHCP_HTYPE_ETHERNET;
-
-    m->hlen = 6;
-
-    m->hops = 0;
-//        os_memcpy((char *) xid, (char *) m->xid, sizeof(m->xid));
-    m->secs = 0;
-    m->flags = htons(BOOTP_BROADCAST);
-
-    memcpy((char *) m->yiaddr, (char *) &client.addr, sizeof(m->yiaddr));
-
-    memset((char *) m->ciaddr, 0, sizeof(m->ciaddr));
-
-    memset((char *) m->siaddr, 0, sizeof(m->siaddr));
-
-    memset((char *) m->giaddr, 0, sizeof(m->giaddr));
-
-    memset((char *) m->sname, 0, sizeof(m->sname));
-
-    memset((char *) m->file, 0, sizeof(m->file));
-
-    memset((char *) m->options, 0, sizeof(m->options));
-
-    u32_t magic_cookie_temp = magic_cookie;
-
-    memcpy((char *) m->options, &magic_cookie_temp, sizeof(magic_cookie_temp));
+    return pbuf_alloc(PBUF_TRANSPORT, len, PBUF_RAM);
 }
 
-struct pbuf * dhcps_pbuf_alloc(u16_t len)
+// USB has no DHCP relay. Keep requests bounded to a single IPv4 MTU and
+// flatten the entire lwIP chain before using any of its fields.
+#define DHCP_MAX_REQUEST 1472
+#define DHCP_OPTION_OVERLOAD 52
+#define DHCP_OPTION_CLIENT_ID 61
+#define DHCP_OFFER_SECONDS 60
+
+struct usb_dhcp_request {
+    u8_t type, overload, id_len;
+    const u8_t *id;
+    const u8_t *requested, *server;
+};
+
+// PAD and END are single-byte options. For every other option validate the
+// complete TLV before looking at either the value or the next option.
+static bool read_options(struct usb_dhcp_request *request, const u8_t *bytes,
+                         size_t length, bool primary)
 {
-    u16_t mlen = sizeof(struct dhcps_msg);
+    while (length) {
+        u8_t option = *bytes++;
+        --length;
+        if (option == 0) continue;
+        if (option == DHCP_OPTION_END) return true;
+        if (!length) return false;
 
-    if (len > mlen) {
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: len=%d mlen=%d", len, mlen);
-#endif
-        mlen = len;
-    }
+        u8_t size = *bytes++;
+        --length;
+        if (size > length) return false;
 
-    return pbuf_alloc(PBUF_TRANSPORT, mlen, PBUF_RAM);
-}
-
-/******************************************************************************
- * FunctionName : send_offer
- * Description  : DHCP message OFFER Response
- * Parameters   : m -- DHCP message info
- * Returns      : none
-*******************************************************************************/
-static void send_offer(struct dhcps_msg *m, u16_t len)
-{
-    u8_t *end;
-    struct pbuf *p, *q;
-    u8_t *data;
-    u16_t cnt = 0;
-    u16_t i;
-#if DHCPS_DEBUG
-    err_t SendOffer_err_t;
-#endif
-    create_msg(m);
-
-    end = add_msg_type(&m->options[4], DHCPOFFER);
-    end = add_offer_options(end);
-    end = add_end(end);
-
-    p = dhcps_pbuf_alloc(len);
-#if DHCPS_DEBUG
-    DHCPS_LOG("udhcp: send_offer>>p->ref = %d\n", p->ref);
-#endif
-
-    if (p != NULL) {
-
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: send_offer>>pbuf_alloc succeed\n");
-        DHCPS_LOG("dhcps: send_offer>>p->tot_len = %d\n", p->tot_len);
-        DHCPS_LOG("dhcps: send_offer>>p->len = %d\n", p->len);
-#endif
-        q = p;
-
-        while (q != NULL) {
-            data = (u8_t *)q->payload;
-
-            for (i = 0; i < q->len; i++) {
-                data[i] = ((u8_t *) m)[cnt++];
-#if DHCPS_DEBUG
-                DHCPS_LOG("%02x ", data[i]);
-
-                if ((i + 1) % 16 == 0) {
-                    DHCPS_LOG("\n");
-                }
-
-#endif
-            }
-
-            q = q->next;
-        }
-    } else {
-
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: send_offer>>pbuf_alloc failed\n");
-#endif
-        return;
-    }
-
-    ip_addr_t ip_temp = IPADDR4_INIT(0x0);
-    ip4_addr_set(ip_2_ip4(&ip_temp), &broadcast_dhcps);
-    struct udp_pcb *pcb_dhcps = dhcps_netif->dhcps_pcb;
-#if DHCPS_DEBUG
-    SendOffer_err_t = udp_sendto(pcb_dhcps, p, &ip_temp, DHCPS_CLIENT_PORT);
-    DHCPS_LOG("dhcps: send_offer>>udp_sendto result %x\n", SendOffer_err_t);
-#else
-    udp_sendto(pcb_dhcps, p, &ip_temp, DHCPS_CLIENT_PORT);
-#endif
-
-    if (p->ref != 0) {
-#if DHCPS_DEBUG
-        DHCPS_LOG("udhcp: send_offer>>free pbuf\n");
-#endif
-        pbuf_free(p);
-    }
-}
-
-/******************************************************************************
- * FunctionName : send_nak
- * Description  : DHCP message NACK Response
- * Parameters   : m -- DHCP message info
- * Returns      : none
-*******************************************************************************/
-static void send_nak(struct dhcps_msg *m, u16_t len)
-{
-    u8_t *end;
-    struct pbuf *p, *q;
-    u8_t *data;
-    u16_t cnt = 0;
-    u16_t i;
-#if DHCPS_DEBUG
-    err_t SendNak_err_t;
-#endif
-    create_msg(m);
-
-    end = add_msg_type(&m->options[4], DHCPNAK);
-    end = add_end(end);
-
-    p = dhcps_pbuf_alloc(len);
-#if DHCPS_DEBUG
-    DHCPS_LOG("udhcp: send_nak>>p->ref = %d\n", p->ref);
-#endif
-
-    if (p != NULL) {
-
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: send_nak>>pbuf_alloc succeed\n");
-        DHCPS_LOG("dhcps: send_nak>>p->tot_len = %d\n", p->tot_len);
-        DHCPS_LOG("dhcps: send_nak>>p->len = %d\n", p->len);
-#endif
-        q = p;
-
-        while (q != NULL) {
-            data = (u8_t *)q->payload;
-
-            for (i = 0; i < q->len; i++) {
-                data[i] = ((u8_t *) m)[cnt++];
-#if DHCPS_DEBUG
-                DHCPS_LOG("%02x ", data[i]);
-
-                if ((i + 1) % 16 == 0) {
-                    DHCPS_LOG("\n");
-                }
-
-#endif
-            }
-
-            q = q->next;
-        }
-    } else {
-
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: send_nak>>pbuf_alloc failed\n");
-#endif
-        return;
-    }
-
-    ip_addr_t ip_temp = IPADDR4_INIT(0x0);
-    ip4_addr_set(ip_2_ip4(&ip_temp), &broadcast_dhcps);
-    struct udp_pcb *pcb_dhcps = dhcps_netif->dhcps_pcb;
-#if DHCPS_DEBUG
-    SendNak_err_t = udp_sendto(pcb_dhcps, p, &ip_temp, DHCPS_CLIENT_PORT);
-    DHCPS_LOG("dhcps: send_nak>>udp_sendto result %x\n", SendNak_err_t);
-#else
-    udp_sendto(pcb_dhcps, p, &ip_temp, DHCPS_CLIENT_PORT);
-#endif
-
-    if (p->ref != 0) {
-#if DHCPS_DEBUG
-        DHCPS_LOG("udhcp: send_nak>>free pbuf\n");
-#endif
-        pbuf_free(p);
-    }
-}
-
-/******************************************************************************
- * FunctionName : send_ack
- * Description  : DHCP message ACK Response
- * Parameters   : m -- DHCP message info
- * Returns      : none
-*******************************************************************************/
-static void send_ack(struct dhcps_msg *m, u16_t len)
-{
-    u8_t *end;
-    struct pbuf *p, *q;
-    u8_t *data;
-    u16_t cnt = 0;
-    u16_t i;
-    err_t SendAck_err_t;
-    create_msg(m);
-
-    end = add_msg_type(&m->options[4], DHCPACK);
-    end = add_offer_options(end);
-    end = add_end(end);
-
-    p = dhcps_pbuf_alloc(len);
-#if DHCPS_DEBUG
-    DHCPS_LOG("udhcp: send_ack>>p->ref = %d\n", p->ref);
-#endif
-
-    if (p != NULL) {
-
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: send_ack>>pbuf_alloc succeed\n");
-        DHCPS_LOG("dhcps: send_ack>>p->tot_len = %d\n", p->tot_len);
-        DHCPS_LOG("dhcps: send_ack>>p->len = %d\n", p->len);
-#endif
-        q = p;
-
-        while (q != NULL) {
-            data = (u8_t *)q->payload;
-
-            for (i = 0; i < q->len; i++) {
-                data[i] = ((u8_t *) m)[cnt++];
-#if DHCPS_DEBUG
-                DHCPS_LOG("%02x ", data[i]);
-
-                if ((i + 1) % 16 == 0) {
-                    DHCPS_LOG("\n");
-                }
-
-#endif
-            }
-
-            q = q->next;
-        }
-    } else {
-
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: send_ack>>pbuf_alloc failed\n");
-#endif
-        return;
-    }
-
-    ip_addr_t ip_temp = IPADDR4_INIT(0x0);
-    ip4_addr_set(ip_2_ip4(&ip_temp), &broadcast_dhcps);
-    struct udp_pcb *pcb_dhcps = dhcps_netif->dhcps_pcb;
-    SendAck_err_t = udp_sendto(pcb_dhcps, p, &ip_temp, DHCPS_CLIENT_PORT);
-#if DHCPS_DEBUG
-    DHCPS_LOG("dhcps: send_ack>>udp_sendto result %x\n", SendAck_err_t);
-#endif
-
-    if (SendAck_err_t == ERR_OK) {
-        dhcps_cb(m->yiaddr);
-    }
-
-    if (p->ref != 0) {
-#if DHCPS_DEBUG
-        DHCPS_LOG("udhcp: send_ack>>free pbuf\n");
-#endif
-        pbuf_free(p);
-    }
-}
-
-/******************************************************************************
- * FunctionName : parse_options
- * Description  : parse DHCP message options
- * Parameters   : optptr -- DHCP message option info
- *                len -- DHCP message option length
- * Returns      : none
-*******************************************************************************/
-static u8_t parse_options(u8_t *optptr, s16_t len)
-{
-    ip4_addr_t client;
-    bool is_dhcp_parse_end = false;
-    struct dhcps_state s;
-
-    client.addr = *((uint32_t *) &client_address);
-
-    u8_t *end = optptr + len;
-    u16_t type = 0;
-
-    s.state = DHCPS_STATE_IDLE;
-
-    while (optptr < end) {
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: (s16_t)*optptr = %d\n", (s16_t)*optptr);
-#endif
-
-        switch ((s16_t) *optptr) {
-
-            case DHCP_OPTION_MSG_TYPE:	//53
-                type = *(optptr + 2);
+        switch (option) {
+            case DHCP_OPTION_MSG_TYPE:
+                if (size != 1 || request->type || !bytes[0]) return false;
+                request->type = bytes[0];
                 break;
-
-            case DHCP_OPTION_REQ_IPADDR://50
-                if (memcmp((char *) &client.addr, (char *) optptr + 2, 4) == 0) {
-#if DHCPS_DEBUG
-                    DHCPS_LOG("dhcps: DHCP_OPTION_REQ_IPADDR = 0 ok\n");
-#endif
-                    s.state = DHCPS_STATE_ACK;
-                } else {
-#if DHCPS_DEBUG
-                    DHCPS_LOG("dhcps: DHCP_OPTION_REQ_IPADDR != 0 err\n");
-#endif
-                    s.state = DHCPS_STATE_NAK;
-                }
-
+            case DHCP_OPTION_REQ_IPADDR:
+                if (size != 4 || request->requested) return false;
+                request->requested = bytes;
                 break;
-
-            case DHCP_OPTION_END: {
-                is_dhcp_parse_end = true;
-            }
-            break;
-        }
-
-        if (is_dhcp_parse_end) {
-            break;
-        }
-
-        optptr += optptr[1] + 2;
-    }
-
-    switch (type) {
-
-        case DHCPDISCOVER://1
-            s.state = DHCPS_STATE_OFFER;
-#if DHCPS_DEBUG
-            DHCPS_LOG("dhcps: DHCPD_STATE_OFFER\n");
-#endif
-            break;
-
-        case DHCPREQUEST://3
-            if (!(s.state == DHCPS_STATE_ACK || s.state == DHCPS_STATE_NAK)) {
-                if (renew == true) {
-                    s.state = DHCPS_STATE_ACK;
-                } else {
-                    s.state = DHCPS_STATE_NAK;
+            case DHCP_OPTION_SERVER_ID:
+                if (size != 4 || request->server) return false;
+                request->server = bytes;
+                break;
+            case DHCP_OPTION_CLIENT_ID:
+                if (size < 2 || request->id) return false;
+                request->id = bytes;
+                request->id_len = size;
+                break;
+            case DHCP_OPTION_OVERLOAD:
+                if (!primary || size != 1 || request->overload || bytes[0] < 1 || bytes[0] > 3) {
+                    return false;
                 }
-
-#if DHCPS_DEBUG
-                DHCPS_LOG("dhcps: DHCPD_STATE_NAK\n");
-#endif
-            }
-
-            break;
-
-        case DHCPDECLINE://4
-            s.state = DHCPS_STATE_IDLE;
-#if DHCPS_DEBUG
-            DHCPS_LOG("dhcps: DHCPD_STATE_IDLE\n");
-#endif
-            break;
-
-        case DHCPRELEASE://7
-            s.state = DHCPS_STATE_RELEASE;
-#if DHCPS_DEBUG
-            DHCPS_LOG("dhcps: DHCPD_STATE_IDLE\n");
-#endif
-            break;
+                request->overload = bytes[0];
+                break;
+        }
+        bytes += size;
+        length -= size;
     }
-
-#if DHCPS_DEBUG
-    DHCPS_LOG("dhcps: return s.state = %d\n", s.state);
-#endif
-    return s.state;
+    return false;
 }
 
-/******************************************************************************
- * FunctionName : parse_msg
- * Description  : parse DHCP message from netif
- * Parameters   : m -- DHCP message info
- *                len -- DHCP message length
- * Returns      : DHCP message type
-*******************************************************************************/
-static s16_t parse_msg(struct dhcps_msg *m, u16_t len)
+static bool read_request(struct usb_dhcp_request *request, const struct dhcps_msg *message, size_t length)
 {
-    u32_t lease_timer = (dhcps_lease_time * DHCPS_LEASE_UNIT)/DHCPS_COARSE_TIMER_SECS;
+    const size_t options_offset = offsetof(struct dhcps_msg, options);
+    if (length <= options_offset + sizeof(magic_cookie) || message->op != DHCP_REQUEST ||
+        message->htype != DHCP_HTYPE_ETHERNET || message->hlen != DHCP_HLEN_ETHERNET ||
+        memcmp(message->giaddr, "\0\0\0\0", 4) != 0 ||
+        memcmp(message->options, &magic_cookie, sizeof(magic_cookie)) != 0) {
+        return false;
+    }
+    // The receive allocation may contain options beyond the SDK struct's
+    // fixed options array. Address the complete wire buffer as bytes.
+    const size_t first_option = options_offset + sizeof(magic_cookie);
+    return read_options(request, (const u8_t *)message + first_option, length - first_option, true) &&
+           (!(request->overload & 1) || read_options(request, message->file, sizeof(message->file), false)) &&
+           (!(request->overload & 2) || read_options(request, message->sname, sizeof(message->sname), false)) &&
+           request->type != 0;
+}
 
-    if (memcmp((char *)m->options, &magic_cookie, sizeof(magic_cookie)) == 0) {
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: len = %d\n", len);
-#endif
-        ip4_addr_t addr_tmp;
+static u32_t wire_address(const u8_t *bytes)
+{
+    u32_t address = 0;
+    if (bytes) memcpy(&address, bytes, sizeof(address));
+    return address;
+}
 
-        struct dhcps_pool *pdhcps_pool = NULL;
-        list_node *pnode = NULL;
-        list_node *pback_node = NULL;
-        ip4_addr_t first_address;
-        bool flag = false;
+static bool pool_address(u32_t address)
+{
+    return ntohl(address) >= ntohl(dhcps_poll.start_ip.addr) &&
+           ntohl(address) <= ntohl(dhcps_poll.end_ip.addr);
+}
 
-        first_address.addr = dhcps_poll.start_ip.addr;
-        client_address.addr = client_address_plus.addr;
-        renew = false;
+static list_node *find_client(const struct dhcps_msg *message, const struct usb_dhcp_request *request)
+{
+    for (list_node *node = plist; node; node = node->pnext) {
+        const struct dhcps_pool *lease = node->pnode;
+        if (node->declined || node->id_len != request->id_len) continue;
+        if (request->id ? memcmp(node->id, request->id, request->id_len) == 0
+                        : memcmp(lease->mac, message->chaddr, sizeof(lease->mac)) == 0) {
+            return node;
+        }
+    }
+    return NULL;
+}
 
-        if (plist != NULL) {
-            for (pback_node = plist; pback_node != NULL; pback_node = pback_node->pnext) {
-                pdhcps_pool = pback_node->pnode;
+static bool address_in_use(u32_t address)
+{
+    for (list_node *node = plist; node; node = node->pnext) {
+        const struct dhcps_pool *lease = node->pnode;
+        if (lease->ip.addr == address) return true;
+    }
+    return false;
+}
 
-                if (memcmp(pdhcps_pool->mac, m->chaddr, sizeof(pdhcps_pool->mac)) == 0) {
-                    if (memcmp(&pdhcps_pool->ip.addr, m->ciaddr, sizeof(pdhcps_pool->ip.addr)) == 0) {
-                        renew = true;
-                    }
+static void free_lease(list_node *node)
+{
+    node_remove_from_list(&plist, node);
+    --lease_count;
+    mem_free(node->pnode);
+    mem_free(node);
+}
 
-                    client_address.addr = pdhcps_pool->ip.addr;
-                    pdhcps_pool->lease_timer = lease_timer;
-                    pnode = pback_node;
-                    goto POOL_CHECK;
-                } else if (pdhcps_pool->ip.addr == client_address_plus.addr) {
-                    addr_tmp.addr = htonl(client_address_plus.addr);
-                    addr_tmp.addr++;
-                    client_address_plus.addr = htonl(addr_tmp.addr);
-                    client_address.addr = client_address_plus.addr;
-                }
+static list_node *reserve_offer(const struct dhcps_msg *message, const struct usb_dhcp_request *request)
+{
+    // Exhaustion cannot revoke a lease from a client already using it.
+    if (lease_count >= MAX_STATION_NUM) return NULL;
+    u32_t address = wire_address(request->requested);
+    if (!pool_address(address) || address_in_use(address)) {
+        u32_t candidate = ntohl(dhcps_poll.start_ip.addr);
+        u32_t end = ntohl(dhcps_poll.end_ip.addr);
+        while (candidate <= end && address_in_use(htonl(candidate))) ++candidate;
+        if (candidate > end) return NULL;
+        address = htonl(candidate);
+    }
 
-                if (flag == false) { // search the fisrt unused ip
-                    if (first_address.addr < pdhcps_pool->ip.addr) {
-                        flag = true;
-                    } else {
-                        addr_tmp.addr = htonl(first_address.addr);
-                        addr_tmp.addr++;
-                        first_address.addr = htonl(addr_tmp.addr);
-                    }
-                }
+    struct dhcps_pool *lease = mem_malloc(sizeof(*lease));
+    if (!lease) return NULL;
+    list_node *node = mem_malloc(sizeof(*node) + request->id_len);
+    if (!node) {
+        mem_free(lease);
+        return NULL;
+    }
+    *node = (list_node) { .pnode = lease, .id_len = request->id_len };
+    if (request->id_len) memcpy(node->id, request->id, request->id_len);
+    lease->ip.addr = address;
+    memcpy(lease->mac, message->chaddr, sizeof(lease->mac));
+    lease->lease_timer = DHCP_OFFER_SECONDS / DHCPS_COARSE_TIMER_SECS;
+    node_insert_to_list(&plist, node);
+    ++lease_count;
+    return node;
+}
+
+// Returns the message type to send, or zero for requests that should be ignored.
+static u8_t select_reply(const struct dhcps_msg *message, const struct usb_dhcp_request *request,
+                         list_node **selected)
+{
+    const u32_t ciaddr = wire_address(message->ciaddr);
+    const u32_t requested = wire_address(request->requested);
+    if (request->server && wire_address(request->server) != server_address.addr) return 0;
+
+    list_node *node = find_client(message, request);
+    struct dhcps_pool *lease = node ? node->pnode : NULL;
+    switch (request->type) {
+        case DHCPDISCOVER:
+            if (ciaddr || request->server) return 0;
+            if (!node) node = reserve_offer(message, request);
+            if (!node) return 0;
+            if (!node->bound) {
+                ((struct dhcps_pool *)node->pnode)->lease_timer = DHCP_OFFER_SECONDS / DHCPS_COARSE_TIMER_SECS;
             }
-        } else {
-            client_address.addr = dhcps_poll.start_ip.addr;
-        }
+            *selected = node;
+            return DHCPOFFER;
 
-        if (client_address_plus.addr > dhcps_poll.end_ip.addr) {
-            client_address.addr = first_address.addr;
-        }
-
-        if (client_address.addr > dhcps_poll.end_ip.addr) {
-            client_address_plus.addr = dhcps_poll.start_ip.addr;
-            pdhcps_pool = NULL;
-            pnode = NULL;
-        } else {
-            pdhcps_pool = (struct dhcps_pool *)mem_malloc(sizeof(struct dhcps_pool));
-            memset(pdhcps_pool , 0x00 , sizeof(struct dhcps_pool));
-
-            pdhcps_pool->ip.addr = client_address.addr;
-            memcpy(pdhcps_pool->mac, m->chaddr, sizeof(pdhcps_pool->mac));
-            pdhcps_pool->lease_timer = lease_timer;
-            pnode = (list_node *)mem_malloc(sizeof(list_node));
-            memset(pnode , 0x00 , sizeof(list_node));
-
-            pnode->pnode = pdhcps_pool;
-            pnode->pnext = NULL;
-            node_insert_to_list(&plist, pnode);
-
-            if (client_address.addr == dhcps_poll.end_ip.addr) {
-                client_address_plus.addr = dhcps_poll.start_ip.addr;
+        case DHCPREQUEST:
+            if (ciaddr && (request->server || request->requested)) return 0;
+            if (!ciaddr && !requested) return 0;
+            if (request->server) {
+                // SELECTING, addressed to this DHCP server.
+                if (!lease || lease->ip.addr != requested) return DHCPNAK;
+            } else if (!ciaddr) {
+                // INIT-REBOOT. On the correct subnet an unknown client must
+                // rediscover, including after a power cycle lost our RAM leases.
+                ip4_addr_t cached = { .addr = requested };
+                if (!ip4_addr_netcmp(&cached, &server_address, &s_dhcps_mask)) return DHCPNAK;
+                if (!node || !node->bound) return 0;
+                if (lease->ip.addr != requested) return DHCPNAK;
             } else {
-                addr_tmp.addr = htonl(client_address.addr);
-                addr_tmp.addr++;
-                client_address_plus.addr = htonl(addr_tmp.addr);
+                // RENEWING or REBINDING. Only extend an existing binding.
+                if (!node || !node->bound || lease->ip.addr != ciaddr) return 0;
             }
-        }
+            *selected = node;
+            return DHCPACK;
 
-POOL_CHECK:
-
-        if ((client_address.addr > dhcps_poll.end_ip.addr) || (ip4_addr_isany(&client_address))) {
-            if (pnode != NULL) {
-                node_remove_from_list(&plist, pnode);
-                free(pnode);
-                pnode = NULL;
+        case DHCPRELEASE:
+            if (ciaddr && request->server && !request->requested &&
+                node && node->bound && lease->ip.addr == ciaddr) {
+                free_lease(node);
             }
+            return 0;
 
-            if (pdhcps_pool != NULL) {
-                free(pdhcps_pool);
-                pdhcps_pool = NULL;
+        case DHCPDECLINE:
+            if (!ciaddr && request->server && requested && lease && lease->ip.addr == requested) {
+                // Leave time for a conflicting address to clear before re-offering it.
+                node->declined = true;
+                lease->lease_timer = DHCP_OFFER_SECONDS / DHCPS_COARSE_TIMER_SECS;
             }
+            return 0;
 
-            return 4;
-        }
-
-        s16_t ret = parse_options(&m->options[4], len);;
-
-        if (ret == DHCPS_STATE_RELEASE || ret == DHCPS_STATE_NAK) {
-            if (pnode != NULL) {
-                node_remove_from_list(&plist, pnode);
-                free(pnode);
-                pnode = NULL;
-            }
-
-            if (pdhcps_pool != NULL) {
-                free(pdhcps_pool);
-                pdhcps_pool = NULL;
-            }
-
-            memset(&client_address, 0x0, sizeof(client_address));
-        }
-
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: xid changed\n");
-        DHCPS_LOG("dhcps: client_address.addr = %x\n", client_address.addr);
-#endif
-        return ret;
+        default:
+            return 0;
     }
-
-    return 0;
 }
 
-/******************************************************************************
- * FunctionName : handle_dhcp
- * Description  : If an incoming DHCP message is in response to us, then trigger the state machine
- * Parameters   : arg -- arg user supplied argument (udp_pcb.recv_arg)
- * 				  pcb -- the udp_pcb which received data
- * 			      p -- the packet buffer that was received
- * 				  addr -- the remote IP address from which the packet was received
- * 				  port -- the remote port from which the packet was received
- * Returns      : none
-*******************************************************************************/
-static void handle_dhcp(void *arg,
-                        struct udp_pcb *pcb,
-                        struct pbuf *p,
-                        const ip_addr_t *addr,
-                        u16_t port)
+static void send_reply(struct udp_pcb *pcb, const struct dhcps_msg *incoming,
+                       const struct usb_dhcp_request *request, u8_t type, list_node *node)
 {
-    struct dhcps_msg *pmsg_dhcps = NULL;
-    s16_t tlen, malloc_len;
-    u16_t i;
-    u16_t dhcps_msg_cnt = 0;
-    u8_t *p_dhcps_msg = NULL;
-    u8_t *data;
-
-#if DHCPS_DEBUG
-    DHCPS_LOG("dhcps: handle_dhcp-> receive a packet\n");
-#endif
-
-    if (p == NULL) {
+    // PBUF_RAM stores the reply in one contiguous buffer. The largest option
+    // 61 plus the fixed options (with router and DNS disabled) fits in 312 bytes.
+    struct pbuf *reply = dhcps_pbuf_alloc(sizeof(struct dhcps_msg));
+    if (!reply) {
+        usb_dhcp_count_tx(type, ERR_MEM, NULL);
         return;
     }
+    struct dhcps_msg *message = reply->payload;
+    memset(message, 0, sizeof(*message));
+    message->op = DHCP_REPLY;
+    message->htype = incoming->htype;
+    message->hlen = incoming->hlen;
+    message->flags = incoming->flags;
+    memcpy(message->xid, incoming->xid, sizeof(message->xid));
+    memcpy(message->chaddr, incoming->chaddr, sizeof(message->chaddr));
+    memcpy(message->options, &magic_cookie, sizeof(magic_cookie));
 
-    malloc_len = sizeof(struct dhcps_msg);
-#if DHCPS_DEBUG
-    DHCPS_LOG("dhcps: handle_dhcp malloc_len=%d rx_len=%d", malloc_len, p->tot_len);
-#endif
-    if (malloc_len < p->tot_len) {
-        malloc_len = p->tot_len;
+    struct dhcps_pool *lease = node ? node->pnode : NULL;
+    if (lease) memcpy(message->yiaddr, &lease->ip.addr, sizeof(message->yiaddr));
+    ip_addr_t destination = IPADDR4_INIT(0);
+    u32_t ciaddr = wire_address(incoming->ciaddr);
+    if (type == DHCPACK && ciaddr) {
+        ip_2_ip4(&destination)->addr = ciaddr;
+        memcpy(message->ciaddr, incoming->ciaddr, sizeof(message->ciaddr));
+    } else {
+        // No pre-ARP unicast path: use limited broadcast for initial replies.
+        ip4_addr_set(ip_2_ip4(&destination), &broadcast_dhcps);
     }
 
-    pmsg_dhcps = (struct dhcps_msg *)mem_malloc(malloc_len);
-    if (NULL == pmsg_dhcps) {
-        pbuf_free(p);
-        return;
+    u8_t *end = add_msg_type(message->options + sizeof(magic_cookie), type);
+    if (type == DHCPNAK) {
+        *end++ = DHCP_OPTION_SERVER_ID;
+        *end++ = 4;
+        memcpy(end, &server_address.addr, 4);
+        end += 4;
+    } else {
+        end = add_offer_options(end);
     }
-
-    memset(pmsg_dhcps , 0x00 , malloc_len);
-    p_dhcps_msg = (u8_t *)pmsg_dhcps;
-    tlen = p->tot_len;
-    data = p->payload;
-
-#if DHCPS_DEBUG
-    DHCPS_LOG("dhcps: handle_dhcp-> p->tot_len = %d\n", tlen);
-    DHCPS_LOG("dhcps: handle_dhcp-> p->len = %d\n", p->len);
-#endif
-
-    for (i = 0; i < p->len; i++) {
-        p_dhcps_msg[dhcps_msg_cnt++] = data[i];
-#if DHCPS_DEBUG
-        DHCPS_LOG("%02x ", data[i]);
-
-        if ((i + 1) % 16 == 0) {
-            DHCPS_LOG("\n");
-        }
-
-#endif
+    if (request->id) {
+        *end++ = DHCP_OPTION_CLIENT_ID;
+        *end++ = request->id_len;
+        memcpy(end, request->id, request->id_len);
+        end += request->id_len;
     }
+    add_end(end);
 
-    if (p->next != NULL) {
-#if DHCPS_DEBUG
-        DHCPS_LOG("dhcps: handle_dhcp-> p->next != NULL\n");
-        DHCPS_LOG("dhcps: handle_dhcp-> p->next->tot_len = %d\n", p->next->tot_len);
-        DHCPS_LOG("dhcps: handle_dhcp-> p->next->len = %d\n", p->next->len);
-#endif
-
-        data = p->next->payload;
-
-        for (i = 0; i < p->next->len; i++) {
-            p_dhcps_msg[dhcps_msg_cnt++] = data[i];
-#if DHCPS_DEBUG
-            DHCPS_LOG("%02x ", data[i]);
-
-            if ((i + 1) % 16 == 0) {
-                DHCPS_LOG("\n");
-            }
-
-#endif
-        }
+    // Send from USB even for limited broadcast. Leave the AP's server and
+    // the system default interface out of both ingress and egress.
+    const err_t result = udp_sendto_if(pcb, reply, &destination, DHCPS_CLIENT_PORT, dhcps_netif);
+    usb_dhcp_count_tx(type, result, message);
+    if (result == ERR_OK && type == DHCPACK) {
+        node->bound = true;
+        lease->lease_timer = (dhcps_lease_time * DHCPS_LEASE_UNIT) / DHCPS_COARSE_TIMER_SECS;
+        memcpy(lease->mac, incoming->chaddr, sizeof(lease->mac));
+        if (dhcps_cb) dhcps_cb(message->yiaddr);
     }
+    pbuf_free(reply);
+}
 
-#if DHCPS_DEBUG
-    DHCPS_LOG("dhcps: handle_dhcp-> parse_msg(p)\n");
-#endif
+static void handle_dhcp(void *arg, struct udp_pcb *pcb, struct pbuf *packet,
+                        const ip_addr_t *addr, u16_t port)
+{
+    (void)arg;
+    (void)addr;
+    if (!packet) return;
 
-    switch (parse_msg(pmsg_dhcps, tlen - 240)) {
-        case DHCPS_STATE_OFFER://1
-#if DHCPS_DEBUG
-            DHCPS_LOG("dhcps: handle_dhcp-> DHCPD_STATE_OFFER\n");
-#endif
-            send_offer(pmsg_dhcps, malloc_len);
-            break;
-
-        case DHCPS_STATE_ACK://3
-#if DHCPS_DEBUG
-            DHCPS_LOG("dhcps: handle_dhcp-> DHCPD_STATE_ACK\n");
-#endif
-            send_ack(pmsg_dhcps, malloc_len);
-            break;
-
-        case DHCPS_STATE_NAK://4
-#if DHCPS_DEBUG
-            DHCPS_LOG("dhcps: handle_dhcp-> DHCPD_STATE_NAK\n");
-#endif
-            send_nak(pmsg_dhcps, malloc_len);
-            break;
-
-        default :
-            break;
+    u16_t length = packet->tot_len;
+    struct dhcps_msg *message = NULL;
+    if (port == DHCPS_CLIENT_PORT && length > offsetof(struct dhcps_msg, options) + sizeof(magic_cookie) &&
+        length <= DHCP_MAX_REQUEST) {
+        message = mem_malloc(length < sizeof(*message) ? sizeof(*message) : length);
     }
-
-#if DHCPS_DEBUG
-    DHCPS_LOG("dhcps: handle_dhcp-> pbuf_free(p)\n");
-#endif
-    pbuf_free(p);
-    free(pmsg_dhcps);
-    pmsg_dhcps = NULL;
+    struct usb_dhcp_request request = {0};
+    if (!message || pbuf_copy_partial(packet, message, length, 0) != length ||
+        !read_request(&request, message, length)) {
+        usb_dhcp_count_invalid();
+    } else {
+        usb_dhcp_count_rx(request.type);
+        list_node *selected = NULL;
+        u8_t type = select_reply(message, &request, &selected);
+        if (type) send_reply(pcb, message, &request, type, selected);
+    }
+    if (message) mem_free(message);
+    pbuf_free(packet);
 }
 
 /******************************************************************************
@@ -1217,13 +813,13 @@ err_t dhcps_start(struct netif *netif, ip4_addr_t ip)
     DHCP_CHECK_IP_MATCH_SUBNET_MASK(htonl(s_dhcps_mask.addr), htonl(ip.addr));
     dhcps_poll_set(server_address.addr);
 
-    client_address_plus.addr = dhcps_poll.start_ip.addr;
 
     // Local change: report bind failure to the USB startup wrapper.
     err_t bind_result = udp_bind(pcb_dhcps, &netif->ip_addr, DHCPS_SERVER_PORT);
     if (bind_result != ERR_OK) {
         return bind_result;
     }
+    udp_bind_netif(pcb_dhcps, netif);
     udp_recv(pcb_dhcps, handle_dhcp, NULL);
 #if DHCPS_DEBUG
     DHCPS_LOG("dhcps:dhcps_start->udp_recv function Set a receive callback handle_dhcp for UDP_PCB pcb_dhcps\n");
@@ -1252,56 +848,7 @@ void dhcps_stop(struct netif *netif)
         apnetif->dhcps_pcb = NULL;
     }
 
-    list_node *pnode = NULL;
-    list_node *pback_node = NULL;
-    pnode = plist;
-
-    while (pnode != NULL) {
-        pback_node = pnode;
-        pnode = pback_node->pnext;
-        node_remove_from_list(&plist, pback_node);
-        free(pback_node->pnode);
-        pback_node->pnode = NULL;
-        free(pback_node);
-        pback_node = NULL;
-    }
-}
-
-/******************************************************************************
- * FunctionName : kill_oldest_dhcps_pool
- * Description  : remove the oldest node from list
- * Parameters   : none
- * Returns      : none
-*******************************************************************************/
-static void kill_oldest_dhcps_pool(void)
-{
-    list_node *pre = NULL, *p = NULL;
-    list_node *minpre = NULL, *minp = NULL;
-    struct dhcps_pool *pdhcps_pool = NULL, *pmin_pool = NULL;
-    pre = plist;
-    assert(pre != NULL && pre->pnext != NULL); // Expect the list to have at least 2 nodes
-    p = pre->pnext;
-    minpre = pre;
-    minp = p;
-
-    while (p != NULL) {
-        pdhcps_pool = p->pnode;
-        pmin_pool = minp->pnode;
-
-        if (pdhcps_pool->lease_timer < pmin_pool->lease_timer) {
-            minp = p;
-            minpre = pre;
-        }
-
-        pre = p;
-        p = p->pnext;
-    }
-
-    minpre->pnext = minp->pnext;
-    free(minp->pnode);
-    minp->pnode = NULL;
-    free(minp);
-    minp = NULL;
+    while (plist) free_lease(plist);
 }
 
 /******************************************************************************
@@ -1312,32 +859,11 @@ static void kill_oldest_dhcps_pool(void)
 *******************************************************************************/
 void dhcps_coarse_tmr(void)
 {
-    u8_t num_dhcps_pool = 0;
-    list_node *pback_node = NULL;
-    list_node *pnode = NULL;
-    struct dhcps_pool *pdhcps_pool = NULL;
-    pnode = plist;
-
-    while (pnode != NULL) {
-        pdhcps_pool = pnode->pnode;
-        pdhcps_pool->lease_timer --;
-
-        if (pdhcps_pool->lease_timer == 0) {
-            pback_node = pnode;
-            pnode = pback_node->pnext;
-            node_remove_from_list(&plist, pback_node);
-            free(pback_node->pnode);
-            pback_node->pnode = NULL;
-            free(pback_node);
-            pback_node = NULL;
-        } else {
-            pnode = pnode ->pnext;
-            num_dhcps_pool ++;
-        }
-    }
-
-    if (num_dhcps_pool > MAX_STATION_NUM) {
-        kill_oldest_dhcps_pool();
+    for (list_node *node = plist; node;) {
+        list_node *next = node->pnext;
+        struct dhcps_pool *lease = node->pnode;
+        if (--lease->lease_timer == 0) free_lease(node);
+        node = next;
     }
 }
 
