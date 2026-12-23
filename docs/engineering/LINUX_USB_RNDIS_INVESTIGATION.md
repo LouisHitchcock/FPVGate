@@ -38,14 +38,22 @@ PAD/END and standard option overload, uses the complete pbuf chain, and
 separates selection, cached leases, renewal and release. It tracks client IDs
 when provided and echoes them in replies. It retains broadcast for initial
 replies and NAK and uses unicast for a valid renewal. It handles a direct USB
-link, without relay, DHCPINFORM or lease persistence. An unknown cached
-same-subnet INIT-REBOOT request after gate power loss is left to rediscover.
+link, without relay, DHCPINFORM or lease persistence. Leases live in RAM, so
+after a gate reboot the host asks for an address the gate no longer knows.
+The gate is the only DHCP server on the USB link and answers as
+authoritative: ACK if the address is in the pool and free, otherwise NAK.
+This departs from the RFC 2131 rule to stay silent for an unknown client,
+which exists for links with several independent servers.
 
 The USB gateway is zero and OFFER/ACK omit router and DNS. Reply egress is
 explicitly USB. The Espressif lwIP input matcher checks a PCB's bound netif
 before considering IPv4 broadcast delivery. This is source evidence for
 isolation. Simultaneous operation still needs a wire capture. RNDIS
 negotiation and boot ordering were retained.
+
+A native replay of the baseline parser offered a lease for a minimal
+DISCOVER and ignored the same DISCOVER with a leading PAD byte. This
+reproduces a firmware defect independently of the Debian report.
 
 The native DHCP fixture exercises production handlers with synthetic lwIP
 pbufs, including a four-segment chain, malformed options and datagrams,
@@ -63,6 +71,7 @@ Windows, lwIP hardware timing or actual USB transfers.
 - [ESP-IDF v4.4.7 DHCP server](https://github.com/espressif/esp-idf/blob/v4.4.7/components/lwip/apps/dhcpserver/dhcpserver.c)
 - [Espressif lwIP UDP input and interface binding](https://github.com/espressif/esp-lwip/blob/2.1.3-esp/src/core/udp.c)
 - [Linux rndis_host](https://github.com/torvalds/linux/blob/v6.12/drivers/net/usb/rndis_host.c)
+- [NetworkManager device activation and profile selection](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli.html)
 - [NetworkManager connection and IP settings](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nm-settings-nmcli.html)
 
 ## Hardware validation
@@ -89,6 +98,8 @@ ip -4 addr show dev "$usb"
 ip -4 route show table all
 ip -4 route get 192.168.7.1
 ip -4 route show default
+ip -6 route show default
+NetworkManager --version
 journalctl -b -u NetworkManager --no-pager
 sudo tcpdump -ni "$usb" -vv -w fpvgate-usb-dhcp.pcap \
   'arp or (udp and (port 67 or port 68))'
@@ -135,5 +146,29 @@ readiness, including while USB networking is intentionally suspended.
 successful lwIP submissions and must be correlated with the wire capture.
 Treat captures and status JSON containing client identifiers as private.
 
-No physical validation of the candidate has been performed. Hazard's Debian
-result applies to the dedicated static profile on the reported setup.
+### Baseline observations
+
+- Hazard confirmed the dedicated static NetworkManager profile stayed usable
+  after a Debian 13 gate power cycle. The automatic DHCP path was not verified
+  on that host.
+- The attached C5MK AIO reported `1.9.1-rc.3` on Windows 11 Home
+  `10.0.26300`. Windows showed `192.168.7.2/24` sourced from DHCP on the
+  RNDIS adapter. That adapter held neither an IPv4 default route nor IPv4
+  DNS servers, the physical Ethernet adapter held the default route, and
+  the gate answered HTTP via the USB subnet. A CDC COM device was present.
+  This was a read-only check of the existing lease. It did not exercise
+  fresh enumeration, renewal, CDC traffic or fallback.
+
+### Candidate observations
+
+- Commit `9929d206` was run on the same C5MK AIO and Windows 11 host. USB
+  DHCP, the USB subnet and the existing Ethernet default route all worked,
+  but recovery after a gate reboot regressed. In two reboots out of two the
+  gate ignored five cached-address requests, Windows logged DHCP Client event
+  1003, and the lease arrived about 21 seconds after the link came up. The
+  cause was the silent INIT-REBOOT rule described above. The baseline ACKs
+  the first pool address in that state.
+- The authoritative reply that replaces it passes the native fixture and
+  builds for the C5MK AIO. It has not yet been run on hardware.
+
+Linux validation of the candidate has not been performed.

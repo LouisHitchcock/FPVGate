@@ -180,8 +180,28 @@ int main(void) {
                                          61, 3, 255,20,21, 255};
     const u8_t wrong_subnet[] = {53, 1, DHCPREQUEST, 50, 4, 10,0,0,2, 255};
 
+    // A gate reboot loses the RAM leases. A host asking for the address it
+    // already had is answered at once, whether rebooting or renewing.
     receive(&msg, cached, sizeof(cached), 68);
-    assert(!sends && !plist);
+    check_reply(DHCPACK, UINT32_MAX, address(192,168,7,2));
+    assert(sends == 1 && plist->bound);
+    // Another client cannot take that address over.
+    struct dhcps_msg rival = client(9);
+    const u8_t rival_cached[] = {53, 1, DHCPREQUEST, 50, 4, 192,168,7,2, 255};
+    receive(&rival, rival_cached, sizeof(rival_cached), 68);
+    check_reply(DHCPNAK, UINT32_MAX, 0);
+    assert(lease_count == 1 && plist->bound);
+    free_lease(plist);
+    struct dhcps_msg renewing = client(1);
+    const u8_t held[] = {192,168,7,2}, outside_pool[] = {192,168,7,1};
+    memcpy(renewing.ciaddr, held, 4);
+    receive(&renewing, renew_options, sizeof(renew_options), 68);
+    check_reply(DHCPACK, address(192,168,7,2), address(192,168,7,2));
+    free_lease(plist);
+    memcpy(renewing.ciaddr, outside_pool, 4);
+    receive(&renewing, renew_options, sizeof(renew_options), 68);
+    check_reply(DHCPNAK, UINT32_MAX, 0);
+    assert(!plist);
     receive(&msg, wrong_subnet, sizeof(wrong_subnet), 68);
     check_reply(DHCPNAK, UINT32_MAX, 0);
     assert(!plist);
@@ -221,7 +241,7 @@ int main(void) {
     receive(&msg, release, sizeof(release), 68);
     receive(&msg, release, sizeof(release), 68);
     assert(sends == previous_sends && !plist);
-    assert(received[DHCPRELEASE] == 2 && transmitted[DHCPACK] == 3);
+    assert(received[DHCPRELEASE] == 2 && transmitted[DHCPACK] == 5);
 
     msg = client(2);
     const u8_t truncated[] = {53, 1, DHCPDISCOVER, 50, 4, 192, 255};

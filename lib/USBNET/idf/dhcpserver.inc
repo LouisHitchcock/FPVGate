@@ -528,11 +528,11 @@ static void free_lease(list_node *node)
     mem_free(node);
 }
 
-static list_node *reserve_offer(const struct dhcps_msg *message, const struct usb_dhcp_request *request)
+static list_node *reserve_lease(const struct dhcps_msg *message, const struct usb_dhcp_request *request,
+                                u32_t address)
 {
     // Exhaustion cannot revoke a lease from a client already using it.
     if (lease_count >= MAX_STATION_NUM) return NULL;
-    u32_t address = wire_address(request->requested);
     if (!pool_address(address) || address_in_use(address)) {
         u32_t candidate = ntohl(dhcps_poll.start_ip.addr);
         u32_t end = ntohl(dhcps_poll.end_ip.addr);
@@ -571,7 +571,7 @@ static u8_t select_reply(const struct dhcps_msg *message, const struct usb_dhcp_
     switch (request->type) {
         case DHCPDISCOVER:
             if (ciaddr || request->server) return 0;
-            if (!node) node = reserve_offer(message, request);
+            if (!node) node = reserve_lease(message, request, requested);
             if (!node) return 0;
             if (!node->bound) {
                 ((struct dhcps_pool *)node->pnode)->lease_timer = DHCP_OFFER_SECONDS / DHCPS_COARSE_TIMER_SECS;
@@ -585,16 +585,18 @@ static u8_t select_reply(const struct dhcps_msg *message, const struct usb_dhcp_
             if (request->server) {
                 // SELECTING, addressed to this DHCP server.
                 if (!lease || lease->ip.addr != requested) return DHCPNAK;
-            } else if (!ciaddr) {
-                // INIT-REBOOT. On the correct subnet an unknown client must
-                // rediscover, including after a power cycle lost our RAM leases.
-                ip4_addr_t cached = { .addr = requested };
-                if (!ip4_addr_netcmp(&cached, &server_address, &s_dhcps_mask)) return DHCPNAK;
-                if (!node || !node->bound) return 0;
-                if (lease->ip.addr != requested) return DHCPNAK;
             } else {
-                // RENEWING or REBINDING. Only extend an existing binding.
-                if (!node || !node->bound || lease->ip.addr != ciaddr) return 0;
+                // INIT-REBOOT, RENEWING or REBINDING. This is the only DHCP
+                // server on the USB link, so answer as authoritative: leases
+                // live in RAM, and staying silent after a gate reboot leaves
+                // the host waiting out its retry timer before it rediscovers.
+                const u32_t held = ciaddr ? ciaddr : requested;
+                if (!node && pool_address(held) && !address_in_use(held)) {
+                    node = reserve_lease(message, request, held);
+                    if (!node) return 0;
+                    lease = node->pnode;
+                }
+                if (!lease || lease->ip.addr != held) return DHCPNAK;
             }
             *selected = node;
             return DHCPACK;
