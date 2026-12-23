@@ -168,7 +168,11 @@ Treat captures and status JSON containing client identifiers as private.
   1003, and the lease arrived about 21 seconds after the link came up. The
   cause was the silent INIT-REBOOT rule described above. The baseline ACKs
   the first pool address in that state.
-- The authoritative reply that replaces it passes the native fixture and
-  builds for the C5MK AIO. It has not yet been run on hardware.
+- Commit `fe4637c8` replaces it with the authoritative reply. On the same
+  gate and host, two reboots out of two recovered with one request and one
+  ACK and no event 1003. The gate answered over USB 8.3 and 7.6 seconds after
+  the reboot request. The USB adapter had no DNS servers and the default
+  route stayed on Ethernet. Physical replugging, lease renewal, CDC traffic
+  and simultaneous Wi-Fi AP use were not exercised.
 
 Linux validation of the candidate has not been performed.
