@@ -70,6 +70,29 @@ test('a link stopped by a missing callback says it restarts between races', asyn
   expect(text).toContain('restarted 2 times');
 });
 
+test('a paused OSD says the radio switch still works', async () => {
+  const p = page({ ...status, osd: { ...status.osd, linkStopped: true, linkStoppedAgoMs: 100 } });
+  await p.context.loadElrsSettings();
+  const text = p.el('elrsStatus').textContent;
+  expect(text).toContain("Listening for the radio's backpack");
+  expect(text).toContain('Goggle OSD paused');
+});
+
+test('shows when ELRS was turned off to keep the hotspot, and when a backpack was last heard', async () => {
+  let p = page({ ...status, active: false, suspended: 'hotspot' });
+  await p.context.loadElrsSettings();
+  expect(p.el('elrsStatus').textContent).toContain('hotspot could not run with the backpack on');
+  p = page({ ...status, active: false, suspended: 'crashes' });
+  await p.context.loadElrsSettings();
+  expect(p.el('elrsStatus').textContent).toContain('restarted unexpectedly');
+  p = page({ ...status, lastHeardAgoMs: 4100 });
+  await p.context.loadElrsSettings();
+  expect(p.el('elrsStatus').textContent).toContain('last heard 4s ago');
+  p = page(status);
+  await p.context.loadElrsSettings();
+  expect(p.el('elrsStatus').textContent).toContain('No backpack heard yet');
+});
+
 test('the display test needs an active link with the OSD on', async () => {
   const p = page({ ...status, active: false });
   await p.context.loadElrsSettings();

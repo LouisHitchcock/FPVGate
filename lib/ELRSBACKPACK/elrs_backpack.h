@@ -22,17 +22,25 @@ class C5RaceControl;
 class ElrsBackpack {
 public:
     void begin(Config*, LapTimer*, C5Link*, C5MultiPilot*, C5RaceControl*);
-    bool enabled() const { return settings_.enabled && settings_.hasUid; }
+    // False once suspended: the hotspot then runs exactly as without ELRS.
+    bool enabled() const { return settings_.enabled && settings_.hasUid && !suspended_.load(); }
     bool osdEnabled() const { return enabled() && settings_.osd; }
     // Wi-Fi hooks, called by the web server around its mode changes.
     void afterModeSet();
     void afterApStarted();
     void stop();
+    // A hotspot start failed. After the second with ELRS on, ELRS is
+    // suspended until the next restart so the hotspot can come up without it.
+    void hotspotFailed();
+    // Checks the running hotspot. True means ELRS was suspended because the
+    // hotspot is not usable, and the caller must restart it.
+    bool hotspotLost(uint32_t now);
     // Main loop: applies switch commands to the race, the same way the
     // Start and Stop buttons do.
     void service(uint32_t now);
-    // Web task, the same owner as the Wi-Fi transitions: renders and sends
-    // the goggle OSD. Never called from the C5 sampling task.
+    // Web task, the same owner as the Wi-Fi transitions: restarts a stopped
+    // link, renders and sends the goggle OSD. Never called from the C5
+    // sampling task.
     void serviceOsd(uint32_t now);
     // Short and task-safe; never sends.
     void onSoloLap(uint32_t raceId, uint32_t ms);
@@ -69,8 +77,17 @@ private:
     SemaphoreHandle_t networkMutex_ = nullptr;
     void stopLocked();
     bool startLocked();
-    // Restarts ESP-NOW between races after a missing send callback stopped
-    // it. Written under networkMutex_ and statsMux_, read under statsMux_.
+    bool recoverLocked(uint32_t now);
+    void faultLocked(uint32_t now);
+    void suspend(const char* reason);
+    std::atomic<const char*> suspended_{nullptr};  // why, or nullptr
+    std::atomic<const char*> linkError_{""};       // the step that failed
+    ElrsBackpackCore::HotspotGuard guard_;
+    bool apUp_ = false, bootStable_ = false;
+    uint32_t nextCheck_ = 0;
+    // Restarts ESP-NOW between races after it failed to start or a send
+    // callback went missing. Written under networkMutex_ and statsMux_, read
+    // under statsMux_.
     ElrsOsdCore::LinkRecovery recovery_;
     // OSD state, guarded by networkMutex_ except stats_ (statsMux_).
     portMUX_TYPE statsMux_ = portMUX_INITIALIZER_UNLOCKED;
@@ -80,6 +97,11 @@ private:
     uint16_t osdRssi_ = 0, osdEnter_ = 0;
     uint32_t nextSample_ = 0, nextFrame_ = 0, nextPacket_ = 0, sentAt_ = 0, testUntil_ = 0;
     uint8_t packets_[8][63] = {}, lengths_[8] = {}, count_ = 0, cursor_ = 0;
+    // sending_: a packet is out and its result not yet handled. sendHeld_: a
+    // result never came, so nothing is sent until ESP-NOW restarts; the radio
+    // switch is still received.
+    bool sending_ = false, sendHeld_ = false;
+    uint8_t attempts_ = 0, misses_ = 0;
     std::atomic<bool> testPending_{false};
     void frame(bool test);
     void sub(uint8_t);

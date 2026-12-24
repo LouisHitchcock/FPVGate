@@ -49,6 +49,8 @@ byte ID derived from it, the same way ExpressLRS does.
 - Stop only works during a race, or to retry a failed save, as the Stop button
   does.
 - Losing the radio link never stops a race.
+- The radio sends each change once. If the gate misses one, the next flip looks
+  like a repeat and is ignored; the status says so. Flip off and on again.
 - After a radio restart with the switch still on, nothing happens: the gate has
   already acted on that position. Flip it off and on to start the next race.
 - **Power the radio on with the switch in the Stop position.** A radio that
@@ -58,11 +60,31 @@ byte ID derived from it, the same way ExpressLRS does.
 RotorHazard keeps its own race control; the switch starts and stops only the
 gate's local race, and RotorHazard receives passes either way.
 
+## If the hotspot and ELRS cannot run together
+
+The hotspot comes first. If it fails to start twice with ELRS on, or stops while
+running, the gate starts it without ELRS, on its usual channel. The same happens
+after three crashes in a row within a minute of starting. ELRS stays off until
+the next restart, the settings are kept, and the ELRS tab says why.
+
+## Range
+
+- Put the gate where the pilot's radio has a clear line of sight, away from
+  metal and the video receiver antennas.
+- Goggles on the same phrase answer the radio as well, so the radio may not
+  resend a message only the gate missed. Test with the goggles powered.
+- **Backpack last heard** and the switch message count in the status show
+  whether messages arrive from where the pilot stands.
+
 ## Status
 
 `GET /api/elrs` returns the settings, whether the link is active, the number of
 switch messages, the last switch position, the last command and its result,
-and how many frames came from other devices and were ignored. `POST /api/elrs`
+and how many frames came from other devices and were ignored. `lastHeardAgoMs`
+is present once any backpack on the binding has been heard. `suspended`
+(`hotspot` or `crashes`) is present while ELRS is off to protect the hotspot, and
+`linkError` names the step that stopped the link starting: `hotspot`, `mac`,
+`channel` or `espnow`. `POST /api/elrs`
 takes `enabled`, `raceControl`, `invert` (each `0` or `1`), `phrase`, and
 `forget=1`, plus the goggle OSD fields. Both are unauthenticated, like the rest of the local API.
 

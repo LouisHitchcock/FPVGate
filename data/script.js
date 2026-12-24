@@ -11055,11 +11055,15 @@ function elrsStatusText(data) {
   const lines = [];
   if (!data.enabled) lines.push(i18n.t("settings.elrs.status_off"));
   else if (!data.configured) lines.push(i18n.t("settings.elrs.status_unpaired"));
-  else if (!data.apMode) lines.push(i18n.t("settings.elrs.status_needs_ap"));
+  else if (data.suspended) {
+    lines.push(i18n.t(data.suspended === "crashes" ? "settings.elrs.status_suspended_crashes" : "settings.elrs.status_suspended_hotspot"));
+  } else if (!data.apMode) lines.push(i18n.t("settings.elrs.status_needs_ap"));
   else if (!data.active && data.osd && data.osd.linkStopped) {
     lines.push(i18n.t("settings.elrs.status_link_stopped", { s: Math.round(data.osd.linkStoppedAgoMs / 1000) }));
   } else lines.push(i18n.t(data.active ? "settings.elrs.status_active" : "settings.elrs.status_inactive"));
   if (data.active) {
+    lines.push(data.lastHeardAgoMs === undefined ? i18n.t("settings.elrs.status_unheard")
+      : i18n.t("settings.elrs.status_heard", { s: Math.round(data.lastHeardAgoMs / 1000) }));
     const position = i18n.t(data.switchState === 1 ? "settings.elrs.switch_on" : data.switchState === 0 ? "settings.elrs.switch_off" : "settings.elrs.switch_unheard");
     lines.push(`${i18n.t("settings.elrs.status_switch")}: ${position} (${data.switchMessages})`);
     if (data.lastCommand) {
@@ -11077,6 +11081,7 @@ function elrsStatusText(data) {
       lines.push(`${i18n.t("settings.elrs.status_osd")}: ${i18n.t("settings.elrs.status_osd_counts", { ok: osd.ackOk, fail: osd.ackFail, errors: osd.sendErrors })}`);
       const time = (ms) => (ms ? `${(ms / 1000).toFixed(2)}s` : "--");
       lines.push(i18n.t("settings.elrs.status_osd_laps", { laps: osd.laps, last: time(osd.lastMs), best: time(osd.best3Ms) }));
+      if (data.active && osd.linkStopped) lines.push(i18n.t("settings.elrs.status_osd_paused"));
       if (osd.linkRestarts) lines.push(i18n.t("settings.elrs.status_link_restarts", { n: osd.linkRestarts }));
     }
   }

@@ -22,6 +22,13 @@
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
 
+### Unreleased
+
+- ELRS: stop enabling Wi-Fi Long Range on the gate, the probable cause of the hotspot disappearing with ELRS on. Not yet confirmed on hardware.
+- ELRS: the hotspot now comes first. If it cannot run with ELRS on, or the gate keeps crashing, the gate starts it without ELRS and says why.
+- ELRS: a goggle OSD fault no longer stops the radio switch mid-race, a link that failed to start is retried, and lost OSD packets are sent again.
+- ELRS status shows when a backpack was last heard and when a repeated switch position was ignored. See the [ELRS audit](docs/ELRS_AUDIT_20261224.md).
+
 ### rc.2
 
 - Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.
