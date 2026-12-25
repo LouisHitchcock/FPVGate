@@ -73,6 +73,12 @@
 - ELRS: experimental multi-pilot goggle OSD with the C5 receiver. Each racing pilot sees their own laps; binding phrases are stored per pilot name, so goggles follow the pilot between heats. The gate keeps its own address, so the hotspot and radio link are not reconfigured. Off by default and not yet tested on hardware.
 - Stop during a start countdown from the radio switch now works after the first race too. It was ignored until the gate restarted or the laps were cleared.
 - ELRS status shows when a backpack was last heard and when a repeated switch position was ignored. See the [ELRS audit](docs/ELRS_AUDIT_20261224.md).
+- LEDs: the race stop flashes red three times and the race start flash ends after 0.3 s. Both used to freeze for 3 seconds. Breathing and pulse fade down as well as up.
+- A voice clip that stalls no longer silences every later announcement.
+- Deleting or clearing race history, and importing a configuration, report a failure instead of passing silently.
+- Pilot import: a pilot with Enter but no Exit gets Exit 4 below Enter instead of 0.
+- Self-test checks the C5 pilots' settings when the C5 is selected and counts the stored tracks.
+- The live single-pilot RSSI reading is the newest sample instead of the oldest of 100.
 
 ### rc.2
 

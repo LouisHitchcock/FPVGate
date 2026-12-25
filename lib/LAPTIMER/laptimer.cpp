@@ -659,7 +659,8 @@ void LapTimer::finishLap() {
 }
 
 uint8_t LapTimer::getRssi() {
-    return rssi[rssiCount];
+    // rssiCount is where the next sample goes, so it holds the oldest one.
+    return rssi[(rssiCount + LAPTIMER_RSSI_HISTORY - 1) % LAPTIMER_RSSI_HISTORY];
 }
 
 uint32_t LapTimer::getLapTime() {

@@ -631,6 +631,17 @@ class AudioAnnouncer {
             
             let resolved = false;
             const overlapSeconds = overlapMs / 1000;
+
+            // A phone can suspend playback without an event. Give up after the
+            // clip's own length plus a margin, or every later call would wait.
+            const giveUp = () => {
+                if (resolved) return;
+                resolved = true;
+                audio.oncanplay = null;
+                audio.pause();
+                reject(new Error(`Audio stalled: ${audioPath}`));
+            };
+            let watchdog = setTimeout(giveUp, 4000);
             
             audio.ontimeupdate = () => {
                 if (!resolved && audio.duration > 0 && audio.currentTime >= audio.duration - overlapSeconds) {
@@ -662,6 +673,10 @@ class AudioAnnouncer {
                 audio.defaultPlaybackRate = this.rate;
                 audio.playbackRate = this.rate;
                 audio.play().then(() => {
+                    if (resolved) return;
+                    clearTimeout(watchdog);
+                    const seconds = Number.isFinite(audio.duration) ? audio.duration / (audio.playbackRate || 1) : 15;
+                    watchdog = setTimeout(giveUp, seconds * 1000 + 3000);
                     console.log('[AudioAnnouncer] Playing:', audioPath);
                 }).catch((err) => {
                     console.error('[AudioAnnouncer] Play failed:', audioPath, err.message);

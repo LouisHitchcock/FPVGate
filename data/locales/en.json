@@ -1269,6 +1269,7 @@
     "race_stop_before_clear": "Stop the race before clearing its laps.",
     "calib_enter_above_exit": "Enter RSSI must be higher than Exit RSSI.",
     "calib_save_error": "The calibration could not be saved to the gate. Try Apply again.",
+    "history_change_failed": "Race history could not be changed on the gate ({msg}).",
     "confirm_clear_history": "Are you sure you want to clear all race history? This cannot be undone.",
     "config_imported": "Configuration imported successfully! Page will reload.",
     "calib_peaks_marked": "All peaks marked! Click \"Calculate Thresholds\"",

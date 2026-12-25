@@ -4067,7 +4067,7 @@ EEPROM:\n";
         if (request->hasParam("timestamp", true)) {
             uint32_t timestamp = request->getParam("timestamp", true)->value().toInt();
             bool success = history->deleteRace(timestamp);
-            request->send(200, "application/json", success ? "{\"status\": \"OK\"}" : "{\"status\": \"ERROR\"}");
+            request->send(200, "application/json", success ? "{\"status\": \"OK\"}" : "{\"status\": \"ERROR\", \"message\": \"storage error\"}");
         } else {
             request->send(400, "application/json", "{\"status\": \"ERROR\", \"message\": \"Missing timestamp\"}");
         }
@@ -4076,7 +4076,7 @@ EEPROM:\n";
 
     server.on("/races/clear", HTTP_POST, [this](AsyncWebServerRequest *request) {
         bool success = history->clearAll();
-        request->send(200, "application/json", success ? "{\"status\": \"OK\"}" : "{\"status\": \"ERROR\"}");
+        request->send(200, "application/json", success ? "{\"status\": \"OK\"}" : "{\"status\": \"ERROR\", \"message\": \"storage busy or not ready\"}");
         led->on(200);
     });
 
