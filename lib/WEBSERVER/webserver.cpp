@@ -596,14 +596,19 @@ void Webserver::triggerClearLaps() {
 
 void Webserver::soloRaceSaved(uint32_t key, uint32_t timestamp, bool byGate) {
     if (!key) return;
+    SoloSave save;
+    save.key = key;
+    save.timestamp = timestamp;
+    save.atMs = millis();
+    save.byGate = byGate;
     portENTER_CRITICAL(&soloSaveMux_);
-    soloSave_ = {key, timestamp, (uint32_t)millis(), byGate};
+    soloSave_ = save;
     portEXIT_CRITICAL(&soloSaveMux_);
 }
 
 void Webserver::soloRaceSaveFailed(uint32_t key) {
     portENTER_CRITICAL(&soloSaveMux_);
-    if (soloSave_.key == key) soloSave_ = {};
+    if (soloSave_.key == key) soloSave_ = SoloSave();
     portEXIT_CRITICAL(&soloSaveMux_);
 }
 
