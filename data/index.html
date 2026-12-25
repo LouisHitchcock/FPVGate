@@ -1482,6 +1482,30 @@
                   <button type="button" id="elrsOsdTest" onclick="testElrsOsd()" style="background-color: var(--secondary-color)" data-i18n="settings.elrs.osd_test">Send a display test</button>
                 </div>
 
+                <h3 data-i18n="settings.elrs.pilots_title">Every pilot's goggles (experimental)</h3>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsPilotsOn" onchange="saveElrsPilots({ enabled: this.checked ? 1 : 0 })" /> <span data-i18n="settings.elrs.pilots_enable">Show each racing pilot their own laps (C5 receiver)</span></label>
+                </div>
+                <div style="margin-bottom: 16px; padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; font-size: 13px; color: var(--secondary-color)">
+                  <p style="margin: 0" data-i18n="settings.elrs.pilots_hint">Replaces the single-pilot display above and uses its layout and position. Add each pilot once with their own binding phrase, under the same name as on the Race or Event screen: the goggles follow the pilot from heat to heat. Changes here apply at once. Not yet tested on hardware, and delivery cannot be confirmed, so check with Test. Power goggles on before the race starts.</p>
+                </div>
+                <div id="elrsPilotList"></div>
+                <div class="config-item">
+                  <label for="elrsPilotName" data-i18n="settings.elrs.pilots_name">Pilot name:</label>
+                  <input type="text" id="elrsPilotName" maxlength="20" autocomplete="off" onkeydown="elrsPilotKey(event)" />
+                </div>
+                <div class="config-item">
+                  <label for="elrsPilotPhrase" data-i18n="settings.elrs.pilots_phrase">Pilot's binding phrase:</label>
+                  <input type="password" id="elrsPilotPhrase" maxlength="63" autocomplete="new-password" onkeydown="elrsPilotKey(event)" />
+                </div>
+                <div class="config-item">
+                  <button type="button" onclick="addElrsPilot()" style="background-color: var(--secondary-color)" data-i18n="settings.elrs.pilots_add">Add or update pilot</button>
+                </div>
+                <div class="config-item">
+                  <label><input type="checkbox" id="elrsPilotsDirect" onchange="saveElrsPilots({ direct: this.checked ? 1 : 0 })" /> <span data-i18n="settings.elrs.pilots_direct">Address goggles directly (try this only if Test shows nothing)</span></label>
+                </div>
+                <p id="elrsPilotStatus" role="status" aria-live="polite" style="font-size: 13px"></p>
+
                 <div style="display: flex; gap: 12px; margin-top: 16px">
                   <button type="submit" id="elrsSave" style="flex: 1" data-i18n="settings.elrs.save">Save and restart</button>
                   <button type="button" onclick="loadElrsSettings(false)" style="flex: 1; background-color: var(--secondary-color)" data-i18n="settings.elrs.refresh">Refresh status</button>

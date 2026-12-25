@@ -41,6 +41,7 @@ const cpp = `
 #include "wifi_policy.h"
 #include "elrs_backpack_core.h"
 #include "elrs_osd_core.h"
+#include "elrs_pilot_osd.h"
 #define DEBUG(...) ((void)0)
 using SemaphoreHandle_t = void*;
 using portMUX_TYPE = int;
