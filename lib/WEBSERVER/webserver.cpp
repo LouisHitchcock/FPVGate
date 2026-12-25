@@ -4896,7 +4896,13 @@ EEPROM:\n";
             request->send(409, "application/json", "{\"error\":\"C5 mode uses the multi-pilot calibration screen\"}");
             return;
         }
-        timer->startCalibrationWizard();
+        if (!timer->startCalibrationWizard()) {
+            const bool racing = timer->isRaceRunning();
+            request->send(racing ? 409 : 503, "application/json", racing
+                ? "{\"error\":\"Stop the race before calibrating\"}"
+                : "{\"error\":\"Not enough memory to record\"}");
+            return;
+        }
         request->send(200, "application/json", "{\"status\": \"OK\"}");
         led->on(200);
     });
@@ -4908,17 +4914,36 @@ EEPROM:\n";
     });
 
     server.on("/calibration/data", HTTP_GET, [this](AsyncWebServerRequest *request) {
-        uint16_t count = timer->getCalibrationRssiCount();
-        
-        // Build JSON response
-        String json = "{\"count\":" + String(count) + ",\"data\":[";
-        for (uint16_t i = 0; i < count; i++) {
-            if (i > 0) json += ",";
-            json += "{\"rssi\":" + String(timer->getCalibrationRssi(i)) + ",\"time\":" + String(timer->getCalibrationTimestamp(i)) + "}";
+        const uint16_t count = timer->getCalibrationRssiCount();
+        char head[56];
+        const int headLen = snprintf(head, sizeof(head), "{\"count\":%u,\"max\":%u,\"data\":[", count, (unsigned)LAPTIMER_CALIBRATION_HISTORY);
+        // The wizard polls for the count while recording; the samples
+        // themselves are only wanted once, at the end.
+        if (request->hasParam("count")) {
+            request->send(200, "application/json", String(head) + "]}");
+            return;
         }
-        json += "]}";
-        
-        request->send(200, "application/json", json);
+        // 5000 samples are about 150 KB of JSON, so send them a piece at a time.
+        const String prefix(head, headLen);
+        auto next = std::make_shared<int>(-1);   // -1: the head; count: the tail
+        auto* response = request->beginChunkedResponse("application/json",
+            [this, count, prefix, next](uint8_t* buffer, size_t maxLen, size_t) -> size_t {
+                size_t used = 0;
+                char item[48];
+                while (*next <= count) {
+                    int bytes;
+                    if (*next < 0) bytes = snprintf(item, sizeof(item), "%s", prefix.c_str());
+                    else if (*next == count) bytes = snprintf(item, sizeof(item), "]}");
+                    else bytes = snprintf(item, sizeof(item), "%s{\"rssi\":%u,\"time\":%lu}", *next ? "," : "",
+                                          timer->getCalibrationRssi(*next), (unsigned long)timer->getCalibrationTimestamp(*next));
+                    if (used + bytes > maxLen) return used ? used : RESPONSE_TRY_AGAIN;
+                    memcpy(buffer + used, item, bytes);
+                    used += bytes;
+                    ++*next;
+                }
+                return used;
+            });
+        request->send(response);
         led->on(200);
     });
 

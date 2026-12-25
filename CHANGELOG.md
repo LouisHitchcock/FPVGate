@@ -38,6 +38,13 @@
   - The backup is restored only when the gate has lost its own settings. It used to replace them at every start on the ESP32S3 dev boards, undoing changes made while the card was out.
   - Restored settings get the same range checks as stored ones.
   - The single-receiver race loop no longer reads the SD card every second for Event recovery.
+- RX5808 calibration:
+  - Starting, stopping or cancelling the wizard can no longer end a running race.
+  - Weak signals no longer set Enter and Exit to the same value. The wizard keeps them apart and warns when passes are too weak to detect.
+  - The suggested Min Lap Time is at most 5 seconds. Test passes flown far apart used to set up to 20 seconds, hiding real laps.
+  - A lost connection no longer freezes the sample counter or discards the recording, cancelling during the countdown stops it, and the wizard says when a save failed.
+  - The recording uses 25 KB of memory only once the wizard is opened.
+- The RSSI Debug window shows the gate's thresholds and connection state again.
 
 ### rc.2
 

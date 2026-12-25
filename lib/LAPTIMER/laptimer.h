@@ -60,7 +60,8 @@ class LapTimer {
     uint8_t getNoiseCeiling();
     
     // Calibration wizard methods
-    void startCalibrationWizard();
+    // False while a race is running, or without memory for the recording.
+    bool startCalibrationWizard();
     void stopCalibrationWizard();
     uint16_t getCalibrationRssiCount();
     uint8_t getCalibrationRssi(uint16_t index);
@@ -145,9 +146,10 @@ class LapTimer {
     bool lapAvailable = false;
     
     // Calibration wizard data
-    uint16_t calibrationRssiCount;
-    uint8_t calibrationRssi[LAPTIMER_CALIBRATION_HISTORY];
-    uint32_t calibrationTimestamps[LAPTIMER_CALIBRATION_HISTORY];
+    // 25 KB, taken the first time the wizard runs. C5 gates never need it.
+    volatile uint16_t calibrationRssiCount;
+    uint8_t *calibrationRssi = nullptr;
+    uint32_t *calibrationTimestamps = nullptr;
     uint32_t lastCalibrationSampleMs;  // Track when last sample was taken
     
     // Track/distance tracking

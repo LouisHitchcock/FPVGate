@@ -10418,69 +10418,89 @@ function startCalibrationWizard() {
   document.getElementById("wizardResults").style.display = "none";
 
   // Start device recording
+  const run = wizardState;
   fetch("/calibration/start", { method: "POST" })
-    .then((r) => r.json())
+    .then(async (r) => {
+      if (r.ok) return;
+      const reply = await r.json().catch(() => ({}));
+      throw new Error(reply.error || `HTTP ${r.status}`);
+    })
     .then(() => {
+      if (wizardState !== run) return;
       wizardState.phase = "ambient";
-      runAmbientCountdown(5);
+      runAmbientCountdown(5, run);
     })
     .catch((error) => {
       console.error("Error starting calibration wizard:", error);
-      alert(i18n.t("messages.calib_wizard_error"));
+      if (wizardState !== run) return;
+      alert(i18n.t("messages.calib_wizard_error") + "\n" + error.message);
       closeCalibrationWizard();
     });
 }
 
-function runAmbientCountdown(seconds) {
-  const el = document.getElementById("ambientCountdown");
-  if (!el) return;
-  if (seconds <= 0) {
-    // Ambient phase done - mark the boundary, switch to flight recording
-    fetch("/calibration/data")
-      .then((r) => r.json())
-      .then((data) => {
-        wizardState.ambientEnd = data.count;
-        console.log("[Wizard] Ambient phase captured", wizardState.ambientEnd, "samples");
-        wizardState.phase = "recording";
-        document.getElementById("wizardAmbient").style.display = "none";
-        document.getElementById("wizardRecording").style.display = "block";
-        wizardRecordingLoop();
-      })
-      .catch(() => {
-        wizardState.ambientEnd = 250; // ~5s at 50Hz fallback
-        wizardState.phase = "recording";
-        document.getElementById("wizardAmbient").style.display = "none";
-        document.getElementById("wizardRecording").style.display = "block";
-        wizardRecordingLoop();
-      });
-    return;
-  }
-  el.textContent = seconds;
-  setTimeout(() => runAmbientCountdown(seconds - 1), 1000);
+async function fetchCalibrationCount() {
+  const response = await fetch("/calibration/data?count=1", { cache: "no-store" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
 }
 
-function wizardRecordingLoop() {
-  if (wizardState.phase !== "recording") return;
-  fetch("/calibration/data")
-    .then((r) => r.json())
-    .then((data) => {
-      var flightSamples = Math.max(0, data.count - wizardState.ambientEnd);
-      document.getElementById("wizardSampleCount").textContent =
-        i18n.t("calib.wizard_samples", { n: flightSamples });
-      if (wizardState.phase === "recording") {
-        setTimeout(wizardRecordingLoop, 200);
-      }
-    })
-    .catch((err) => console.error("Error fetching calibration data:", err));
+// run: the wizardState this countdown belongs to. Closing or restarting the
+// wizard replaces it, which ends the old countdown and polling.
+async function runAmbientCountdown(seconds, run) {
+  if (wizardState !== run || run.phase !== "ambient") return;
+  const el = document.getElementById("ambientCountdown");
+  if (!el) return;
+  if (seconds > 0) {
+    el.textContent = seconds;
+    setTimeout(() => runAmbientCountdown(seconds - 1, run), 1000);
+    return;
+  }
+  // Ambient phase done - mark the boundary, switch to flight recording
+  let ambientEnd = 250;   // ~5s at 50Hz fallback
+  try {
+    ambientEnd = (await fetchCalibrationCount()).count;
+  } catch (err) {
+    console.warn("[Wizard] Could not read the sample count:", err);
+  }
+  if (wizardState !== run || run.phase !== "ambient") return;
+  run.ambientEnd = ambientEnd;
+  run.phase = "recording";
+  console.log("[Wizard] Ambient phase captured", ambientEnd, "samples");
+  document.getElementById("wizardAmbient").style.display = "none";
+  document.getElementById("wizardRecording").style.display = "block";
+  wizardRecordingLoop(run);
+}
+
+async function wizardRecordingLoop(run) {
+  if (wizardState !== run || run.phase !== "recording") return;
+  let wait = 500;
+  try {
+    const { count, max } = await fetchCalibrationCount();
+    if (wizardState !== run || run.phase !== "recording") return;
+    document.getElementById("wizardSampleCount").textContent =
+      i18n.t("calib.wizard_samples", { n: Math.max(0, count - run.ambientEnd) });
+    if (max && count >= max) {   // full: anything flown now would be missing
+      stopCalibrationWizard();
+      return;
+    }
+  } catch (err) {
+    // The gate keeps recording, so one lost poll is no reason to stop.
+    console.warn("[Wizard] Could not read the sample count:", err);
+    wait = 1500;
+  }
+  setTimeout(() => wizardRecordingLoop(run), wait);
 }
 
 function stopCalibrationWizard() {
-  wizardState.phase = "processing";
+  const run = wizardState;
+  if (run.phase !== "recording") return;
+  run.phase = "processing";
   fetch("/calibration/stop", { method: "POST" })
-    .then((r) => r.json())
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
     .then(() => fetch("/calibration/data"))
-    .then((r) => r.json())
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
     .then((data) => {
+      if (wizardState !== run) return;   // cancelled meanwhile
       wizardState.data = data.data;
       if (wizardState.data.length < 50) {
         alert(i18n.t("messages.calib_not_enough_data"));
@@ -10491,9 +10511,39 @@ function stopCalibrationWizard() {
     })
     .catch((error) => {
       console.error("Error stopping calibration wizard:", error);
+      if (wizardState !== run) return;
+      // The recording is still on the gate, so let Stop Recording be tried again.
       alert(i18n.t("messages.calib_process_error"));
-      closeCalibrationWizard();
+      run.phase = "recording";
+      wizardRecordingLoop(run);
     });
+}
+
+// Enter and Exit sit 60% and 30% of the way from the background noise to the
+// average pass. The gate accepts nothing below 50, so with a weak signal both
+// used to end up at 50, where a pass is never seen or never ends.
+function calibrationThresholds(noiseCeiling, avgPeak) {
+  const LOWEST = 50, GAP = 5;
+  const range = avgPeak - noiseCeiling;
+  const exit = Math.max(LOWEST, Math.min(255 - GAP, Math.round(noiseCeiling + 0.3 * range)));
+  const enter = Math.max(exit + GAP, Math.min(255, Math.round(noiseCeiling + 0.6 * range)));
+  return { enter, exit, weak: enter >= avgPeak };
+}
+
+function setWizardThresholds(peaks) {
+  const avgPeak = peaks.reduce((sum, p) => sum + p.rssi, 0) / peaks.length;
+  const { enter, exit, weak } = calibrationThresholds(wizardState.noiseCeiling, avgPeak);
+  wizardState.avgPeak = avgPeak;
+  wizardState.calculatedEnter = enter;
+  wizardState.calculatedExit = exit;
+  wizardState.weakSignal = weak;
+
+  // Min lap: 70% of the shortest gap between passes, 1-5 s. The test passes
+  // may have been far apart, and a long minimum would hide real laps. That is
+  // worse than what it prevents, a second reading of one pass.
+  const times = peaks.map((p) => p.timeMs).sort((a, b) => a - b);
+  const gaps = times.slice(1).map((t, i) => t - times[i]);
+  wizardState.calculatedMinLap = Math.max(1000, Math.min(5000, Math.round(Math.min(...gaps) * 0.7)));
 }
 
 // Auto-detect peaks and calculate thresholds
@@ -10553,34 +10603,7 @@ function autoDetectAndShow() {
     return;
   }
 
-  // Calculate thresholds
-  var peakRssiValues = peaks.map((p) => p.rssi);
-  var avgPeak = peakRssiValues.reduce((a, b) => a + b, 0) / peakRssiValues.length;
-  wizardState.avgPeak = avgPeak;
-
-  // enter = noiseCeiling + 0.6*(avgPeak - noiseCeiling)
-  // exit  = noiseCeiling + 0.3*(avgPeak - noiseCeiling)
-  var range = avgPeak - noiseCeiling;
-  var calcEnter = Math.round(noiseCeiling + 0.6 * range);
-  var calcExit = Math.round(noiseCeiling + 0.3 * range);
-
-  // Enforce minimum gap
-  if (calcEnter <= calcExit + 5) calcEnter = calcExit + 10;
-  calcEnter = Math.max(50, Math.min(255, calcEnter));
-  calcExit = Math.max(50, Math.min(255, calcExit));
-
-  wizardState.calculatedEnter = calcEnter;
-  wizardState.calculatedExit = calcExit;
-
-  // Min lap time: 70% of shortest gap between consecutive peaks, clamped 1-20s
-  var gaps = [];
-  for (var i = 1; i < peaks.length; i++) {
-    gaps.push(peaks[i].timeMs - peaks[i - 1].timeMs);
-  }
-  var minGap = Math.min(...gaps);
-  var calcMinLap = Math.round(minGap * 0.7);
-  calcMinLap = Math.max(1000, Math.min(20000, calcMinLap));
-  wizardState.calculatedMinLap = calcMinLap;
+  setWizardThresholds(peaks);
 
   showResults();
 }
@@ -10700,6 +10723,8 @@ function updateResultsDisplay() {
   var warning = document.getElementById("wizardIgnoreWarning");
   var applyBtn = document.getElementById("wizardApplyBtn");
   if (warning) warning.style.display = tooFew ? "block" : "none";
+  var weak = document.getElementById("wizardWeakWarning");
+  if (weak) weak.style.display = !tooFew && wizardState.weakSignal ? "block" : "none";
   if (applyBtn) applyBtn.disabled = tooFew;
 
   // Clear button visibility
@@ -10720,22 +10745,7 @@ function recalculateWithIgnoredRegions() {
   wizardState.peaks = activePeaks;
 
   if (activePeaks.length >= 3) {
-    var peakRssiValues = activePeaks.map(function(p) { return p.rssi; });
-    var avgPeak = peakRssiValues.reduce(function(a, b) { return a + b; }, 0) / peakRssiValues.length;
-    wizardState.avgPeak = avgPeak;
-
-    var range = avgPeak - wizardState.noiseCeiling;
-    var calcEnter = Math.round(wizardState.noiseCeiling + 0.6 * range);
-    var calcExit = Math.round(wizardState.noiseCeiling + 0.3 * range);
-    if (calcEnter <= calcExit + 5) calcEnter = calcExit + 10;
-    wizardState.calculatedEnter = Math.max(50, Math.min(255, calcEnter));
-    wizardState.calculatedExit = Math.max(50, Math.min(255, calcExit));
-
-    var gaps = [];
-    var sorted = activePeaks.slice().sort(function(a, b) { return a.timeMs - b.timeMs; });
-    for (var i = 1; i < sorted.length; i++) gaps.push(sorted[i].timeMs - sorted[i - 1].timeMs);
-    var minGap = gaps.length > 0 ? Math.min.apply(null, gaps) : 5000;
-    wizardState.calculatedMinLap = Math.max(1000, Math.min(20000, Math.round(minGap * 0.7)));
+    setWizardThresholds(activePeaks);
   }
 
   updateResultsDisplay();
@@ -11046,33 +11056,18 @@ function calculateThresholdsManual() {
   var noiseCeiling = ambientValues[Math.floor(ambientValues.length * 0.95)];
   wizardState.noiseCeiling = noiseCeiling;
 
-  var peakRssiValues = wizardState.peaks.map((p) => p.rssi);
-  var avgPeak = peakRssiValues.reduce((a, b) => a + b, 0) / peakRssiValues.length;
-  wizardState.avgPeak = avgPeak;
-
-  var range = avgPeak - noiseCeiling;
-  var calcEnter = Math.round(noiseCeiling + 0.6 * range);
-  var calcExit = Math.round(noiseCeiling + 0.3 * range);
-  if (calcEnter <= calcExit + 5) calcEnter = calcExit + 10;
-  calcEnter = Math.max(50, Math.min(255, calcEnter));
-  calcExit = Math.max(50, Math.min(255, calcExit));
-
-  wizardState.calculatedEnter = calcEnter;
-  wizardState.calculatedExit = calcExit;
-
-  // Min lap from peak gaps
-  var gaps = [];
-  var sorted = wizardState.peaks.slice().sort((a, b) => a.timeMs - b.timeMs);
-  for (var i = 1; i < sorted.length; i++) gaps.push(sorted[i].timeMs - sorted[i - 1].timeMs);
-  var minGap = gaps.length > 0 ? Math.min(...gaps) : 5000;
-  wizardState.calculatedMinLap = Math.max(1000, Math.min(20000, Math.round(minGap * 0.7)));
+  setWizardThresholds(wizardState.peaks);
 
   document.getElementById("wizardManualMarking").style.display = "none";
   showResults();
 }
 
-function applyCalculatedThresholds() {
+async function applyCalculatedThresholds() {
   applyWizardResultInputEdits();
+  if (wizardState.calculatedEnter <= wizardState.calculatedExit) {
+    alert(i18n.t("messages.calib_enter_above_exit"));
+    return;
+  }
   enterRssiInput.value = wizardState.calculatedEnter;
   exitRssiInput.value = wizardState.calculatedExit;
   updateEnterRssi(enterRssiInput, wizardState.calculatedEnter);
@@ -11082,7 +11077,12 @@ function applyCalculatedThresholds() {
   minLapInput.value = (wizardState.calculatedMinLap / 1000).toFixed(1);
   updateMinLap(minLapInput, minLapInput.value);
 
-  saveConfig();
+  try {
+    await saveConfig();
+  } catch (err) {
+    alert(i18n.t("messages.calib_save_error") + "\n" + err.message);
+    return;
+  }
   closeCalibrationWizard();
   alert(i18n.t("messages.calib_applied"));
 }
@@ -11098,7 +11098,7 @@ function cancelCalibrationWizard() {
 }
 
 function closeCalibrationWizard() {
-  wizardState.phase = "idle";
+  wizardState = { ...wizardState, phase: "idle" };   // ends any running countdown or polling
   document.getElementById("calibrationWizardModal").style.display = "none";
   var ids = ["wizardAmbient", "wizardRecording", "wizardManualMarking", "wizardResults"];
   ids.forEach(function (id) {
