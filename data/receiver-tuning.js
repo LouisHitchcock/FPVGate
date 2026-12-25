@@ -665,7 +665,7 @@ export function mountReceiverTuning(host) {
       <div class="rt-insp-main">
         <span class="rt-insp-dot" style="background:${sel.color}"></span>
         <strong>${sel.channel} · ${sel.freq} MHz</strong>
-        <span class="rt-insp-name">${sel.name}</span>
+        <span class="rt-insp-name">${escapeHtml(sel.name)}</span>
         <span class="rt-insp-stat">Now: <b>${curVal}</b></span>
         <span class="rt-insp-stat">Peak: <b>${pkVal}</b></span>
         <span class="rt-insp-stat">Floor: <b>${Math.round(sel.floor)}</b></span>

@@ -21,6 +21,11 @@
 - LED controllers (formerly webhooks) move to Connections, with **Find devices** to list devices on the gate's hotspot and mDNS devices such as WLED. Name each controller and test it with Flash; a status dot shows whether it answered.
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
+- Settings: a page sends only the settings changed on it. A phone or tab left open no longer puts back old values over changes made on another device, the LCD or by an event. An edit made just before Settings opens or another client saves is kept, and a page that could not read the gate's settings no longer overwrites them with defaults.
+- Minimum lap time takes 0.1 s steps from 0.5 s, as the calibration wizard and the live C5 control already set. Values such as 4.1 s blocked Save Configuration.
+- Pilot, race, track and device names show as typed. Names containing HTML were run as part of the page.
+- Leader colour ignores the Gate 1 pass when it compares lap times, follows C5 pilots in every mode, and gives equal lap counts to whoever got there first.
+- Broadcast overlay: the first crossing of a single-pilot race is Gate 1, not lap 1.
 
 - RX5808 races (single receiver) no longer lose or mix laps:
   - Each race starts with an empty lap table. Laps from the last race used to carry over, so max laps could end the next one on its first pass.

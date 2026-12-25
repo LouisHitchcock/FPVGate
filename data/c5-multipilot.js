@@ -301,6 +301,7 @@ const C5UI = (() => {
             body: JSON.stringify({ minLap: Math.round(sec * 10) }),
           });
           if (!r.ok) throw new Error("HTTP " + r.status);
+          noteConfigSaved({ minLap: Math.round(sec * 10) });
           if (st) st.textContent = `Min lap set to ${sec.toFixed(1)}s`;
         } catch (err) {
           if (st) st.textContent = "Failed to update min lap";
