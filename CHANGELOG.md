@@ -27,6 +27,7 @@
 - ELRS: stop enabling Wi-Fi Long Range on the gate, the probable cause of the hotspot disappearing with ELRS on. Not yet confirmed on hardware.
 - ELRS: the hotspot now comes first. If it cannot run with ELRS on, or the gate keeps crashing, the gate starts it without ELRS and says why.
 - ELRS: a goggle OSD fault no longer stops the radio switch mid-race, a link that failed to start is retried, and lost OSD packets are sent again.
+- Stop during a start countdown from the radio switch now works after the first race too. It was ignored until the gate restarted or the laps were cleared.
 - ELRS status shows when a backpack was last heard and when a repeated switch position was ignored. See the [ELRS audit](docs/ELRS_AUDIT_20261224.md).
 
 ### rc.2
