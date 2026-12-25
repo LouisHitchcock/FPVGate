@@ -165,7 +165,12 @@ bool ElrsBackpack::hotspotLost(uint32_t now) {
     wifi_ps_type_t sleep;
     if (esp_wifi_get_ps(&sleep) == ESP_OK && sleep != WIFI_PS_NONE) esp_wifi_set_ps(WIFI_PS_NONE);
     uint8_t protocol = 0;
-    const bool healthy = (WiFi.getMode() & WIFI_AP) && (WiFi.getStatusBits() & AP_STARTED_BIT) &&
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+    const bool started = WiFi.AP.started();
+#else
+    const bool started = WiFi.getStatusBits() & AP_STARTED_BIT;
+#endif
+    const bool healthy = (WiFi.getMode() & WIFI_AP) && started &&
                          esp_wifi_get_protocol(WIFI_IF_AP, &protocol) == ESP_OK && !(protocol & WIFI_PROTOCOL_LR);
     if (!guard_.check(healthy)) return false;
     suspend("hotspot");
