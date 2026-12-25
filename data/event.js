@@ -1627,7 +1627,7 @@ const RaceEvent = (() => {
     if (graphController) { graphController.update(graphApi()); return; }
     if (graphHost) return;
     const root = document.createElement("section");
-    root.textContent = "Opening Node Editor?";
+    root.textContent = "Opening Node Editor...";
     host.replaceChildren(root);
     graphHost = root;
     try {

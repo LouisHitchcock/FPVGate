@@ -78,6 +78,7 @@
 - Deleting or clearing race history, and importing a configuration, report a failure instead of passing silently.
 - Pilot import: a pilot with Enter but no Exit gets Exit 4 below Enter instead of 0.
 - Self-test checks the C5 pilots' settings when the C5 is selected and counts the stored tracks.
+- Node Editor: a race ending or a save finishing no longer moves a card being dragged to the corner or clears text being typed, and seeding says when pilots have no seat.
 - The live single-pilot RSSI reading is the newest sample instead of the oldest of 100.
 
 ### rc.2

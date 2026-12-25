@@ -545,6 +545,10 @@ export function mountEventGraph(root, api) {
     return `Top ${c.count || 4}`;
   }
 
+  // Pilots that did not fit the connected groups must not vanish silently.
+  const leftOutText = count => count > 0
+    ? ` ${count} pilot${count === 1 ? " has" : "s have"} no seat: connect another group.` : "";
+
   function distributeIntoGroups(pilotIds, targetGroups, mode = "straight") {
     const groups = targetGroups.filter(Boolean);
     if (!groups.length) return 0;
@@ -598,7 +602,7 @@ export function mountEventGraph(root, api) {
     }
     const placed = distributeIntoGroups(order, targets, method === "snake" ? "snake" : "straight");
     if (s.autoChannels !== false) api.assignChannels?.(draft);
-    message = `Seeded ${placed} pilot${placed === 1 ? "" : "s"} into ${targets.length} group${targets.length === 1 ? "" : "s"} (${method === "snake" ? "snake" : method}).`;
+    message = `Seeded ${placed} pilot${placed === 1 ? "" : "s"} into ${targets.length} group${targets.length === 1 ? "" : "s"} (${method === "snake" ? "snake" : method}).${leftOutText(order.length - placed)}`;
   }
 
   function runCutline(c) {
@@ -613,7 +617,8 @@ export function mountEventGraph(root, api) {
     const advCount = advGroups.length ? distributeIntoGroups(split.advance.map(r => r.pilotId), advGroups, mode) : 0;
     const dropCount = dropGroups.length ? distributeIntoGroups(split.drop.map(r => r.pilotId), dropGroups, mode) : 0;
     api.assignChannels?.(draft);
-    message = `${c.name}: seeded ${advCount} advancing${dropGroups.length ? ` and ${dropCount} lower` : ""} pilot${advCount === 1 ? "" : "s"}${split.hasResults ? " from results" : " (provisional order)"}.`;
+    message = `${c.name}: seeded ${advCount} advancing${dropGroups.length ? ` and ${dropCount} lower` : ""} pilot${advCount === 1 ? "" : "s"}${split.hasResults ? " from results" : " (provisional order)"}.${leftOutText(
+      (advGroups.length ? split.advance.length - advCount : 0) + (dropGroups.length ? split.drop.length - dropCount : 0))}`;
   }
 
   function aceSummary(b) {
@@ -2246,8 +2251,14 @@ export function mountEventGraph(root, api) {
 
   view.addEventListener("pointerdown", onDown);
   view.addEventListener("pointermove", onMove);
-  view.addEventListener("pointerup", onUp);
-  view.addEventListener("pointercancel", onUp);
+  // An update from the gate replaces every card, so it waits for a drag to end.
+  let updateWaiting = false;
+  const endPointer = e => {
+    onUp(e);
+    if (updateWaiting && !pointers.size) applyUpdate();
+  };
+  view.addEventListener("pointerup", endPointer);
+  view.addEventListener("pointercancel", endPointer);
   view.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY); draw(); }, { passive: false });
   const observer = new ResizeObserver(() => {
     cancelAnimationFrame(frame);
@@ -2264,14 +2275,44 @@ export function mountEventGraph(root, api) {
   transform();
   void loadSavedTemplates();
 
+  // Text typed but not committed yet survives a redraw caused by the gate.
+  function typedText() {
+    const el = document.activeElement;
+    if (!el || !inspector.contains(el) || !el.matches("input:not([type=checkbox]), textarea") || el.value === el.defaultValue) return null;
+    const id = el.dataset.id ? `[data-id="${el.dataset.id}"]` : "";
+    const name = el.dataset.ngField ? `[data-ng-field="${el.dataset.ngField}"]${id}` : "[data-ng-names]";
+    return { name, node: selected, value: el.value };
+  }
+  function restoreTyped(typed) {
+    if (!typed || typed.node !== selected) return;
+    const el = inspector.querySelector(typed.name);
+    if (!el || el.disabled) return;
+    const details = el.closest("details");
+    if (details) details.open = true;
+    el.focus({ preventScroll: true });
+    // Not `value =`: only typing raises the change event that saves the field.
+    el.select();
+    if (!document.execCommand("insertText", false, typed.value)) el.value = typed.value;
+  }
+
+  function applyUpdate() {
+    updateWaiting = false;
+    const typed = typedText();
+    if (!pending && !layoutSaving && version !== api.version) message = "";
+    if (!pending && !layoutSaving && !dirty() && version !== api.version) reset(null);
+    // The Event page header above the canvas can grow or shrink between renders.
+    sizeToTab();
+    refresh();
+    restoreTyped(typed);
+  }
+
   return {
     update(next) {
       api = next;
-      if (!pending && !layoutSaving && version !== api.version) message = "";
-      if (!pending && !layoutSaving && !dirty() && version !== api.version) reset(null);
-      // The Event page header above the canvas can grow or shrink between renders.
-      sizeToTab();
-      refresh();
+      // A hidden canvas can miss the end of a drag.
+      if (!view.clientWidth) { pointers.clear(); gesture = null; pinch = null; }
+      if (pointers.size) updateWaiting = true;
+      else applyUpdate();
     },
     destroy() {
       keep();
