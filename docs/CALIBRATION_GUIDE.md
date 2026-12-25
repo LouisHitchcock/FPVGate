@@ -65,9 +65,11 @@ Signal** chart and **Detection Thresholds**.
 
 ### Guided Wizard
 
+The wizard is refused while a race is running.
+
 1. Press **Wizard**. **Ambient noise** (5 s): keep the area clear of drones.
 2. **Recording**: fly through the gate **3 or more times** with clear peaks,
-   then press **Stop Recording**.
+   then press **Stop Recording**. It stops by itself after 100 seconds.
 3. The wizard finds the peaks automatically (local maxima at least 2 s apart,
    above the noise ceiling). If it finds fewer than 3, it switches to
    **Mark Lap Peaks**: click the highest point of each pass on the chart
@@ -77,7 +79,11 @@ Signal** chart and **Detection Thresholds**.
    - Noise Ceiling = 95th percentile of the ambient samples
    - Enter = Noise Ceiling + 60 % of (Avg Peak - Noise Ceiling)
    - Exit = Noise Ceiling + 30 % of (Avg Peak - Noise Ceiling)
-   - Min Lap Time = 70 % of the shortest gap between peaks (1-20 s)
+   - Enter and Exit are never below 50, and Enter is always at least 5 above
+     Exit. If that puts Enter above your passes, the wizard says the signal is
+     too weak: record again closer to the gate.
+   - Min Lap Time = 70 % of the shortest gap between peaks (1-5 s). Raise it by
+     hand if your laps are much longer and one pass is counted twice.
 
 ### Ignore Regions and editable results
 

@@ -309,6 +309,7 @@
     "sort_last_imported": "Last imported"
   },
   "calib": {
+    "weak_signal": "The passes are too weak to detect reliably. Fly closer to the gate, check the antenna and channel, then record again.",
     "title": "RSSI Calibration",
     "subtitle": "Tune your gate detection thresholds",
     "channel_selection": "Channel Selection",
@@ -1239,6 +1240,8 @@
     "voltage_placeholder": "--V (--V/cell)"
   },
   "messages": {
+    "calib_enter_above_exit": "Enter RSSI must be higher than Exit RSSI.",
+    "calib_save_error": "The calibration could not be saved to the gate. Try Apply again.",
     "confirm_clear_history": "Are you sure you want to clear all race history? This cannot be undone.",
     "config_imported": "Configuration imported successfully! Page will reload.",
     "calib_peaks_marked": "All peaks marked! Click \"Calculate Thresholds\"",

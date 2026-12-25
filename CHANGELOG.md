@@ -22,6 +22,14 @@
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
 
+- RX5808 calibration:
+  - Starting, stopping or cancelling the wizard can no longer end a running race.
+  - Weak signals no longer set Enter and Exit to the same value. The wizard keeps them apart and warns when passes are too weak to detect.
+  - The suggested Min Lap Time is at most 5 seconds. Test passes flown far apart used to set up to 20 seconds, hiding real laps.
+  - A lost connection no longer freezes the sample counter or discards the recording, cancelling during the countdown stops it, and the wizard says when a save failed.
+  - The recording uses 25 KB of memory only once the wizard is opened.
+- The RSSI Debug window shows the gate's thresholds and connection state again.
+
 ### rc.2
 
 - Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.

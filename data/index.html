@@ -748,6 +748,7 @@
             <span style="color: var(--secondary-color)" data-i18n="calib.ignore_hint">Drag to ignore a region. Right-click a region to remove it.</span>
             <button id="clearIgnoredBtn" onclick="clearIgnoredRegions()" style="display: none; padding: 4px 10px; font-size: 11px; background: transparent; border: 1px solid var(--secondary-color); color: var(--secondary-color); border-radius: 4px; cursor: pointer" data-i18n="calib.ignore_clear">Clear Ignored</button>
           </div>
+          <div id="wizardWeakWarning" role="alert" style="display: none; margin-bottom: 12px; padding: 12px; background-color: rgba(231, 76, 60, 0.15); border: 1px solid rgba(231, 76, 60, 0.4); border-radius: 6px; font-size: 13px; color: #e74c3c" data-i18n="calib.weak_signal">The passes are too weak to detect reliably. Fly closer to the gate, check the antenna and channel, then record again.</div>
           <div id="wizardIgnoreWarning" style="display: none; margin-bottom: 12px; padding: 12px; background-color: rgba(231, 76, 60, 0.15); border: 1px solid rgba(231, 76, 60, 0.4); border-radius: 6px; font-size: 13px; color: #e74c3c">
             <strong data-i18n="calib.ignore_warning_title">Not enough peaks!</strong>
             <span data-i18n="calib.ignore_warning_desc">Too many regions ignored. At least 3 peaks are needed to calculate thresholds.</span>

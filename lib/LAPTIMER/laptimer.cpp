@@ -458,7 +458,7 @@ void LapTimer::handleLapTimerUpdate(uint32_t currentTimeMs) {
                 (currentTimeMs - lastCalibrationSampleMs) >= 20) {
                 calibrationRssi[calibrationRssiCount] = rssi[rssiCount];
                 calibrationTimestamps[calibrationRssiCount] = currentTimeMs;
-                calibrationRssiCount++;
+                calibrationRssiCount = calibrationRssiCount + 1;
                 lastCalibrationSampleMs = currentTimeMs;
             }
             break;
@@ -802,21 +802,32 @@ void LapTimer::getLapTimesForSave(std::vector<uint32_t>& out) const {
     }
 }
 
-void LapTimer::startCalibrationWizard() {
+static void *allocCalibration(size_t bytes) {
+    void *memory = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return memory ? memory : malloc(bytes);
+}
+
+bool LapTimer::startCalibrationWizard() {
+    if (isRaceRunning()) return false;
+    if (!calibrationRssi) calibrationRssi = (uint8_t *)allocCalibration(LAPTIMER_CALIBRATION_HISTORY);
+    if (!calibrationTimestamps)
+        calibrationTimestamps = (uint32_t *)allocCalibration(LAPTIMER_CALIBRATION_HISTORY * sizeof(uint32_t));
+    if (!calibrationRssi || !calibrationTimestamps) return false;
     DEBUG("Calibration wizard started\n");
-    state = CALIBRATION_WIZARD;
     calibrationRssiCount = 0;
     lastCalibrationSampleMs = 0;  // Reset sample timing
-    memset(calibrationRssi, 0, sizeof(calibrationRssi));
-    memset(calibrationTimestamps, 0, sizeof(calibrationTimestamps));
+    state = CALIBRATION_WIZARD;   // last: the sampling loop records from here on
     buz->playCue(BUZZER_CUE_CALIB_START);
     led->on(300);
 #ifdef ESP32S3
     if (g_rgbLed) g_rgbLed->flashGreen();
 #endif
+    return true;
 }
 
 void LapTimer::stopCalibrationWizard() {
+    // A page can close its wizard late. That must not end a race.
+    if (state != CALIBRATION_WIZARD) return;
     DEBUG("Calibration wizard stopped, recorded %u samples\n", calibrationRssiCount);
     state = STOPPED;
     buz->playCue(BUZZER_CUE_CALIB_STOP);
