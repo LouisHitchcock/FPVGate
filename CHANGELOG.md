@@ -21,6 +21,13 @@
 - LED controllers (formerly webhooks) move to Connections, with **Find devices** to list devices on the gate's hotspot and mDNS devices such as WLED. Name each controller and test it with Flash; a status dot shows whether it answered.
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
+- The gate keeps its own copy of the selected track. Adding, deleting or reloading tracks could leave a race reading freed memory. Track files are written beside the old one and swapped in, so a power cut cannot lose a track.
+- RX5808: the gate checks that the module took a new channel and sends it again, up to twice. It used to notice the miss and carry on timing on the old channel.
+- Editing the laps of a saved single-pilot race no longer counts the Gate 1 time as a lap in the fastest, median and best 3.
+- Old single-pilot RSSI traces are read from the card in pieces. A 15-minute trace needed one 45 KB block of memory, and the gate restarted when there was none.
+- LED flashes for race start, laps and race stop work on every board with RGB LEDs, not only the DevKitC.
+- Choosing the C5 receiver without a restart now pauses it for settings saves, as at power-on.
+- The gate refuses out-of-range frequencies and lap limits, keeps Exit below Enter, and refuses Wi-Fi names and passwords over 32 characters instead of cutting them short.
 
 ### rc.2
 

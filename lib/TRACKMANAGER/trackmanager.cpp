@@ -2,11 +2,23 @@
 #include <algorithm>
 #include <time.h>
 #include "debug.h"
+#include "freertos/semphr.h"
+
+namespace {
+// The web server edits the list on core 0 while loop() reloads it when an SD
+// card mounts. Held across file access, so never take it from an SD callback.
+SemaphoreHandle_t trackMutex = nullptr;
+struct TrackLock {
+    TrackLock() { if (trackMutex) xSemaphoreTakeRecursive(trackMutex, portMAX_DELAY); }
+    ~TrackLock() { if (trackMutex) xSemaphoreGiveRecursive(trackMutex); }
+};
+}
 
 TrackManager::TrackManager() : storage(nullptr) {
 }
 
 bool TrackManager::init(Storage* storageBackend) {
+    if (!trackMutex) trackMutex = xSemaphoreCreateRecursiveMutex();
     storage = storageBackend;
     if (!storage) {
         DEBUG("TrackManager: Storage backend is null!\n");
@@ -30,10 +42,11 @@ String TrackManager::generateFilename(uint32_t trackId) {
     return String(TRACKS_DIR) + "/" + String(filename);
 }
 
-bool TrackManager::createTrack(const Track& track) {
-    String filepath = generateFilename(track.trackId);
-    
-    // Create JSON for single track
+// Writes a new file beside the old one and swaps them, so a power cut leaves
+// the track as it was before or after the edit.
+bool TrackManager::writeTrackFile(const Track& track) {
+    const String filepath = generateFilename(track.trackId);
+    const String temporary = filepath + ".tmp";
     JsonDocument doc;
     JsonObject trackObj = doc.to<JsonObject>();
     trackObj["trackId"] = track.trackId;
@@ -45,18 +58,25 @@ bool TrackManager::createTrack(const Track& track) {
     
     String json;
     serializeJson(doc, json);
-    
-    bool success = storage->writeFile(filepath, json);
-    if (success) {
+    if (storage->writeFile(temporary, json) && storage->replaceFileSafely(temporary, filepath)) {
         DEBUG("Saved track to %s (%d bytes)\n", filepath.c_str(), json.length());
-        
+        return true;
+    }
+    storage->deleteFile(temporary);
+    DEBUG("Failed to save track to %s\n", filepath.c_str());
+    return false;
+}
+
+bool TrackManager::createTrack(const Track& track) {
+    TrackLock lock;
+    if (!storage) return false;
+    bool success = writeTrackFile(track);
+    if (success) {
         // Add to in-memory list
         tracks.insert(tracks.begin(), track);
         if (tracks.size() > MAX_TRACKS) {
             tracks.resize(MAX_TRACKS);
         }
-    } else {
-        DEBUG("Failed to save track to %s\n", filepath.c_str());
     }
     
     return success;
@@ -67,7 +87,7 @@ bool TrackManager::loadTracks() {
         DEBUG("TrackManager: Storage backend is null!\n");
         return false;
     }
-    
+    TrackLock lock;
     tracks.clear();
     
     // List all JSON files in tracks directory
@@ -78,7 +98,13 @@ bool TrackManager::loadTracks() {
     }
     
     // Load each track file
-    for (const String& filename : files) {
+    for (String filename : files) {
+        // A power cut during an edit can leave only the backup behind.
+        if (filename.endsWith(".json.bak")) {
+            filename = filename.substring(0, filename.length() - 4);
+            if (std::find(files.begin(), files.end(), filename) != files.end()) continue;
+            if (!storage->recoverFile(String(TRACKS_DIR) + "/" + filename)) continue;
+        }
         if (!filename.endsWith(".json")) {
             continue;
         }
@@ -122,6 +148,8 @@ bool TrackManager::loadTracks() {
 }
 
 bool TrackManager::deleteTrack(uint32_t trackId) {
+    TrackLock lock;
+    if (!storage) return false;
     String filepath = generateFilename(trackId);
     
     // Delete track image if it exists
@@ -142,48 +170,33 @@ bool TrackManager::deleteTrack(uint32_t trackId) {
 }
 
 bool TrackManager::updateTrack(uint32_t trackId, const Track& updatedTrack) {
-    // Update in-memory track
-    Track* targetTrack = nullptr;
+    TrackLock lock;
+    if (!storage) return false;
     for (auto& track : tracks) {
-        if (track.trackId == trackId) {
-            track.name = updatedTrack.name;
-            track.tags = updatedTrack.tags;
-            track.distance = updatedTrack.distance;
-            track.notes = updatedTrack.notes;
-            // Don't update imagePath here, use saveTrackImage for that
-            targetTrack = &track;
-            break;
-        }
+        if (track.trackId != trackId) continue;
+        // imagePath is left alone here, use saveTrackImage for that
+        Track next = track;
+        next.name = updatedTrack.name;
+        next.tags = updatedTrack.tags;
+        next.distance = updatedTrack.distance;
+        next.notes = updatedTrack.notes;
+        // The list only changes once the file has, so both agree on a failure.
+        if (!writeTrackFile(next)) return false;
+        track = next;
+        return true;
     }
-    
-    if (!targetTrack) {
-        return false;
-    }
-    
-    // Write updated track to file
-    String filepath = generateFilename(trackId);
-    
-    JsonDocument doc;
-    JsonObject trackObj = doc.to<JsonObject>();
-    trackObj["trackId"] = targetTrack->trackId;
-    trackObj["name"] = targetTrack->name;
-    trackObj["tags"] = targetTrack->tags;
-    trackObj["distance"] = targetTrack->distance;
-    trackObj["notes"] = targetTrack->notes;
-    trackObj["imagePath"] = targetTrack->imagePath;
-    
-    String json;
-    serializeJson(doc, json);
-    
-    return storage->writeFile(filepath, json);
+    return false;
 }
 
 bool TrackManager::clearAll() {
+    TrackLock lock;
+    if (!storage) return false;
     // Delete all track files
     std::vector<String> files;
     if (storage->listDir(TRACKS_DIR, files)) {
         for (const String& filename : files) {
-            if (filename.endsWith(".json")) {
+            // Leftovers too: a backup would bring its track back.
+            if (filename.endsWith(".json") || filename.endsWith(".json.bak") || filename.endsWith(".json.tmp")) {
                 String filepath = String(TRACKS_DIR) + "/" + filename;
                 storage->deleteFile(filepath);
             }
@@ -204,6 +217,7 @@ bool TrackManager::clearAll() {
 }
 
 String TrackManager::toJsonString() {
+    TrackLock lock;
     JsonDocument doc;
     JsonArray tracksArray = doc["tracks"].to<JsonArray>();
     
@@ -222,13 +236,20 @@ String TrackManager::toJsonString() {
     return output;
 }
 
-Track* TrackManager::getTrackById(uint32_t trackId) {
-    for (auto& track : tracks) {
+bool TrackManager::getTrack(uint32_t trackId, Track& out) const {
+    TrackLock lock;
+    for (const auto& track : tracks) {
         if (track.trackId == trackId) {
-            return &track;
+            out = track;
+            return true;
         }
     }
-    return nullptr;
+    return false;
+}
+
+size_t TrackManager::getTrackCount() const {
+    TrackLock lock;
+    return tracks.size();
 }
 
 bool TrackManager::saveTrackImage(uint32_t trackId, const uint8_t* imageData, size_t imageSize) {
@@ -253,11 +274,11 @@ bool TrackManager::saveTrackImage(uint32_t trackId, const uint8_t* imageData, si
     
     bool success = storage->writeFile(imagePath, imageDataStr);
     if (success) {
-        // Update track's imagePath
-        Track* track = getTrackById(trackId);
-        if (track) {
-            track->imagePath = imagePath;
-            updateTrack(trackId, *track);
+        TrackLock lock;
+        for (auto& track : tracks) {
+            if (track.trackId != trackId) continue;
+            track.imagePath = imagePath;
+            return writeTrackFile(track);
         }
     }
     

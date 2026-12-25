@@ -17,6 +17,16 @@ struct HistoryLock {
         : acquired(!historyMutex || xSemaphoreTakeRecursive(historyMutex, wait) == pdTRUE) {}
     ~HistoryLock() { if (historyMutex && acquired) xSemaphoreGiveRecursive(historyMutex); }
 };
+
+// The first entry is the run from the start to Gate 1, not a lap.
+void setLapStats(RaceSession& race) {
+    std::vector<uint32_t> laps;
+    if (race.lapTimes.size() > 1) laps.assign(race.lapTimes.begin() + 1, race.lapTimes.end());
+    std::sort(laps.begin(), laps.end());
+    race.fastestLap = laps.empty() ? 0 : laps.front();
+    race.medianLap = laps.empty() ? 0 : (laps[(laps.size() - 1) / 2] + laps[laps.size() / 2]) / 2;
+    race.best3LapsTotal = laps.size() < 3 ? 0 : laps[0] + laps[1] + laps[2];
+}
 }
 
 RaceHistory::RaceHistory() : storage(nullptr), rssiRecorder(nullptr) {
@@ -570,12 +580,7 @@ bool RaceHistory::updatePilotLaps(uint32_t timestamp, const std::vector<std::vec
     updated.pilotName = updated.pilots[leader].name;
     updated.pilotCallsign = updated.pilots[leader].callsign;
     updated.frequency = updated.pilots[leader].frequency;
-    std::vector<uint32_t> valid;
-    if (updated.lapTimes.size() > 1) valid.assign(updated.lapTimes.begin() + 1, updated.lapTimes.end());
-    std::sort(valid.begin(), valid.end());
-    updated.fastestLap = valid.empty() ? 0 : valid.front();
-    updated.medianLap = valid.empty() ? 0 : (valid[(valid.size()-1)/2] + valid[valid.size()/2]) / 2;
-    updated.best3LapsTotal = valid.size() < 3 ? 0 : valid[0] + valid[1] + valid[2];
+    setLapStats(updated);
     return writeRaceFile(updated);
 }
 
@@ -595,25 +600,7 @@ bool RaceHistory::updateLaps(uint32_t timestamp, const std::vector<uint32_t>& ne
     if (entry == index.end() || !readRaceFile(*entry, updated, false)) return false;
     if (!updated.pilots.empty()) return false; // multi-pilot edits must name every pilot
     updated.lapTimes = newLapTimes;
-    updated.fastestLap = *std::min_element(newLapTimes.begin(), newLapTimes.end());
-
-    std::vector<uint32_t> sorted = newLapTimes;
-    std::sort(sorted.begin(), sorted.end());
-    size_t mid = sorted.size() / 2;
-    if (sorted.size() % 2 == 0) {
-        updated.medianLap = (sorted[mid - 1] + sorted[mid]) / 2;
-    } else {
-        updated.medianLap = sorted[mid];
-    }
-
-    if (newLapTimes.size() >= 3) {
-        updated.best3LapsTotal = sorted[0] + sorted[1] + sorted[2];
-    } else {
-        updated.best3LapsTotal = 0;
-        for (uint32_t lap : sorted) {
-            updated.best3LapsTotal += lap;
-        }
-    }
+    setLapStats(updated);
 
     if (!writeRaceFile(updated)) return false;
     DEBUG("Updated laps for race %u\n", timestamp);
