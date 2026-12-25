@@ -1239,6 +1239,7 @@
     "voltage_placeholder": "--V (--V/cell)"
   },
   "messages": {
+    "history_change_failed": "Race history could not be changed on the gate ({msg}).",
     "confirm_clear_history": "Are you sure you want to clear all race history? This cannot be undone.",
     "config_imported": "Configuration imported successfully! Page will reload.",
     "calib_peaks_marked": "All peaks marked! Click \"Calculate Thresholds\"",

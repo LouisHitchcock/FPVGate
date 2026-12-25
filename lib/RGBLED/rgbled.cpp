@@ -67,8 +67,8 @@ void RgbLed::handleRgbLed(uint32_t currentTimeMs) {
         DEBUG("RGB LED: Re-enabled after delay\n");
     }
     
-    // If temporarily disabled, keep LEDs off
-    if (temporarilyDisabled) {
+    // The start and stop flashes play first, then the LEDs stay off.
+    if (temporarilyDisabled && !isFlashing) {
         return;
     }
     
@@ -103,6 +103,8 @@ void RgbLed::handleRgbLed(uint32_t currentTimeMs) {
         }
     }
     
+    if (temporarilyDisabled) return;
+
     // Update animations
     updateAnimation(currentTimeMs);
 }
@@ -382,8 +384,10 @@ void RgbLed::updateAnimation(uint32_t currentTimeMs) {
             // Smooth pulsing effect - speed controlled by effectSpeed
             uint8_t pulseSpeed = constrain(effectSpeed, 1, 10);
             if (pulseDirection) {
-                pulseValue += pulseSpeed;
-                if (pulseValue >= 255) {
+                // pulseValue is 8 bits, so test for the top before adding
+                if (pulseValue < 255 - pulseSpeed) {
+                    pulseValue += pulseSpeed;
+                } else {
                     pulseValue = 255;
                     pulseDirection = false;
                 }
@@ -677,7 +681,7 @@ void RgbLed::updateBreathing() {
     
     if (breathDir) {
         breath += 2;
-        if (breath >= 255) breathDir = false;
+        if (breath >= 254) breathDir = false;  // 8 bits: even steps never reach 255
     } else {
         breath -= 2;
         if (breath == 0) breathDir = true;

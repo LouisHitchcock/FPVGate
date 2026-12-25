@@ -21,6 +21,12 @@
 - LED controllers (formerly webhooks) move to Connections, with **Find devices** to list devices on the gate's hotspot and mDNS devices such as WLED. Name each controller and test it with Flash; a status dot shows whether it answered.
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
+- LEDs: the race stop flashes red three times and the race start flash ends after 0.3 s. Both used to freeze for 3 seconds. Breathing and pulse fade down as well as up.
+- A voice clip that stalls no longer silences every later announcement.
+- Deleting or clearing race history, and importing a configuration, report a failure instead of passing silently.
+- Pilot import: a pilot with Enter but no Exit gets Exit 4 below Enter instead of 0.
+- Self-test checks the C5 pilots' settings when the C5 is selected and counts the stored tracks.
+- The live single-pilot RSSI reading is the newest sample instead of the oldest of 100.
 
 ### rc.2
 

@@ -7435,6 +7435,13 @@ function importRaces(input) {
   reader.readAsText(file);
 }
 
+// The gate reports some failures as 200 with status ERROR.
+async function gateResult(response) {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.status === "ERROR") throw new Error(data.message || data.error || `HTTP ${response.status}`);
+  return data;
+}
+
 function deleteRace(timestamp) {
   if (!confirm(i18n.t("history.delete_confirm"))) return;
 
@@ -7448,15 +7455,17 @@ function deleteRace(timestamp) {
     },
     body: formData,
   })
-    .then((response) => response.json())
-    .then((data) => {
-      console.log("Race deleted:", data);
-      loadRaceHistory();
+    .then(gateResult)
+    .then(() => {
       if (currentDetailRace && currentDetailRace.timestamp === timestamp) {
         closeRaceDetails();
       }
     })
-    .catch((error) => console.error("Error deleting race:", error));
+    .catch((error) => {
+      console.error("Error deleting race:", error);
+      alert(i18n.t("messages.history_change_failed", { msg: error.message }));
+    })
+    .finally(() => loadRaceHistory());
 }
 
 // ---- Visual Marshal (RH-style RSSI history) ----
@@ -9835,13 +9844,13 @@ function clearAllRaces() {
       "Content-Type": "application/json",
     },
   })
-    .then((response) => response.json())
-    .then((data) => {
-      console.log("All races cleared:", data);
-      loadRaceHistory();
-      closeRaceDetails();
+    .then(gateResult)
+    .then(() => closeRaceDetails())
+    .catch((error) => {
+      console.error("Error clearing races:", error);
+      alert(i18n.t("messages.history_change_failed", { msg: error.message }));
     })
-    .catch((error) => console.error("Error clearing races:", error));
+    .finally(() => loadRaceHistory());
 }
 
 // OSD Overlay Functions
@@ -10036,8 +10045,7 @@ function importConfig(input) {
         body: JSON.stringify(backendPayload),
       })
         .then((response) => {
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          return response.json();
+          return gateResult(response);
         })
         .then((data) => {
           console.log("Config imported:", data);

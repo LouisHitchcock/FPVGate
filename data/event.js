@@ -2118,6 +2118,9 @@ const RaceEvent = (() => {
       return;
     }
     let added = 0, updated = 0;
+    // Without a usable Exit, take the usual 4 below Enter. 0 would mean the
+    // pilot never leaves the gate.
+    const exitFor = x => x.exit > 0 && x.exit < x.enter ? x.exit : Math.max(1, x.enter - 4);
     for (const x of incoming) {
       const name = String(x.name || "").trim().slice(0, 20);
       if (!name) continue;
@@ -2127,12 +2130,12 @@ const RaceEvent = (() => {
         if (x.phonetic) p.phonetic = String(x.phonetic).trim().slice(0, 20);
         if (color) p.color = color;
         if (x.freq) p.freq = x.freq;
-        if (x.enter > 0) { p.enter = x.enter; p.exit = x.exit; }
+        if (x.enter > 0) { p.enter = x.enter; p.exit = exitFor(x); }
         updated++;
       } else {
         event.pilots.push({ id: event.nextId++, name, phonetic: String(x.phonetic || "").trim().slice(0, 20),
                           color: color || COLORS[event.pilots.length % COLORS.length], freq: x.freq || 0,
-                          enter: x.enter > 0 ? x.enter : 0, exit: x.enter > 0 ? x.exit : 0 });
+                          enter: x.enter > 0 ? x.enter : 0, exit: x.enter > 0 ? exitFor(x) : 0 });
         added++;
       }
     }
