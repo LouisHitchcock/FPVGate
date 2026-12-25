@@ -10,6 +10,7 @@
 #include "transport.h"
 #include "trackmanager.h"
 #include "webhook.h"
+#include "gatesync.h"
 #include "c5link.h"
 #include "c5multipilot.h"
 #include "c5racecontrol.h"
@@ -114,6 +115,7 @@ class Webserver : public TransportInterface {
     RX5808 *rx;
     TrackManager *trackManager;
     WebhookManager *webhooks;
+    GateSync gateSync_;
     TransportManager *transportMgr;
     C5Link *c5Link = nullptr;
     C5MultiPilot *c5MultiPilot = nullptr;

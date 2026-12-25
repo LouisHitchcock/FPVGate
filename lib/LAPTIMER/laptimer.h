@@ -66,7 +66,10 @@ class LapTimer {
     uint32_t getCalibrationTimestamp(uint16_t index);
     
     // Track/distance methods
-    void setTrack(Track* track);
+    // Keeps its own copy: the manager's list moves when tracks are added or deleted.
+    void setTrack(const Track* track);
+    // The selected track was edited. Distances so far are kept.
+    void refreshTrack(const Track& track);
     float getTotalDistance();
     float getDistanceRemaining();
     Track* getSelectedTrack();
@@ -139,7 +142,8 @@ class LapTimer {
     uint32_t lastCalibrationSampleMs;  // Track when last sample was taken
     
     // Track/distance tracking
-    Track* selectedTrack;
+    Track* selectedTrack;             // trackCopy, or nullptr for none
+    Track* trackCopy = nullptr;
     float totalDistanceTravelled;
     float distanceRemaining;
 

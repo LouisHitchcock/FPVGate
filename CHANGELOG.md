@@ -22,6 +22,13 @@
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
 
+### Unreleased
+
+- Linked gates (built-in receiver): messages between gates are sent in the background. A gate that is off or unreachable no longer pauses lap detection on the others, or delays Start and Stop on the main gate.
+- Firmware updates are refused during a race. An upload that lost its connection no longer corrupts the next one.
+- Tracks: adding, editing or deleting a track can no longer leave the timer using the wrong one. Track changes are refused during a race.
+- Remove a bench-only option on `/api/c5/update` that could disconnect the C5 receiver.
+
 ### rc.2
 
 - Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.

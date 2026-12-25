@@ -844,8 +844,12 @@ uint32_t LapTimer::getCalibrationTimestamp(uint16_t index) {
     return 0;
 }
 
-void LapTimer::setTrack(Track* track) {
-    selectedTrack = track;
+void LapTimer::setTrack(const Track* track) {
+    if (track) {
+        if (trackCopy) *trackCopy = *track;
+        else trackCopy = new Track(*track);
+    }
+    selectedTrack = track ? trackCopy : nullptr;
     totalDistanceTravelled = 0.0f;
     distanceRemaining = 0.0f;
     if (track) {
@@ -853,6 +857,10 @@ void LapTimer::setTrack(Track* track) {
     } else {
         DEBUG("Track deselected\n");
     }
+}
+
+void LapTimer::refreshTrack(const Track& track) {
+    if (selectedTrack && selectedTrack->trackId == track.trackId) *selectedTrack = track;
 }
 
 uint32_t LapTimer::getLastCrossingRaceTimeMs() {

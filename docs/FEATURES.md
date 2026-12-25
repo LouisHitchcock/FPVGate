@@ -78,7 +78,11 @@ for conventional RSSI; C5 has its own multi-trace debug window.
 | RotorHazard | Plugin controls node tuning and consumes timestamped passes; RH applies its race rules |
 
 C5 is exclusively Multi even with one racer; it cannot be daisy-chained as a
-Master/Slave. Conventional sync supports up to five configured peers.
+Master/Slave. Conventional sync supports up to five configured peers. Messages
+between gates are queued and sent by a separate task (`lib/GATESYNC`), so an
+unreachable gate never holds up timing: the local race starts or stops first,
+gates that did not answer last time are tried last, and a lap over 10 seconds
+late is dropped. Failed messages are not retried.
 C5 limits are frozen at start. Zero max laps/heat means unlimited within the
 64-crossing-per-pilot storage cap; more than 63 requested real laps is rejected.
 Save failure keeps the session in RAM, blocks Start/Clear and permits Stop

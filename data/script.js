@@ -11869,7 +11869,7 @@ function saveTrack() {
         closeTrackModal();
         loadTracks();
       } else {
-        alert(i18n.t("messages.track_save_error"));
+        alert(data.message || i18n.t("messages.track_save_error"));
       }
     })
     .catch((error) => {
@@ -11895,7 +11895,7 @@ function deleteTrack(trackId) {
       if (data.status === "OK") {
         loadTracks();
       } else {
-        alert(i18n.t("messages.track_delete_error"));
+        alert(data.message || i18n.t("messages.track_delete_error"));
       }
     })
     .catch((error) => {
@@ -11907,6 +11907,7 @@ function deleteTrack(trackId) {
 function selectTrack() {
   const selectEl = document.getElementById("selectedTrack");
   const trackId = parseInt(selectEl.value);
+  const previous = [trackLapLength, currentTrackId, currentTrackName];
 
   // Update local track length when track is selected
   if (trackId === 0) {
@@ -11945,6 +11946,11 @@ function selectTrack() {
             selectedTrackId: trackId,
           }),
         });
+      } else {
+        // Refused, for example during a race: show the track still in use.
+        [trackLapLength, currentTrackId, currentTrackName] = previous;
+        selectEl.value = String(currentTrackId || 0);
+        alert(data.message || i18n.t("messages.track_save_error"));
       }
     })
     .catch((error) => console.error("Error selecting track:", error));

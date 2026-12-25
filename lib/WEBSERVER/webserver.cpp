@@ -43,7 +43,6 @@
 #include <mbedtls/sha256.h>
 #include <esp_wifi.h>
 #include "gate_wifi.h"
-#include <HTTPClient.h>
 #include <memory>
 #include <array>
 #include <vector>
@@ -310,6 +309,11 @@ static void sampleHeap(void *) {
     }
 }
 
+// The last sign of life from a firmware or filesystem upload. After this long
+// without one, a new update may take over.
+static volatile uint32_t otaActivityMs = 0;
+static constexpr uint32_t OTA_ABANDONED_MS = 15000;
+
 // Requests refused because the heap was nearly gone (/api/system/info).
 static volatile uint32_t busyRefusals = 0;
 
@@ -366,6 +370,7 @@ void Webserver::init(Config *config, LapTimer *lapTimer, BatteryMonitor *batMoni
     
     // Hostname is always fpvgate.local
     strcpy(wifi_hostname, "fpvgate");
+    gateSync_.begin(conf, wifi_hostname);
     DEBUG("Hostname: %s.local\n", wifi_hostname);
     rx = rx5808;
     trackManager = trackMgr;
@@ -463,91 +468,9 @@ void Webserver::sendSlaveLapEvent(uint32_t lapTimeMs, const char* pilotName, con
     events.send(output.c_str(), "slaveLap");
 }
 
-// Send lap data to master (for slave mode)
+// Both only queue: the sender task does the network work (see gatesync.h).
 void Webserver::sendLapToMaster(uint32_t lapTimeMs) {
-    DEBUG("[Slave] sendLapToMaster called, lapTime=%u, syncMode=%d\n", lapTimeMs, conf->getRaceSyncMode());
-    
-    // Only send if in slave mode and master hostname is configured
-    if (conf->getRaceSyncMode() != RACE_SYNC_SLAVE) {
-        DEBUG("[Slave] Not in slave mode (mode=%d), skipping\n", conf->getRaceSyncMode());
-        return;
-    }
-    
-    const char* masterHostname = conf->getMasterHostname();
-    if (masterHostname[0] == '\0') {
-        DEBUG("[Slave] No master hostname configured, not sending lap\n");
-        return;
-    }
-    
-    char url[96];
-    snprintf(url, sizeof(url), "http://%s/timer/remoteLap", masterHostname);
-    
-    DEBUG("[Slave] Sending lap to master: %s (time=%u ms)\n", url, lapTimeMs);
-    
-    HTTPClient http;
-    http.setConnectTimeout(500);
-    http.setTimeout(1000);
-    
-    if (http.begin(url)) {
-        http.addHeader("Content-Type", "application/json");
-        
-        // Build JSON payload with pilot info
-        JsonDocument doc(&webJsonAllocator);
-        doc["lapTimeMs"] = lapTimeMs;
-        doc["pilotName"] = conf->getPilotCallsign();
-        doc["pilotPhonetic"] = conf->getPilotPhonetic();
-        doc["pilotColor"] = conf->getPilotColor();
-        doc["slaveHostname"] = String(wifi_hostname) + ".local";
-        
-        String payload;
-        serializeJson(doc, payload);
-        
-        int httpCode = http.POST(payload);
-        if (httpCode <= 0) {
-            DEBUG("[Slave] FAILED to send lap: %s\n", http.errorToString(httpCode).c_str());
-        } else {
-            DEBUG("[Slave] Lap sent OK (HTTP %d)\n", httpCode);
-        }
-        http.end();
-    } else {
-        DEBUG("[Slave] http.begin() FAILED\n");
-    }
-}
-
-// Send sync command to all configured slave timers
-static void sendSyncCommand(Config* config, const char* endpoint) {
-    if (config->getRaceSyncMode() != 1) return;  // Only master sends
-    
-    uint8_t timerCount = config->getSyncedTimerCount();
-    if (timerCount == 0) return;
-    
-    DEBUG("[Sync] Sending %s to %d slave(s)\n", endpoint, timerCount);
-    
-    for (uint8_t i = 0; i < timerCount; i++) {
-        const char* hostname = config->getSyncedTimer(i);
-        if (hostname[0] == '\0') continue;
-        
-        char url[64];
-        snprintf(url, sizeof(url), "http://%s%s", hostname, endpoint);
-        
-        DEBUG("[Sync] -> %s\n", url);
-        
-        HTTPClient http;
-        http.setConnectTimeout(500);
-        http.setTimeout(1000);
-        
-        if (http.begin(url)) {
-            int httpCode = http.POST("");
-            if (httpCode <= 0) {
-                DEBUG("[Sync] FAILED: %s\n", http.errorToString(httpCode).c_str());
-            } else {
-                DEBUG("[Sync] OK (HTTP %d)\n", httpCode);
-            }
-            http.end();
-        } else {
-            DEBUG("[Sync] http.begin() FAILED\n");
-        }
-    }
+    gateSync_.lap(lapTimeMs);
 }
 
 // Public triggers - called from main loop (core 1)
@@ -569,8 +492,8 @@ void Webserver::triggerStart() {
         c5RaceControl->completeCountdownStart();
         return;
     }
-    sendSyncCommand(conf, "/timer/start");
     timer->start();
+    gateSync_.command(GateSync::Command::Start);
     pendingRaceState = "started";
 }
 
@@ -579,8 +502,8 @@ void Webserver::triggerStop() {
         c5RaceControl->requestStop();
         return;
     }
-    sendSyncCommand(conf, "/timer/stop");
     timer->stop();
+    gateSync_.command(GateSync::Command::Stop);
     pendingRaceState = "stopped";
 }
 
@@ -589,7 +512,7 @@ void Webserver::triggerClearLaps() {
         c5RaceControl->requestClear();
         return;
     }
-    sendSyncCommand(conf, "/timer/clearLaps");
+    gateSync_.command(GateSync::Command::Clear);
     pendingRaceState = "cleared";
 }
 
@@ -1687,10 +1610,8 @@ EEPROM:\n";
             }
             return;
         }
-        // Send sync to slaves first (if master)
-        sendSyncCommand(conf, "/timer/start");
-        // Start local timer
         timer->start();
+        gateSync_.command(GateSync::Command::Start);
         if (transportMgr) {
             transportMgr->broadcastRaceStateEvent("started");
         }
@@ -1713,10 +1634,8 @@ EEPROM:\n";
                 : "{\"status\":\"OK\",\"gateManaged\":true}");
             return;
         }
-        // Send sync to slaves first (if master)
-        sendSyncCommand(conf, "/timer/stop");
-        // Stop local timer
         timer->stop();
+        gateSync_.command(GateSync::Command::Stop);
         if (transportMgr) {
             transportMgr->broadcastRaceStateEvent("stopped");
         }
@@ -1747,8 +1666,7 @@ EEPROM:\n";
             return;
         }
         elrsBackpack.clearSolo();
-        // Send sync to slaves first (if master)
-        sendSyncCommand(conf, "/timer/clearLaps");
+        gateSync_.command(GateSync::Command::Clear);
         // Broadcast clearLaps event to all connected clients (including OSD)
         if (transportMgr) {
             transportMgr->broadcastRaceStateEvent("cleared");
@@ -2433,19 +2351,6 @@ EEPROM:\n";
     server.on("/api/c5/update", HTTP_GET, [this](AsyncWebServerRequest *request) {
         static const char *const states[] = {"idle", "starting", "sending", "finishing", "restarting", "done", "failed"};
         JsonDocument doc(&webJsonAllocator);
-        // Bench: ?releaseRx=1 drops any pad hold and the RTC pull-down on the
-        // C5 RX pin, ?releaseRx=2 also detaches it from the UART (pure input).
-        if (request->hasParam("releaseRx")) {
-            const int how = request->getParam("releaseRx")->value().toInt();
-            gpio_hold_dis((gpio_num_t)C5_UART_RX_PIN);
-            rtc_gpio_hold_dis((gpio_num_t)C5_UART_RX_PIN);
-            rtc_gpio_pulldown_dis((gpio_num_t)C5_UART_RX_PIN);
-            if (how >= 2) {
-                gpio_reset_pin((gpio_num_t)C5_UART_RX_PIN);
-                gpio_set_direction((gpio_num_t)C5_UART_RX_PIN, GPIO_MODE_INPUT);
-            }
-            doc["releasedRx"] = how;
-        }
         if (c5Link) {
             JsonObject link = doc["link"].to<JsonObject>();
             link["commandsSent"] = c5Link->commandsSent();
@@ -4223,6 +4128,10 @@ EEPROM:\n";
     });
 
     AsyncCallbackJsonWebHandler *trackCreateHandler = new AsyncCallbackJsonWebHandler("/tracks/create", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"status\": \"ERROR\", \"message\": \"Stop the race before changing tracks\"}");
+            return;
+        }
         JsonObject jsonObj = json.as<JsonObject>();
         
         Track track;
@@ -4239,6 +4148,10 @@ EEPROM:\n";
     });
 
     AsyncCallbackJsonWebHandler *trackUpdateHandler = new AsyncCallbackJsonWebHandler("/tracks/update", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"status\": \"ERROR\", \"message\": \"Stop the race before changing tracks\"}");
+            return;
+        }
         JsonObject jsonObj = json.as<JsonObject>();
         
         if (!!jsonObj["trackId"].isNull()) {
@@ -4255,11 +4168,16 @@ EEPROM:\n";
         updatedTrack.notes = jsonObj["notes"] | "";
         
         bool success = trackManager->updateTrack(trackId, updatedTrack);
+        if (const Track* saved = trackManager->getTrackById(trackId)) timer->refreshTrack(*saved);
         request->send(200, "application/json", success ? "{\"status\": \"OK\"}" : "{\"status\": \"ERROR\"}");
         led->on(200);
     });
 
     server.on("/tracks/delete", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"status\": \"ERROR\", \"message\": \"Stop the race before changing tracks\"}");
+            return;
+        }
         if (request->hasParam("trackId", true)) {
             uint32_t trackId = request->getParam("trackId", true)->value().toInt();
             bool success = trackManager->deleteTrack(trackId);
@@ -4278,6 +4196,10 @@ EEPROM:\n";
     });
 
     server.on("/tracks/select", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"status\": \"ERROR\", \"message\": \"Stop the race before changing tracks\"}");
+            return;
+        }
         if (request->hasParam("trackId", true)) {
             uint32_t trackId = request->getParam("trackId", true)->value().toInt();
             
@@ -4303,6 +4225,10 @@ EEPROM:\n";
     });
 
     server.on("/tracks/clear", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (networkLocked()) {
+            request->send(409, "application/json", "{\"status\": \"ERROR\", \"message\": \"Stop the race before changing tracks\"}");
+            return;
+        }
         bool success = trackManager->clearAll();
         
         // Clear selected track if any
@@ -5300,11 +5226,32 @@ EEPROM:\n";
     // between the filesystem and the firmware, leaving it briefly running new
     // firmware against the old filesystem. A full update is two uploads, so the
     // UI decides when it is finished and calls /api/system/reboot itself.
-    server.on("/ota/start", HTTP_GET, [](AsyncWebServerRequest *request) {
-        request->send(409, "text/plain", "Wait for SD card setup to finish");
-    }).setFilter([this](AsyncWebServerRequest *request) {
-        return sdSetup_.active() && request->url() == "/ota/start";
+    const auto otaBlocked = [this]() -> const char* {
+        if (sdSetup_.active()) return "Wait for SD card setup to finish";
+        // Flash writes stall timing, and a filesystem update replaces the page
+        // that stops the race.
+        if (networkLocked()) return "Stop the race before updating";
+        if (Update.isRunning() && millis() - otaActivityMs < OTA_ABANDONED_MS) return "Another update is in progress";
+        return nullptr;
+    };
+    server.on("/ota/start", HTTP_GET, [otaBlocked](AsyncWebServerRequest *request) {
+        const char* reason = otaBlocked();
+        request->send(409, "text/plain", reason ? reason : "Try again");
+    }).setFilter([otaBlocked](AsyncWebServerRequest *request) {
+        return request->url() == "/ota/start" && otaBlocked();
     });
+    server.on("/ota/upload", HTTP_POST, [](AsyncWebServerRequest *request) {
+        request->send(409, "text/plain", "Stop the race before updating");
+    }).setFilter([this](AsyncWebServerRequest *request) {
+        return request->url() == "/ota/upload" && networkLocked();
+    });
+    // An upload that lost its connection leaves the updater open, and the next
+    // one would be added to the end of it. Runs just before every new start.
+    ElegantOTA.onStart([]() {
+        if (Update.isRunning()) Update.abort();
+        otaActivityMs = millis();
+    });
+    ElegantOTA.onProgress([](size_t, size_t) { otaActivityMs = millis(); });
     ElegantOTA.setAutoReboot(false);
     ElegantOTA.begin(&server);
 
