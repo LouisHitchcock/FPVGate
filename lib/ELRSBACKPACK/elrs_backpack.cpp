@@ -5,6 +5,7 @@
 #include "c5multipilot.h"
 #include "c5racecontrol.h"
 #include "debug.h"
+#include "history_snapshot.h"
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
@@ -16,6 +17,8 @@
 #include <esp_system.h>
 #include <stdlib.h>
 #include <string.h>
+#include <memory>
+#include <new>
 
 ElrsBackpack elrsBackpack;
 
@@ -73,8 +76,18 @@ bool crashed() {
 
 bool due(uint32_t now, uint32_t deadline) { return int32_t(now - deadline) >= 0; }
 
-void seconds(uint64_t ms, char* out, size_t size) {
-    snprintf(out, size, "%llu.%02u", (unsigned long long)(ms / 1000), unsigned(ms % 1000 / 10));
+// ELRS derives the UID from the build flag text, not the bare phrase.
+bool phraseUid(const String& phrase, uint8_t* uid) {
+    if (!phrase.length() || phrase.length() > 63) return false;
+    MD5Builder md5;
+    md5.begin();
+    md5.add("-DMY_BINDING_PHRASE=\"" + phrase + "\"");
+    md5.calculate();
+    uint8_t digest[16];
+    md5.getBytes(digest);
+    memcpy(uid, digest, 6);
+    uid[0] &= ~1;  // a station MAC cannot be multicast
+    return true;
 }
 
 bool flag(AsyncWebServerRequest* req, const char* key, uint8_t& value) {
@@ -122,6 +135,12 @@ void ElrsBackpack::begin(Config* config, LapTimer* timer, C5Link* link, C5MultiP
                 stored.hasUid <= 1 && stored.osd <= 1 && stored.osdIdle <= 1 && stored.osdClearOnStop <= 1 &&
                 stored.osdPilot < 8 && ElrsOsdCore::position(stored.osdRow, stored.osdCol, stored.osdLayout))
                 settings_ = stored;
+        }
+        ElrsPilotOsd::Table pilots;
+        const size_t size = prefs.getBytesLength("pilots");
+        if (size && size <= sizeof(pilots) && prefs.getBytes("pilots", &pilots, size) == size && pilots.valid(size)) {
+            pilots_ = pilots;
+            pilotsOn_.store(pilots.enabled);
         }
         prefs.end();
     }
@@ -255,6 +274,7 @@ void ElrsBackpack::stopLocked() {
     failed.store(false);
     count_ = cursor_ = attempts_ = misses_ = 0;
     sending_ = sendHeld_ = false;
+    pilotSends_.reset();
 }
 
 void ElrsBackpack::stop() {
@@ -361,68 +381,82 @@ void ElrsBackpack::frame(bool test) {
     stats = stats_;
     portEXIT_CRITICAL(&statsMux_);
     count_ = cursor_ = 0;
-    sub(2);  // clear
+    ElrsOsdCore::Screen screen;
     if (test) {
-        line(0, "FPVGATE OSD TEST");
-        line(1, "CHECK GOGGLE DISPLAY");
+        screen.add(0, "FPVGATE OSD TEST");
+        screen.add(1, "CHECK GOGGLE DISPLAY");
     } else {
-        uint8_t offset = 0;
-        char text[40], last[16] = "--", best[16] = "--";
-        if (!osdRunning_ && settings_.osdIdle) {
-            line(0, !osdOnline_ ? "FPVGATE NO RX" : !osdPilotOk_ ? "NO RACE PILOT" : "FPVGATE READY");
-            snprintf(text, sizeof(text), "RSSI %u/%u%s", osdRssi_, osdEnter_, osdEnter_ && osdRssi_ >= osdEnter_ ? " *" : "");
-            line(1, osdOnline_ && osdPilotOk_ ? text : "--");
-            offset = settings_.osdLayout ? 3 : 2;
-        }
-        if (osdRunning_ && !osdPilotOk_) {
-            line(offset, "NO RACE PILOT");
-        } else if (osdRunning_ || (stats.crossings && !settings_.osdClearOnStop)) {
-            if (stats.crossings) seconds(stats.last, last, sizeof(last));
-            if (stats.best3) seconds(stats.best3, best, sizeof(best));
-            if (settings_.osdLayout) {
-                line(offset, stats.crossings == 1 ? "GATE 1" : "LAST LAP");
-                line(offset + 1, last);
-                line(offset + 2, "BEST 3");
-                line(offset + 3, best);
-            } else {
-                if (stats.crossings == 1) snprintf(text, sizeof(text), "GATE 1  %s", last);
-                else snprintf(text, sizeof(text), "LAP %lu  %s", (unsigned long)stats.laps(), last);
-                line(offset, text);
-                snprintf(text, sizeof(text), "BEST 3  %s", best);
-                line(offset + 1, text);
-            }
-        }
+        ElrsOsdCore::View view;
+        view.running = osdRunning_;
+        view.online = osdOnline_;
+        view.pilotOk = osdPilotOk_;
+        view.rssi = osdRssi_;
+        view.enter = osdEnter_;
+        view.stats = stats;
+        screen = ElrsOsdCore::compose(view, osdLayout());
     }
+    sub(2);  // clear
+    for (uint8_t i = 0; i < screen.count; ++i) line(screen.lines[i].offset, screen.lines[i].text);
     sub(4);  // display
+}
+
+ElrsOsdCore::Layout ElrsBackpack::osdLayout() const {
+    ElrsOsdCore::Layout layout;
+    layout.column = settings_.osdLayout;
+    layout.idle = settings_.osdIdle;
+    layout.clearOnStop = settings_.osdClearOnStop;
+    return layout;
+}
+
+ElrsOsdCore::Stats ElrsBackpack::c5Stats(uint8_t slot) {
+    ElrsOsdCore::Stats stats;
+    if (!(detector_->racerMask() >> slot & 1)) return stats;
+    uint32_t laps[C5MultiPilot::MAX_RACE_LAPS];
+    const uint8_t n = detector_->copyLaps(slot, laps, C5MultiPilot::MAX_RACE_LAPS);
+    for (uint8_t i = 0; i < n; ++i) stats.add(laps[i]);
+    if (n == C5MultiPilot::MAX_RACE_LAPS && detector_->practiceMode()) {
+        // Practice keeps only the latest laps, but counts them all.
+        stats.crossings = detector_->totalLaps(slot);
+        stats.best3 = detector_->best3ConsecMs(slot);
+    }
+    return stats;
 }
 
 void ElrsBackpack::serviceOsd(uint32_t now) {
     // Disabled by default means no C5 snapshot or formatting work.
     if (!networkMutex_ || !config_ || !timer_ || !enabled() || !due(now, nextSample_)) return;
     nextSample_ = now + 10;
-    if (!settings_.osd) {
+    const bool c5 = config_->getReceiverRadio() == 2 && detector_ && race_;
+    const bool multi = c5 && pilotsOn_.load();
+    const auto raceStatus = c5 && (multi || settings_.osd) ? race_->status() : C5RaceControl::Status{};
+    if (multi || pilotsShown_ || !settings_.osd) {
         // The radio switch needs the link kept up as well.
         if (xSemaphoreTake(networkMutex_, 0) != pdTRUE) return;
         if (apUp_) recoverLocked(now);
+        if (ready_ && multi) {
+            pilotsShown_ = true;
+            samplePilots(raceStatus, now);
+            sendPilots(raceStatus, now);
+        } else if (ready_ && pilotsShown_) {
+            // Just turned off: blank the goggles before letting go of them.
+            const uint8_t* const none[ElrsPilotOsd::SLOTS] = {};
+            pilotSends_.bind(none, now);
+            sendPilots(raceStatus, now);
+            pilotsShown_ = pilotSends_.clearing();
+        } else pilotsShown_ = false;
         xSemaphoreGive(networkMutex_);
         return;
     }
     // Never block the detector. C5 snapshots recover laps even if the SSE
     // queue filled, and include manual laps.
-    const bool c5 = config_->getReceiverRadio() == 2 && detector_ && race_;
-    const auto raceStatus = c5 ? race_->status() : C5RaceControl::Status{};
     const bool running = c5 ? raceStatus.running : timer_->isRaceRunning();
     const uint32_t generation = c5 ? raceStatus.timestamp : timer_->getRaceStartMs();
     const uint8_t pilot = settings_.osdPilot;
-    ElrsOsdCore::Stats c5Stats;
-    if (c5 && generation && (detector_->racerMask() & (1u << pilot))) {
-        uint32_t laps[C5MultiPilot::MAX_RACE_LAPS];
-        const uint8_t n = detector_->copyLaps(pilot, laps, C5MultiPilot::MAX_RACE_LAPS);
-        for (uint8_t i = 0; i < n; ++i) c5Stats.add(laps[i]);
-    }
+    ElrsOsdCore::Stats raceStats;
+    if (c5 && generation) raceStats = c5Stats(pilot);
     portENTER_CRITICAL(&statsMux_);
     if (c5) {
-        stats_ = c5Stats;
+        stats_ = raceStats;
         generation_ = generation;
     } else if (timer_->isRaceRunning() && generation_ != timer_->getRaceStartMs()) {
         // Inside the lock onSoloLap uses, so an earlier poll cannot erase a
@@ -494,9 +528,195 @@ void ElrsBackpack::serviceOsd(uint32_t now) {
     xSemaphoreGive(networkMutex_);
 }
 
+// ---- Multi-pilot goggle OSD ----------------------------------------------
+
+// The pilot a slot belongs to now: as started while a race is on, otherwise as
+// set up for the next one.
+void ElrsBackpack::slotName(const C5RaceControl::Status& status, uint8_t slot, char* name) {
+    using ElrsPilotOsd::NAME_SIZE;
+    name[0] = 0;
+    // A countdown or queued start is busy too, but has no timestamp or roster yet.
+    if (status.running || (status.busy && status.timestamp)) {
+        snprintf(name, NAME_SIZE, "%s", status.roster[slot].name);
+    } else if (config_->getC5Frequency(slot) && (config_->getC5RaceMask() >> slot & 1)) {
+        const char* set = config_->getC5PilotName(slot);
+        if (set[0]) snprintf(name, NAME_SIZE, "%s", set);
+        else snprintf(name, NAME_SIZE, "Pilot %u", slot + 1u);
+    }
+}
+
+// Every 10 ms with networkMutex_ held; reads one slot's laps per call.
+void ElrsBackpack::samplePilots(const C5RaceControl::Status& status, uint32_t now) {
+    using namespace ElrsPilotOsd;
+    const uint8_t slot = pilotSample_;
+    pilotSample_ = (slot + 1) % SLOTS;
+    if (!slot) {
+        // Names, goggles and lap ownership change together, so a heat change
+        // can never pair one pilot's goggles with another's laps.
+        char name[NAME_SIZE];
+        const uint8_t* uids[SLOTS];
+        pilotOwnLaps_ = 0;
+        for (uint8_t i = 0; i < SLOTS; ++i) {
+            slotName(status, i, name);
+            const Pilot* pilot = name[0] ? pilots_.find(name) : nullptr;
+            uids[i] = pilot ? pilot->uid : nullptr;
+            // After a race the laps stay up only for the pilot who flew them.
+            if (name[0] && sameName(name, status.roster[i].name)) pilotOwnLaps_ |= 1u << i;
+        }
+        pilotSends_.bind(uids, now);
+    }
+    if (pilotSends_.bound(slot)) {
+        ElrsOsdCore::Stats stats;
+        if (status.timestamp && (pilotOwnLaps_ >> slot & 1)) stats = c5Stats(slot);
+        pilotStats_[slot] = stats;
+        uint32_t signature = 2166136261u;
+        const bool online = link_ && link_->online(now);
+        for (uint32_t value : {uint32_t(status.running) | uint32_t(online) << 1, stats.crossings, stats.last, uint32_t(stats.best3)})
+            signature = (signature ^ value) * 16777619u;
+        pilotSends_.content(slot, signature, now);
+    }
+}
+
+// At most one frame per call. There is no callback to wait for, so the link
+// and the radio switch never depend on a pilot's goggles.
+void ElrsBackpack::sendPilots(const C5RaceControl::Status& status, uint32_t now) {
+    using namespace ElrsPilotOsd;
+    const Scheduler::Job job = pilotSends_.next(now);
+    if (job.kind == Scheduler::Kind::None) return;
+    ElrsOsdCore::Screen screen;
+    if (job.kind == Scheduler::Kind::Test) {
+        screen.add(0, "FPVGATE OSD TEST");
+        screen.add(1, testName_);
+    } else if (job.kind == Scheduler::Kind::Screen) {
+        ElrsOsdCore::View view;
+        view.running = status.running;
+        view.online = link_ && link_->online(now);
+        view.pilotOk = true;
+        view.stats = pilotStats_[job.index];
+        ElrsOsdCore::Layout layout = osdLayout();
+        layout.rssi = false;
+        screen = ElrsOsdCore::compose(view, layout);
+    }
+    uint8_t body[MAX_BODY], bytes[MAX_FRAME];
+    const size_t length = ElrsOsdCore::bundle(body, sizeof(body), screen, settings_.osdRow, settings_.osdCol);
+    const size_t size = actionFrame(bytes, sizeof(bytes), job.uid, pilots_.direct, esp_random(), body, length);
+    const bool ok = size && esp_wifi_80211_tx(WIFI_IF_STA, bytes, size, true) == ESP_OK;
+    ++(ok ? pilotFrames_ : pilotErrors_);
+    // Quiet between races: goggles ask their radio for the video channel 7 to
+    // 12 s after power-on, but not once anything on the binding was heard.
+    pilotSends_.sent(job, ok, now, status.running ? 1000 : 0);
+}
+
+bool ElrsBackpack::savePilots(const ElrsPilotOsd::Table& table) {
+    Preferences prefs;
+    if (!prefs.begin("elrsbp", false)) return false;
+    const bool saved = prefs.putBytes("pilots", &table, table.bytes()) == table.bytes();
+    prefs.end();
+    return saved;
+}
+
+void ElrsBackpack::registerPilotRoutes(AsyncWebServer& server) {
+    // Neither the phrases nor the UIDs made from them are ever returned.
+    server.on("/api/elrs/pilots", HTTP_GET, [this](AsyncWebServerRequest* req) {
+        static HistorySnapshotAllocator allocator;  // PSRAM where fitted
+        JsonDocument doc(&allocator);
+        xSemaphoreTake(networkMutex_, portMAX_DELAY);
+        const bool c5 = config_->getReceiverRadio() == 2;
+        doc["enabled"] = bool(pilots_.enabled);
+        doc["direct"] = bool(pilots_.direct);
+        doc["active"] = pilots_.enabled && c5 && ready_ && enabled();
+        doc["c5"] = c5;
+        doc["max"] = ElrsPilotOsd::TABLE_SIZE;
+        doc["frames"] = pilotFrames_;
+        doc["errors"] = pilotErrors_;
+        JsonArray list = doc["pilots"].to<JsonArray>();
+        for (uint8_t i = 0; i < pilots_.count; ++i) {
+            JsonObject pilot = list.add<JsonObject>();
+            pilot["name"] = String(pilots_.pilots[i].name);
+            pilot["slot"] = pilotSends_.slotOf(pilots_.pilots[i].uid) + 1;  // 0: not flying now
+        }
+        xSemaphoreGive(networkMutex_);
+        if (doc.overflowed()) {
+            req->send(503, "application/json", "{\"error\":\"Out of memory\"}");
+            return;
+        }
+        AsyncResponseStream* response = req->beginResponseStream("application/json");
+        serializeJson(doc, *response);
+        response->addHeader("Cache-Control", "no-store");
+        req->send(response);
+    });
+    server.on("/api/elrs/pilots/test", HTTP_POST, [this](AsyncWebServerRequest* req) {
+        const String name = req->hasParam("name", true) ? req->getParam("name", true)->value() : String();
+        int code = 409;
+        const char* reply = "{\"error\":\"Turn on the multi-pilot OSD, with the C5 receiver, in hotspot mode first\"}";
+        xSemaphoreTake(networkMutex_, portMAX_DELAY);
+        const ElrsPilotOsd::Pilot* pilot = pilots_.find(name.c_str());
+        if (!pilot) {
+            code = 404;
+            reply = "{\"error\":\"No such pilot\"}";
+        } else if (pilots_.enabled && ready_ && enabled() && config_->getReceiverRadio() == 2) {
+            memcpy(testName_, pilot->name, sizeof(testName_));
+            pilotSends_.test(pilot->uid, millis());
+            code = 202;
+            reply = "{\"queued\":true}";
+        }
+        xSemaphoreGive(networkMutex_);
+        req->send(code, "application/json", reply);
+    });
+    // Applies at once, without a restart: nothing here changes the radio setup.
+    server.on("/api/elrs/pilots", HTTP_POST, [this](AsyncWebServerRequest* req) {
+        // Saving writes flash, which would pause C5 sampling.
+        if (racing() || rebootAt_.load()) {
+            req->send(409, "application/json", "{\"error\":\"Stop the race or wait for the pending restart\"}");
+            return;
+        }
+        // Only this task changes pilots_, so reading it here needs no lock.
+        std::unique_ptr<ElrsPilotOsd::Table> table(new (std::nothrow) ElrsPilotOsd::Table(pilots_));
+        const char* error = table ? nullptr : "Out of memory";
+        if (!error && (!flag(req, "enabled", table->enabled) || !flag(req, "direct", table->direct)))
+            error = "Invalid setting";
+        if (!error && req->hasParam("remove", true) &&
+            !table->remove(req->getParam("remove", true)->value().c_str())) error = "No such pilot";
+        if (!error && req->hasParam("name", true)) {
+            String name = req->getParam("name", true)->value();
+            name.trim();
+            uint8_t uid[6];
+            bool printable = true;
+            for (size_t i = 0; i < name.length(); ++i) printable = printable && uint8_t(name[i]) >= 32;
+            if (!printable || !name.length() || name.length() >= ElrsPilotOsd::NAME_SIZE)
+                error = "Pilot names are 1 to 20 characters, fewer with accented letters";
+            else if (!req->hasParam("phrase", true) || !phraseUid(req->getParam("phrase", true)->value(), uid))
+                error = "Enter the pilot's binding phrase, up to 63 characters";
+            else {
+                const ElrsPilotOsd::Pilot* owner = table->owner(uid);
+                if (owner && !ElrsPilotOsd::sameName(owner->name, name.c_str()))
+                    error = "Another pilot already uses that binding phrase";
+                else if (!table->set(name.c_str(), uid)) error = "The pilot list is full";
+            }
+        }
+        if (error) {
+            req->send(400, "application/json", String("{\"error\":\"") + error + "\"}");
+            return;
+        }
+        if (!savePilots(*table)) {
+            req->send(500, "application/json", "{\"error\":\"Cannot save settings\"}");
+            return;
+        }
+        xSemaphoreTake(networkMutex_, portMAX_DELAY);
+        // The single-pilot screen stops here; do not leave it frozen.
+        if (table->enabled && !pilots_.enabled && osdEnabled()) pilotSends_.clear(settings_.uid, millis());
+        pilots_ = *table;
+        pilotsOn_.store(table->enabled);
+        xSemaphoreGive(networkMutex_);
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
+}
+
 // ---- HTTP ----------------------------------------------------------------
 
 void ElrsBackpack::registerRoutes(AsyncWebServer& server) {
+    // First: a handler also takes the paths below its own.
+    registerPilotRoutes(server);
     server.on("/api/elrs", HTTP_GET, [this](AsyncWebServerRequest* req) {
         JsonDocument doc;
         doc["enabled"] = bool(settings_.enabled);
@@ -552,6 +772,10 @@ void ElrsBackpack::registerRoutes(AsyncWebServer& server) {
         req->send(response);
     });
     server.on("/api/elrs/osdtest", HTTP_POST, [this](AsyncWebServerRequest* req) {
+        if (pilotsOn_.load() && config_->getReceiverRadio() == 2) {
+            req->send(409, "application/json", "{\"error\":\"Every pilot's goggles is on: use Test next to a pilot\"}");
+            return;
+        }
         const bool active = ready_ && osdEnabled();
         if (active) testPending_.store(true);
         req->send(active ? 202 : 409, "application/json",
@@ -577,20 +801,8 @@ void ElrsBackpack::registerRoutes(AsyncWebServer& server) {
                      ElrsOsdCore::position(candidate.osdRow, candidate.osdCol, candidate.osdLayout);
         candidate.osdPilot = pilot - 1;
         if (valid && req->hasParam("phrase", true)) {
-            // ELRS derives the UID from the build flag text, not the bare phrase.
-            const String phrase = req->getParam("phrase", true)->value();
-            valid = phrase.length() > 0 && phrase.length() <= 63;
-            if (valid) {
-                MD5Builder md5;
-                md5.begin();
-                md5.add("-DMY_BINDING_PHRASE=\"" + phrase + "\"");
-                md5.calculate();
-                uint8_t digest[16];
-                md5.getBytes(digest);
-                memcpy(candidate.uid, digest, 6);
-                candidate.uid[0] &= ~1;  // a station MAC cannot be multicast
-                candidate.hasUid = 1;
-            }
+            valid = phraseUid(req->getParam("phrase", true)->value(), candidate.uid);
+            if (valid) candidate.hasUid = 1;
         }
         if (valid && req->hasParam("forget", true) && req->getParam("forget", true)->value() == "1") {
             memset(candidate.uid, 0, 6);

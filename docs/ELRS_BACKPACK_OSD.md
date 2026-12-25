@@ -8,8 +8,9 @@ renderer and send scheduler have host tests; nothing has been checked on a real
 backpack or goggle yet. Written for HDZero goggles.
 
 It shares the binding phrase and the ESP-NOW link with
-[ELRS race control](ELRS_RACE_CONTROL.md). One phrase means one pairing: the
-gate shows one pilot, on the goggles bound to that phrase.
+[ELRS race control](ELRS_RACE_CONTROL.md) and shows one pilot, on the goggles
+bound to that phrase. To show every racing pilot their own laps, see
+[Every pilot's goggles](#every-pilots-goggles).
 
 ## What you need
 
@@ -49,6 +50,51 @@ so manual laps, multi-pilot races and final results after an automatic stop
 are all included, up to the existing 64 crossing limit. Browser history
 playback and Marshal edits are not sent.
 
+## Every pilot's goggles
+
+With the C5 receiver the gate can send each racing pilot their own laps, up to
+eight at once. It replaces the single-pilot display while it is on, and uses
+the same layout, position and idle settings.
+
+1. Set up **Enable ELRS backpack** as above. The phrase there is the one whose
+   radio switch controls races, usually the race director's.
+2. Under **Every pilot's goggles** add each pilot with their own binding phrase.
+   Use the name shown on the Race or Event screen; case does not matter. Up to
+   32 pilots. A slot with no name is called `Pilot 1` to `Pilot 8`.
+3. Turn it on and press **Test** next to each name. That pilot's goggles show
+   `FPVGATE OSD TEST` and their name for three seconds.
+
+Phrases belong to pilots, not slots, so a new heat moves the goggles with the
+pilot. Pilots who leave the line-up have their display cleared. After a race
+the result stays only for the pilot who flew it. Two racing pilots with the
+same name: the first slot gets the goggles.
+
+These settings apply at once, but not during a race. Only the UID derived from
+each phrase is stored. The list is not part of a configuration export.
+
+**How it is sent.** A goggle backpack only checks that a message comes from its
+own binding UID. The gate builds each screen as one raw ESP-NOW frame with that
+UID as the source (`esp_wifi_80211_tx`), and keeps its own MAC address, so the
+hotspot and the ESP-NOW link used by the radio switch are not reconfigured.
+
+- One frame holds the whole screen, so it arrives complete or not at all.
+- Nothing confirms delivery. A changed screen is sent three times, 60 ms apart,
+  then refreshed every second in a race. Between races it is not refreshed, and
+  RSSI is not shown: goggles ask the radio for their video channel 7 to 12
+  seconds after power-on, but not once anything on their binding was heard.
+  Goggles switched on later therefore stay blank until the race starts.
+- **Power goggles on before the race starts**, or they may miss that channel
+  request. The single-pilot display has the same effect at any time.
+- At most one frame per 20 ms. By calculation, eight pilots need under 2% of
+  the channel in a race, and about 10% for half a second if all cross at once.
+  The gate cannot hear the radio switch while it transmits, so a switch message
+  can still be lost to a collision, most likely during such a burst.
+- Turning the display off clears the goggles.
+- Frames are broadcast, so the radio never retries on its own. **Address
+  goggles directly** sends to the pilot's UID instead, for backpacks that
+  ignore broadcasts. The gate may not see their acknowledgement, and could then
+  repeat each frame several times, so leave it off unless Test shows nothing.
+
 ## API
 
 `GET /api/elrs` includes an `osd` object: `enabled`, `pilot` (1 to 8),
@@ -64,6 +110,14 @@ out of range value or position returns 400.
 
 `POST /api/elrs/osdtest` queues the display test. It returns 202, or 409 when
 the OSD is off or the link is not active.
+
+`GET /api/elrs/pilots` returns `enabled`, `direct`, `c5`, `active`, `max`,
+`frames` and `errors` since boot, and `pilots` with each `name` and current
+`slot` (0 when not racing). Phrases and UIDs are never returned.
+
+`POST /api/elrs/pilots` takes `enabled` and `direct` (`0` or `1`), `name` with
+`phrase` to add or update a pilot, or `remove` with a name. 409 during a race.
+`POST /api/elrs/pilots/test` with `name` shows the test screen.
 
 An acknowledgement proves the backpack received the packet, not that the
 goggles drew it. Check the goggles.
@@ -111,6 +165,12 @@ production renderer and scheduler against clock, radio and receiver stubs, and
 5. Power the backpack off mid-race: timing and the hotspot must stay
    responsive. Power it back on and check the display recovers.
 6. Confirm race control still works with the OSD on.
+7. Multi-pilot, two goggles with different phrases: Test each one. If nothing
+   shows, try **Address goggles directly**, and note which was needed.
+8. Race both pilots. Each must see only their own laps. Flip the radio switch 20
+   times meanwhile and compare with `switchMessages`.
+9. Run eight pilots with a phone on the live page. Compare page response and
+   recorded laps with the display on and off.
 
 ## Credit
 

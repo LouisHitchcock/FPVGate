@@ -50,6 +50,9 @@ bool C5RaceControl::requestStartAfterCountdown(uint32_t timestamp) {
     if (accepted) {
         countdownRequested_ = true;
         countdownActive_ = true;
+        // As requestStart(): the last race's timestamp would make Stop ignore
+        // the countdown, and its roster would pass for the coming race's.
+        status_ = {};
         status_.busy = true;
         requestedTimestamp_ = timestamp;
         countdownUntilMs_ = deadline;

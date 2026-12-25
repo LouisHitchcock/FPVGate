@@ -5,6 +5,7 @@
 // the shared ELRS backpack link.
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace ElrsOsdCore {
@@ -61,6 +62,85 @@ inline size_t text(uint8_t* out, uint8_t row, uint8_t col, const char* value) {
 // Both layouts reserve space for idle status plus retained race results.
 inline bool position(unsigned row, unsigned col, unsigned layout) {
     return layout <= 1 && row <= (layout ? 11u : 13u) && col <= (layout ? 36u : 18u);
+}
+
+// What one pilot's goggles should show.
+struct View {
+    bool running = false, online = false, pilotOk = false;
+    uint16_t rssi = 0, enter = 0;
+    Stats stats;
+};
+// rssi: include the live RSSI line, which needs regular refreshing.
+struct Layout { bool column = false, idle = true, clearOnStop = false, rssi = true; };
+
+struct Screen {
+    static constexpr uint8_t MAX_LINES = 6;
+    uint8_t count = 0;
+    struct Line { uint8_t offset; char text[40]; } lines[MAX_LINES];
+
+    void add(uint8_t offset, const char* value) {
+        if (count == MAX_LINES) return;
+        lines[count].offset = offset;
+        snprintf(lines[count++].text, sizeof(lines[0].text), "%s", value);
+    }
+};
+
+inline void seconds(uint64_t ms, char* out, size_t size) {
+    snprintf(out, size, "%llu.%02u", (unsigned long long)(ms / 1000), unsigned(ms % 1000 / 10));
+}
+
+inline Screen compose(const View& view, const Layout& layout) {
+    Screen screen;
+    uint8_t offset = 0;
+    char text[40], last[24] = "--", best[24] = "--";
+    if (!view.running && layout.idle) {
+        screen.add(0, !view.online ? "FPVGATE NO RX" : !view.pilotOk ? "NO RACE PILOT" : "FPVGATE READY");
+        if (layout.rssi) {
+            snprintf(text, sizeof(text), "RSSI %u/%u%s", view.rssi, view.enter,
+                     view.enter && view.rssi >= view.enter ? " *" : "");
+            screen.add(1, view.online && view.pilotOk ? text : "--");
+        }
+        offset = layout.column ? 3 : 2;
+    }
+    const Stats& stats = view.stats;
+    if (view.running && !view.pilotOk) {
+        screen.add(offset, "NO RACE PILOT");
+    } else if (view.running || (stats.crossings && !layout.clearOnStop)) {
+        if (stats.crossings) seconds(stats.last, last, sizeof(last));
+        if (stats.best3) seconds(stats.best3, best, sizeof(best));
+        if (layout.column) {
+            screen.add(offset, stats.crossings == 1 ? "GATE 1" : "LAST LAP");
+            screen.add(offset + 1, last);
+            screen.add(offset + 2, "BEST 3");
+            screen.add(offset + 3, best);
+        } else {
+            if (stats.crossings == 1) snprintf(text, sizeof(text), "GATE 1  %s", last);
+            else snprintf(text, sizeof(text), "LAP %lu  %s", (unsigned long)stats.laps(), last);
+            screen.add(offset, text);
+            snprintf(text, sizeof(text), "BEST 3  %s", best);
+            screen.add(offset + 1, text);
+        }
+    }
+    return screen;
+}
+
+// The whole screen as one run of messages: clear, each line, display. Goggle
+// backpacks read every message in a frame, so a screen arrives complete or
+// not at all. Returns 0 if it does not fit.
+inline size_t bundle(uint8_t* out, size_t capacity, const Screen& screen, uint8_t row, uint8_t col) {
+    const uint8_t clear = 2, display = 4;
+    size_t used = packet(out, capacity, &clear, 1);
+    if (!used) return 0;
+    for (uint8_t i = 0; i < screen.count; ++i) {
+        uint8_t payload[54];
+        const size_t length = text(payload, row + screen.lines[i].offset, col, screen.lines[i].text);
+        if (!length) continue;
+        const size_t n = packet(out + used, capacity - used, payload, length);
+        if (!n) return 0;
+        used += n;
+    }
+    const size_t n = packet(out + used, capacity - used, &display, 1);
+    return n ? used + n : 0;
 }
 
 // When to restart ESP-NOW after the link was stopped because a send was

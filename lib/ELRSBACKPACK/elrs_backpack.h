@@ -4,21 +4,22 @@
 #include <atomic>
 #include "elrs_backpack_core.h"
 #include "elrs_osd_core.h"
+#include "elrs_pilot_osd.h"
+#include "c5racecontrol.h"
 
 class AsyncWebServer;
 class Config;
 class LapTimer;
 class C5Link;
 class C5MultiPilot;
-class C5RaceControl;
 
 // Link to ELRS backpacks over ESP-NOW. Two features share one binding phrase:
 // starting and stopping a race from a switch on the radio (received from the
 // transmitter's backpack), and showing one pilot's lap times in their goggles
 // (sent to the goggle backpack as MSP_ELRS_SET_OSD). Off by default; when on,
 // the hotspot moves to Wi-Fi channel 1 and the station MAC becomes the binding
-// phrase UID, as every backpack on that binding does. One station MAC means
-// one binding phrase.
+// phrase UID, as every backpack on that binding does. With the C5 receiver
+// each racing pilot can instead be shown their own laps: see elrs_pilot_osd.h.
 class ElrsBackpack {
 public:
     void begin(Config*, LapTimer*, C5Link*, C5MultiPilot*, C5RaceControl*);
@@ -104,8 +105,28 @@ private:
     uint8_t attempts_ = 0, misses_ = 0;
     std::atomic<bool> testPending_{false};
     void frame(bool test);
+    ElrsOsdCore::Layout osdLayout() const;
     void sub(uint8_t);
     void line(uint8_t offset, const char*);
+
+    // Multi-pilot OSD (C5 receiver), guarded by networkMutex_. pilotsOn_
+    // mirrors pilots_.enabled so the idle path needs no lock. While it is on
+    // the single-pilot OSD above is not sent.
+    ElrsPilotOsd::Table pilots_;
+    ElrsPilotOsd::Scheduler pilotSends_;
+    std::atomic<bool> pilotsOn_{false};
+    bool pilotsShown_ = false;  // goggles still to be cleared after turning off (web task)
+    ElrsOsdCore::Stats pilotStats_[ElrsPilotOsd::SLOTS];
+    uint8_t pilotSample_ = 0;
+    uint8_t pilotOwnLaps_ = 0;  // slots whose recorded laps belong to the pilot bound there
+    uint32_t pilotFrames_ = 0, pilotErrors_ = 0;
+    char testName_[ElrsPilotOsd::NAME_SIZE] = {};
+    void samplePilots(const C5RaceControl::Status&, uint32_t now);
+    void sendPilots(const C5RaceControl::Status&, uint32_t now);
+    ElrsOsdCore::Stats c5Stats(uint8_t slot);
+    void slotName(const C5RaceControl::Status&, uint8_t slot, char* name);
+    bool savePilots(const ElrsPilotOsd::Table&);
+    void registerPilotRoutes(AsyncWebServer&);
 };
 
 extern ElrsBackpack elrsBackpack;

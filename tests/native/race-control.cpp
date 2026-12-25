@@ -342,6 +342,17 @@ int main() {
         assert(f.control.status().running && f.timer.starts == 1);
         assert(!f.control.completeCountdownStart());
         assert(std::string(f.control.takeStateEvent()) == "started");
+        // Stop during a later countdown counts too, and the finished race's
+        // roster is not taken for the coming one.
+        f.pass(0, 1000);
+        f.control.requestStop(); f.control.update();
+        assert(!f.control.status().running && f.control.status().timestamp);
+        assert(f.control.requestStartAfterCountdown(1792840100));
+        assert(f.control.status().busy && !f.control.status().timestamp && !f.control.status().roster[0].name[0]);
+        f.control.requestStop();
+        assert(f.control.completeCountdownStart());
+        f.control.update();
+        assert(!f.control.status().running);
     }
     {
         Fixture f(1, 0, 1);

@@ -19,7 +19,8 @@ function extract(name) {
 }
 
 const source = ['elrsOutcome', 'elrsRequest', 'elrsStatusText', 'loadElrsSettings', 'saveElrsSettings',
-  'clampElrsOsdPosition', 'testElrsOsd'].map(extract).join('\n');
+  'clampElrsOsdPosition', 'testElrsOsd', 'elrsPilotsRequest', 'loadElrsPilots', 'saveElrsPilots', 'addElrsPilot',
+  'testElrsPilot', 'elrsPilotKey'].map(extract).join('\n');
 
 function lookup(key, vars = {}) {
   let value = key.split('.').reduce((node, part) => (node ? node[part] : undefined), english);
@@ -132,6 +133,67 @@ test('a refused display test shows the gate error', async () => {
   await p.context.testElrsOsd();
   expect(p.fetch.mock.calls[0][0]).toBe('/api/elrs/osdtest');
   expect(p.el('elrsStatus').textContent).toBe('Enable the goggle OSD in hotspot mode first');
+});
+
+const pilots = { enabled: true, direct: false, active: true, c5: true, max: 32, frames: 12, errors: 0,
+  pilots: [{ name: '<b>Ann</b>', slot: 2 }, { name: 'Bob', slot: 0 }] };
+
+test('lists pilots as text, with their slot, and never submits the restart form', async () => {
+  const p = page(pilots);
+  await p.context.loadElrsPilots();
+  const list = p.el('elrsPilotList');
+  expect(list.querySelector('b')).toBeNull();
+  expect(list.textContent).toContain('<b>Ann</b> (slot 2)');
+  expect([...list.querySelectorAll('button')].map((b) => b.type)).toEqual(['button', 'button', 'button', 'button']);
+  expect(p.el('elrsPilotsOn').checked).toBe(true);
+  expect(p.el('elrsPilotStatus').textContent).toContain('12 screens sent');
+});
+
+test('adding, removing and testing a pilot post only that change', async () => {
+  const p = page(pilots);
+  p.el('elrsPilotName').value = 'Cat';
+  p.el('elrsPilotPhrase').value = 'public-test-vector';
+  await p.context.addElrsPilot();
+  expect(p.fetch.mock.calls[0][0]).toBe('/api/elrs/pilots');
+  expect(p.fetch.mock.calls[0][1].body.toString()).toBe('name=Cat&phrase=public-test-vector');
+  expect(p.el('elrsPilotPhrase').value).toBe('');
+  const [test, remove] = p.el('elrsPilotList').querySelectorAll('button');
+  p.fetch.mockClear();
+  await test.onclick();
+  expect(p.fetch.mock.calls[0][0]).toBe('/api/elrs/pilots/test');
+  await remove.onclick();
+  expect(p.fetch.mock.calls[1][1].body.get('remove')).toBe('<b>Ann</b>');
+});
+
+test('Enter in a pilot field adds the pilot instead of restarting the gate', () => {
+  const p = page(pilots);
+  for (const id of ['elrsPilotName', 'elrsPilotPhrase']) {
+    expect(p.el(id).getAttribute('onkeydown')).toBe('elrsPilotKey(event)');
+  }
+  const event = { key: 'Enter', preventDefault: jest.fn() };
+  p.context.elrsPilotKey(event);
+  expect(event.preventDefault).toHaveBeenCalled();
+  expect(p.fetch.mock.calls[0][0]).toBe('/api/elrs/pilots');
+  p.context.elrsPilotKey({ key: 'a', preventDefault() { throw new Error('typing blocked'); } });
+});
+
+test('a refused pilot keeps what was typed and shows why', async () => {
+  const p = page(pilots);
+  const ok = p.fetch.getMockImplementation();
+  p.fetch.mockImplementation(async (url, options) => (options.method === 'POST'
+    ? { ok: false, status: 400, json: async () => ({ error: 'The pilot list is full' }) } : ok()));
+  p.el('elrsPilotName').value = 'Cat';
+  p.el('elrsPilotPhrase').value = 'x';
+  await p.context.addElrsPilot();
+  expect(p.el('elrsPilotName').value).toBe('Cat');
+  expect(p.el('elrsPilotStatus').textContent).toBe('The pilot list is full');
+});
+
+test('the pilot routes come before the route that would swallow them', () => {
+  const cpp = fs.readFileSync(path.join(root, 'lib/ELRSBACKPACK/elrs_backpack.cpp'), 'utf8');
+  const routes = cpp.slice(cpp.indexOf('void ElrsBackpack::registerRoutes('));
+  expect(routes.indexOf('registerPilotRoutes(server)')).toBeGreaterThan(0);
+  expect(routes.indexOf('registerPilotRoutes(server)')).toBeLessThan(routes.indexOf('server.on('));
 });
 
 test('every OSD translation key has an English fallback', () => {

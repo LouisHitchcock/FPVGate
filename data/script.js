@@ -11349,7 +11349,7 @@ function switchSettingsSection(ev, sectionName) {
       }
     });
   }
-  if (sectionName === "elrs") loadElrsSettings();
+  if (sectionName === "elrs") { loadElrsSettings(); loadElrsPilots(); }
 }
 
 // ---- ELRS backpack: race start and stop from a radio switch ----
@@ -11480,6 +11480,88 @@ async function testElrsOsd() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     status.textContent = i18n.t("settings.elrs.osd_test_sent");
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+// ---- ELRS multi-pilot OSD: these apply at once, unlike the form above ----
+async function elrsPilotsRequest(path = "", values) {
+  const response = await fetch(`/api/elrs/pilots${path}`, values
+    ? { method: "POST", body: new URLSearchParams(values), cache: "no-store" } : { cache: "no-store" });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+async function loadElrsPilots() {
+  const status = document.getElementById("elrsPilotStatus");
+  try {
+    const data = await elrsPilotsRequest();
+    document.getElementById("elrsPilotsOn").checked = data.enabled;
+    document.getElementById("elrsPilotsDirect").checked = data.direct;
+    const list = document.getElementById("elrsPilotList");
+    list.replaceChildren(...data.pilots.map((pilot) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display: flex; align-items: center; gap: 8px; margin-bottom: 8px";
+      const name = document.createElement("span");
+      name.style.flex = "1";
+      name.textContent = pilot.slot ? i18n.t("settings.elrs.pilots_slot", { name: pilot.name, slot: pilot.slot }) : pilot.name;
+      row.append(name);
+      for (const [key, action] of [
+        ["pilots_test", () => testElrsPilot(pilot.name)],
+        ["pilots_remove", () => saveElrsPilots({ remove: pilot.name })],
+      ]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.style.backgroundColor = "var(--secondary-color)";
+        button.textContent = i18n.t(`settings.elrs.${key}`);
+        button.setAttribute("aria-label", `${button.textContent}: ${pilot.name}`);
+        button.disabled = key === "pilots_test" && !data.active;
+        button.onclick = action;
+        row.append(button);
+      }
+      return row;
+    }));
+    status.textContent = !data.enabled ? i18n.t("settings.elrs.pilots_off")
+      : !data.c5 ? i18n.t("settings.elrs.pilots_needs_c5")
+      : !data.active ? i18n.t("settings.elrs.pilots_inactive")
+      : i18n.t("settings.elrs.pilots_counts", { frames: data.frames, errors: data.errors });
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
+async function saveElrsPilots(values) {
+  let failure = "";
+  try {
+    await elrsPilotsRequest("", values);
+  } catch (error) {
+    failure = error.message;
+  }
+  await loadElrsPilots();
+  if (failure) document.getElementById("elrsPilotStatus").textContent = failure;
+  return !failure;
+}
+
+async function addElrsPilot() {
+  const name = document.getElementById("elrsPilotName");
+  const phrase = document.getElementById("elrsPilotPhrase");
+  if (await saveElrsPilots({ name: name.value, phrase: phrase.value })) name.value = phrase.value = "";
+}
+
+// Enter adds the pilot. These fields sit in the form that restarts the gate.
+function elrsPilotKey(event) {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  addElrsPilot();
+}
+
+async function testElrsPilot(name) {
+  const status = document.getElementById("elrsPilotStatus");
+  try {
+    await elrsPilotsRequest("/test", { name });
+    status.textContent = i18n.t("settings.elrs.pilots_test_sent", { name });
   } catch (error) {
     status.textContent = error.message;
   }
