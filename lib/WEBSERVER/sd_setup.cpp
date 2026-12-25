@@ -5,7 +5,11 @@
 #ifdef HAS_SD_CARD_SUPPORT
 #include <esp_heap_caps.h>
 #include <mbedtls/sha256.h>
+#if __has_include(<rom/miniz.h>)
 #include <rom/miniz.h>
+#else
+#include <miniz.h>  // Arduino 3 moved the ROM header.
+#endif
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
