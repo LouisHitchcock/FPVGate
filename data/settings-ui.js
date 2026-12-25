@@ -1218,7 +1218,7 @@ const SettingsUI = (() => {
       try{edits.forEach(({state:p,value})=>{p.original.value=String(Number(value)/p.scale);p.original.dispatchEvent(new Event('input',{bubbles:true}));});}
       finally{_refreshingFromDevice=wasRefreshing;}
       const sequence=++saveSequence;
-      notice(tr('saving','Saving configuration?'));
+      notice(tr('saving','Saving configuration...'));
       try{
         const result=await legacySave.apply(this,args);
         edits.forEach(({state:p,edit,value})=>{if(p.edit===edit){p.pending=false;p.original.value=String(Number(value)/p.scale);}});
