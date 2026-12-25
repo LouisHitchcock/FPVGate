@@ -467,41 +467,6 @@ bool RaceRssiRecorder::readMetaFromFile(Storage* storage, const String& path, Ra
     return true;
 }
 
-bool RaceRssiRecorder::loadSamples(Storage* storage, const String& basename, RaceRssiMeta& meta, std::vector<uint8_t>& samples) {
-    samples.clear();
-    meta = RaceRssiMeta();
-    if (!storage || basename.length() == 0) {
-        return false;
-    }
-    String path = basename.startsWith("/") ? basename : (String("/races/") + basename);
-    if (!readMetaFromFile(storage, path, meta) || meta.version != 1) return false;
-    std::vector<uint8_t> data;
-    if (!storage->readBinaryFile(path, data) || data.size() < RACE_RSSI_HEADER_SIZE) {
-        return false;
-    }
-    if (data[0] != 'F' || data[1] != 'G' || data[2] != 'R' || data[3] != 'H') {
-        return false;
-    }
-    if (data[4] != 1) return false; // v2 is streamed as binary, never expanded in device RAM
-    meta.intervalMs = (uint16_t)data[5] | ((uint16_t)data[6] << 8);
-    meta.sampleCount = (uint32_t)data[7] | ((uint32_t)data[8] << 8) | ((uint32_t)data[9] << 16) | ((uint32_t)data[10] << 24);
-    meta.truncated = data[11] != 0;
-    meta.file = basename;
-    size_t avail = data.size() - RACE_RSSI_HEADER_SIZE;
-    uint32_t count = meta.sampleCount;
-    if (count > avail) {
-        count = (uint32_t)avail;
-    }
-    // Reuse the buffer we already read rather than allocating a second one of
-    // the same size. At the 45000-sample cap the copy would double peak heap.
-    data.resize(RACE_RSSI_HEADER_SIZE + count);
-    data.erase(data.begin(), data.begin() + RACE_RSSI_HEADER_SIZE);
-    samples.swap(data);
-    meta.sampleCount = count;
-    meta.hasHistory = count > 0;
-    return meta.hasHistory;
-}
-
 bool RaceRssiRecorder::flushActive(TickType_t timeout) {
     if (!captureMutex || !storage || !writeQueue || !syncDone) return false;
     if (xSemaphoreTake(captureMutex, timeout) != pdTRUE) return false;

@@ -400,10 +400,10 @@ static void onSdCardReady() {
         
         // Reload selected track if tracks are enabled
         if (config.getTracksEnabled() && config.getSelectedTrackId() != 0) {
-            Track* selectedTrack = trackManager.getTrackById(config.getSelectedTrackId());
-            if (selectedTrack) {
-                timer.setTrack(selectedTrack);
-                DEBUG("Selected track reloaded: %s\n", selectedTrack->name.c_str());
+            Track selectedTrack;
+            if (trackManager.getTrack(config.getSelectedTrackId(), selectedTrack)) {
+                timer.setTrack(&selectedTrack);
+                DEBUG("Selected track reloaded: %s\n", selectedTrack.name.c_str());
             }
         }
     } else {
@@ -600,10 +600,10 @@ void setup() {
     
     // Load selected track if tracks are enabled
     if (config.getTracksEnabled() && config.getSelectedTrackId() != 0) {
-        Track* selectedTrack = trackManager.getTrackById(config.getSelectedTrackId());
-        if (selectedTrack) {
-            timer.setTrack(selectedTrack);
-            DEBUG("Selected track loaded: %s\n", selectedTrack->name.c_str());
+        Track selectedTrack;
+        if (trackManager.getTrack(config.getSelectedTrackId(), selectedTrack)) {
+            timer.setTrack(&selectedTrack);
+            DEBUG("Selected track loaded: %s\n", selectedTrack.name.c_str());
         }
     }
     
@@ -712,11 +712,14 @@ void setup() {
         BENCH_AFTER_C5_BEGIN();
         c5MultiPilot.begin(&config, &c5Link);
         startC5Task();
-        config.setWriteHooks([]() -> bool {
-            if (c5RaceControl.status().running) return false;
-            return c5Link.pauseForStorage();
-        }, []() { c5Link.resumeAfterStorage(); });
     }
+    // Set on every boot: the C5 can be selected later without a restart, and
+    // its samples must not be lost to a flash write either. Without a running
+    // link there is nothing to pause.
+    config.setWriteHooks([]() -> bool {
+        if (c5RaceControl.status().running) return false;
+        return c5Link.pauseForStorage();
+    }, []() { c5Link.resumeAfterStorage(); });
 }
 
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
@@ -924,9 +927,9 @@ void loop() {
                 s_pendingLcdRaceSave.frequency = config.getFrequency();
                 s_pendingLcdRaceSave.band = "";
                 s_pendingLcdRaceSave.channel = config.getChannelIndex();
-                Track* tr = timer.getSelectedTrack();
-                s_pendingLcdRaceSave.trackId = tr ? tr->trackId : 0;
-                s_pendingLcdRaceSave.trackName = tr ? tr->name : "";
+                const Track track = timer.getSelectedTrack();
+                s_pendingLcdRaceSave.trackId = track.trackId;
+                s_pendingLcdRaceSave.trackName = track.name;
                 s_pendingLcdRaceSave.totalDistance = timer.getTotalDistance();
                 s_pendingLcdRaceSave.syncMode = 0;
                 s_pendingLcdRaceSaveFlag = true;

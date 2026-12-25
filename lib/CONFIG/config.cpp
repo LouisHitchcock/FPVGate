@@ -770,8 +770,14 @@ void Config::fromJson(JsonObject source) {
     }
     
     if (!source["freq"].isNull() && source["freq"] != conf.frequency) {
-        conf.frequency = source["freq"];
-        modified = true;
+        // 0 is off. Anything else outside the video band cannot be tuned.
+        const int val = source["freq"].as<int>();
+        if (val == 0 || (val >= 4900 && val <= 6000)) {
+            conf.frequency = (uint16_t)val;
+            modified = true;
+        } else {
+            DEBUG("Rejected out-of-range freq=%d\n", val);
+        }
     }
     // Store band and channel indices if provided
     if (!source["bandIndex"].isNull() && source["bandIndex"] != conf.bandIndex) {
@@ -837,9 +843,21 @@ void Config::fromJson(JsonObject source) {
             DEBUG("Rejected out-of-range exitRssi=%d\n", val);
         }
     }
-    if (!source["maxLaps"].isNull() && source["maxLaps"] != conf.maxLaps) {
-        conf.maxLaps = source["maxLaps"];
+    // With Exit at or above Enter a pass never ends.
+    if (conf.exitRssi >= conf.enterRssi) {
+        if (conf.enterRssi < 51) conf.enterRssi = 51;  // Exit starts at 50
+        conf.exitRssi = conf.enterRssi - 1;
         modified = true;
+    }
+    if (!source["maxLaps"].isNull() && source["maxLaps"] != conf.maxLaps) {
+        // The C5 records at most 64 crossings; the settings page offers 50.
+        const int val = source["maxLaps"].as<int>();
+        if (val >= 0 && val <= 63) {
+            conf.maxLaps = (uint8_t)val;
+            modified = true;
+        } else {
+            DEBUG("Rejected out-of-range maxLaps=%d\n", val);
+        }
     }
     if (!source["ledMode"].isNull() && source["ledMode"] != conf.ledMode) {
         conf.ledMode = source["ledMode"];

@@ -68,10 +68,11 @@ class LapTimer {
     uint32_t getCalibrationTimestamp(uint16_t index);
     
     // Track/distance methods
-    void setTrack(Track* track);
+    void setTrack(const Track* track);        // nullptr deselects; resets the distances
+    void refreshTrack(const Track& track);    // the selected track was edited
     float getTotalDistance();
     float getDistanceRemaining();
-    Track* getSelectedTrack();
+    Track getSelectedTrack();                 // trackId 0 when none is selected
 
     // The race's laps in ms, in order, with Gate 1 first. They outlive stop(),
     // so a race stopped from ELRS, the LCD or the API can still be saved, and
@@ -153,7 +154,15 @@ class LapTimer {
     uint32_t lastCalibrationSampleMs;  // Track when last sample was taken
     
     // Track/distance tracking
-    Track* selectedTrack;
+    // A copy: the track list is reloaded and reordered by the web server and
+    // the SD mount while a race reads this. Plain data, so it can be copied
+    // whole under a spinlock.
+    struct SelectedTrack {
+        uint32_t trackId = 0;
+        float distance = 0.0f;
+        char name[128] = "";
+    } selectedTrack;
+    portMUX_TYPE trackMux = portMUX_INITIALIZER_UNLOCKED;
     float totalDistanceTravelled;
     float distanceRemaining;
 

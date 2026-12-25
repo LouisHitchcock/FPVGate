@@ -2848,6 +2848,12 @@ EEPROM:\n";
             request->send(400, "application/json", "{\"message\":\"Invalid Wi-Fi region\"}");
             return;
         }
+        // The stored fields hold 32 characters. A longer value would be cut
+        // short and the gate could no longer join its network.
+        if (strlen(jsonObj["ssid"] | "") > 32 || strlen(jsonObj["pwd"] | "") > 32) {
+            request->send(400, "application/json", "{\"message\":\"Wi-Fi name and password can be up to 32 characters\"}");
+            return;
+        }
         if (networkLocked() && ((!jsonObj["wifiPolicy"].isNull() && jsonObj["wifiPolicy"] != conf->wifiPolicy()) ||
             (!jsonObj["wifiRegion"].isNull() && GateWifi::regionFromId(jsonObj["wifiRegion"].as<const char*>()) != (int)conf->wifiRegion()) ||
             (!jsonObj["ssid"].isNull() && strcmp(jsonObj["ssid"] | "", conf->getSsid())) ||
@@ -3567,7 +3573,6 @@ EEPROM:\n";
             return;
         }
         RaceRssiMeta meta;
-        std::vector<uint8_t> samples;
         String file = race.rssiMeta.file;
         String tracePath = file.startsWith("/") ? file : String("/races/") + file;
         if (!RaceRssiRecorder::readMetaFromFile(storage, tracePath, meta)) {
@@ -3588,26 +3593,27 @@ EEPROM:\n";
                 }));
             return;
         }
-        if (!RaceRssiRecorder::loadSamples(storage, file, meta, samples)) {
-            String fallback = RaceRssiRecorder::sidecarBasenameForTimestamp(timestamp);
-            DEBUG("[Marshal] loadSamples failed for '%s', trying '%s'\n", file.c_str(), fallback.c_str());
-            if (!RaceRssiRecorder::loadSamples(storage, fallback, meta, samples)) {
-                request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"RSSI file missing\"}");
-                return;
-            }
+        size_t bytes = 0;
+        if (!meta.hasHistory || !storage->fileSize(tracePath, bytes) || bytes <= RACE_RSSI_HEADER_SIZE) {
+            request->send(404, "application/json", "{\"status\":\"ERROR\",\"message\":\"RSSI file missing\"}");
+            return;
         }
-        DEBUG("[Marshal] Serving %u RSSI samples for ts=%u\n", (unsigned)samples.size(), timestamp);
+        const uint32_t count = std::min<uint32_t>(meta.sampleCount, bytes - RACE_RSSI_HEADER_SIZE);
+        DEBUG("[Marshal] Serving %u RSSI samples for ts=%u\n", (unsigned)count, timestamp);
 
         // Stream the sample array instead of building it in one String. A
         // 15-minute capture is 45000 samples, which as "255," text is ~180 KB
-        // on top of the sample vector and the copy request->send() would make
-        // of it. That does not fit in heap. The chunk callback emits a few
-        // hundred bytes at a time and keeps only the samples themselves.
+        // and as bytes is still more than the largest free block may hold. The
+        // chunk callback emits a few hundred bytes at a time from the file.
         auto stream = std::make_shared<MarshalRssiStream>();
-        stream->samples.swap(samples);
+        auto reader = std::make_shared<ReadAhead>(storage, tracePath);
+        stream->sampleCount = count;
+        stream->read = [reader](size_t index, uint8_t* out, size_t len) -> size_t {
+            return reader->read(RACE_RSSI_HEADER_SIZE + index, out, len);
+        };
         stream->head = String("{\"timestamp\":") + String(timestamp) +
                        ",\"intervalMs\":" + String(meta.intervalMs) +
-                       ",\"sampleCount\":" + String((uint32_t)stream->samples.size()) +
+                       ",\"sampleCount\":" + String(count) +
                        ",\"truncated\":" + (meta.truncated ? "true" : "false") +
                        ",\"samples\":[";
         request->send(request->beginChunkedResponse(
@@ -4356,6 +4362,7 @@ EEPROM:\n";
         updatedTrack.notes = jsonObj["notes"] | "";
         
         bool success = trackManager->updateTrack(trackId, updatedTrack);
+        if (success) timer->refreshTrack(updatedTrack);
         request->send(200, "application/json", success ? "{\"status\": \"OK\"}" : "{\"status\": \"ERROR\"}");
         led->on(200);
     });
@@ -4388,10 +4395,10 @@ EEPROM:\n";
                 timer->setTrack(nullptr);
                 request->send(200, "application/json", "{\"status\": \"OK\"}");
             } else {
-                Track* track = trackManager->getTrackById(trackId);
-                if (track) {
+                Track track;
+                if (trackManager->getTrack(trackId, track)) {
                     conf->setSelectedTrackId(trackId);
-                    timer->setTrack(track);
+                    timer->setTrack(&track);
                     request->send(200, "application/json", "{\"status\": \"OK\"}");
                 } else {
                     request->send(404, "application/json", "{\"status\": \"ERROR\", \"message\": \"Track not found\"}");
@@ -4421,16 +4428,10 @@ EEPROM:\n";
         doc["totalDistance"] = timer->getTotalDistance();
         doc["distanceRemaining"] = timer->getDistanceRemaining();
         
-        Track* selectedTrack = timer->getSelectedTrack();
-        if (selectedTrack) {
-            doc["trackId"] = selectedTrack->trackId;
-            doc["trackName"] = selectedTrack->name;
-            doc["trackDistance"] = selectedTrack->distance;
-        } else {
-            doc["trackId"] = 0;
-            doc["trackName"] = "";
-            doc["trackDistance"] = 0.0f;
-        }
+        const Track selectedTrack = timer->getSelectedTrack();
+        doc["trackId"] = selectedTrack.trackId;
+        doc["trackName"] = selectedTrack.name;
+        doc["trackDistance"] = selectedTrack.distance;
         
         String json;
         serializeJson(doc, json);

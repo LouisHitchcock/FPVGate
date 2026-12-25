@@ -50,6 +50,13 @@
   - A lost connection no longer freezes the sample counter or discards the recording, cancelling during the countdown stops it, and the wizard says when a save failed.
   - The recording uses 25 KB of memory only once the wizard is opened.
 - The RSSI Debug window shows the gate's thresholds and connection state again.
+- The gate keeps its own copy of the selected track. Adding, deleting or reloading tracks could leave a race reading freed memory. Track files are written beside the old one and swapped in, so a power cut cannot lose a track.
+- RX5808: the gate checks that the module took a new channel and sends it again, up to twice. It used to notice the miss and carry on timing on the old channel.
+- Editing the laps of a saved single-pilot race no longer counts the Gate 1 time as a lap in the fastest, median and best 3.
+- Old single-pilot RSSI traces are read from the card in pieces. A 15-minute trace needed one 45 KB block of memory, and the gate restarted when there was none.
+- LED flashes for race start, laps and race stop work on every board with RGB LEDs, not only the DevKitC.
+- Choosing the C5 receiver without a restart now pauses it for settings saves, as at power-on.
+- The gate refuses out-of-range frequencies and lap limits, keeps Exit below Enter, and refuses Wi-Fi names and passwords over 32 characters instead of cutting them short.
 
 ### rc.2
 

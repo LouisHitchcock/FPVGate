@@ -2,6 +2,7 @@
 #define RACE_RSSI_RECORDER_H
 
 #include <Arduino.h>
+#include <functional>
 #include <vector>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -39,7 +40,9 @@ struct RaceRssiMeta {
 // once the whole document has been written, because ESPAsyncWebServer treats
 // a zero-length chunk as end of response.
 struct MarshalRssiStream {
-    std::vector<uint8_t> samples;
+    // Copies samples from an index onwards and returns how many it could.
+    std::function<size_t(size_t, uint8_t*, size_t)> read;
+    uint32_t sampleCount = 0;
     String head;
 
     size_t fill(uint8_t* buffer, size_t maxLen) {
@@ -49,8 +52,10 @@ struct MarshalRssiStream {
                 buffer[written++] = (uint8_t)pending[pendingPos++];
             } else if (headPos < (size_t)head.length()) {
                 buffer[written++] = (uint8_t)head[headPos++];
-            } else if (sampleIdx < samples.size()) {
-                queueSample();
+            } else if (sampleIdx < sampleCount) {
+                // A card that stops answering ends the array early, so the
+                // reply is still complete JSON.
+                if (!queueSample()) sampleCount = sampleIdx;
             } else if (!tailQueued) {
                 tailQueued = true;
                 pending[0] = ']';
@@ -72,13 +77,24 @@ struct MarshalRssiStream {
     uint8_t pendingPos = 0;
     bool tailQueued = false;
 
-    void queueSample() {
+    uint8_t block[64];
+    uint8_t blockPos = 0;
+    uint8_t blockLen = 0;
+
+    bool queueSample() {
+        if (blockPos == blockLen) {
+            blockPos = 0;
+            const size_t want = sampleCount - sampleIdx < sizeof(block) ? sampleCount - sampleIdx : sizeof(block);
+            blockLen = read ? (uint8_t)read(sampleIdx, block, want) : 0;
+            if (!blockLen) return false;
+        }
         pendingLen = 0;
         pendingPos = 0;
         if (sampleIdx) {
             pending[pendingLen++] = ',';
         }
-        uint8_t v = samples[sampleIdx++];
+        const uint8_t v = block[blockPos++];
+        ++sampleIdx;
         if (v >= 100) {
             pending[pendingLen++] = (char)('0' + (v / 100));
         }
@@ -86,6 +102,7 @@ struct MarshalRssiStream {
             pending[pendingLen++] = (char)('0' + ((v / 10) % 10));
         }
         pending[pendingLen++] = (char)('0' + (v % 10));
+        return true;
     }
 };
 
@@ -109,7 +126,6 @@ class RaceRssiRecorder {
     bool attachToRace(uint32_t timestamp, RaceRssiMeta& outMeta);
     static String sidecarPathForTimestamp(uint32_t timestamp);
     static String sidecarBasenameForTimestamp(uint32_t timestamp);
-    static bool loadSamples(Storage* storage, const String& basename, RaceRssiMeta& meta, std::vector<uint8_t>& samples);
     static bool readMetaFromFile(Storage* storage, const String& path, RaceRssiMeta& meta);
     void cleanupOrphans();
 

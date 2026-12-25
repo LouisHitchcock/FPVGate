@@ -147,6 +147,8 @@ int main() {
     assert(restarted.updateLaps(205, {1000, 11000}));
     assert(restarted.getRaceByTimestamp(205, old) == RaceHistory::Lookup::Found);
     assert(old.name == "Reviewed" && old.lapTimes.back() == 11000);
+    // 1000 is the run to Gate 1, so it is nobody's fastest lap.
+    assert(old.fastestLap == 11000 && old.medianLap == 11000 && old.best3LapsTotal == 0);
     assert(disk.exists(legacyPath) && restarted.getRaceCount() == 201);
     disk.failReplace = true;
     assert(!restarted.updateRace(205, "Failed edit", "", 0, ""));
