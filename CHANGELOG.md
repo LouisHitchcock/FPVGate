@@ -22,6 +22,17 @@
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
 
+- RX5808 races (single receiver) no longer lose or mix laps:
+  - Each race starts with an empty lap table. Laps from the last race used to carry over, so max laps could end the next one on its first pass.
+  - If the gate does not answer Stop, the race stays running on the page with Stop still available. Lap and heat limits keep trying.
+  - A race the gate cannot save is reported, kept in the browser and retried. It is never dropped silently.
+  - A race stopped from ELRS, the LCD, the API or another page is saved, once. The gate keeps the finished race's laps until the next start or clear, and pages that slept or lost Wi-Fi fetch what they missed (`GET /timer/race`).
+  - Opening or reloading a page no longer clears the laps of a running race. It joins the race instead.
+  - The LCD's saved races hold every lap in order, not the last ten, and get a usable date without internet time. Gate 1 no longer counts as the best lap on the LCD or in `GET /api/v1/race`.
+  - Laps added by hand count on the gate too.
+  - Replaying a saved race to the overlays no longer adds its laps to the Race tab, and is refused while a race is running.
+  - The race clock follows real time in background tabs.
+
 ### rc.2
 
 - Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.

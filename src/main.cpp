@@ -115,6 +115,7 @@ static uint8_t g_currentSystem = 0;   // 0=Analog, 1=DJI, 2=HDZero, 3=WalkSnail
 // Deferred race save: avoid holding SPI mutex during stop transition (SD + LCD share bus)
 static RaceSession s_pendingLcdRaceSave;
 static bool s_pendingLcdRaceSaveFlag = false;
+static uint32_t s_pendingLcdRaceKey = 0;
 
 // System definitions: { firstBandIdx, bandCount }
 static const struct { uint8_t first; uint8_t count; } g_systemBands[] = {
@@ -712,14 +713,25 @@ void setup() {
     }
 }
 
+#if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
+static void flushLcdRaceSave() {
+    if (!s_pendingLcdRaceSaveFlag) return;
+    s_pendingLcdRaceSaveFlag = false;
+    // Without internet time the clock counts from power-on, so keep the race
+    // newer than, and distinct from, everything already saved.
+    s_pendingLcdRaceSave.timestamp = std::max((uint32_t)time(nullptr), raceHistory.latestTimestamp() + 1);
+    // Claimed before the slow write, so a page saving the same race meanwhile
+    // updates this record rather than adding another.
+    ws.soloRaceSaved(s_pendingLcdRaceKey, s_pendingLcdRaceSave.timestamp, true);
+    if (!raceHistory.saveRace(s_pendingLcdRaceSave)) ws.soloRaceSaveFailed(s_pendingLcdRaceKey);
+}
+#endif
+
 #ifdef ENABLE_POWER_SWITCH
 #if defined(WAVESHARE_ESP32S3_LCD2) && defined(LCD_BACKLIGHT)
 static void shutdownForDeepSleep() {
 #if ENABLE_LCD_UI
-    if (s_pendingLcdRaceSaveFlag) {
-        s_pendingLcdRaceSaveFlag = false;
-        raceHistory.saveRace(s_pendingLcdRaceSave);
-    }
+    flushLcdRaceSave();
 #endif
     timer.handleLapTimerUpdate(millis());
     config.write();
@@ -825,14 +837,21 @@ void loop() {
         }
     }
     
+    // Laps added on the web page count on the gate too: they belong in the
+    // saved race, and the next lap is timed from them.
+    uint32_t webLap;
+    if (ws.consumePendingLap(webLap)) {
+        if (config.getReceiverRadio() != 2 && timer.isRaceRunning()) timer.addManualLap(webLap);
+#if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
+        if (g_lcdUi) g_lcdUi->addLap(webLap);
+#endif
+    }
+
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
     // Feed live RSSI and timing data to LCD UI
     if (g_lcdUi) {
         // Deferred race save from previous LCD Stop (runs one loop later to avoid holding SPI during stop)
-        if (s_pendingLcdRaceSaveFlag) {
-            s_pendingLcdRaceSaveFlag = false;
-            raceHistory.saveRace(s_pendingLcdRaceSave);
-        }
+        flushLcdRaceSave();
         g_lcdUi->updateRSSI(timer.getRssi());
         g_lcdUi->setStatusBarIndicators(ws.isLcdWifiIndicatorOn());
         // Keep the LCD countdown style in sync with config (cheap)
@@ -879,7 +898,7 @@ void loop() {
             timer.getLapTimesForSave(laps);
             if (config.getReceiverRadio() != 2 && !laps.empty()) {
                 s_pendingLcdRaceSave = {};
-                s_pendingLcdRaceSave.timestamp = (uint32_t)time(nullptr);
+                s_pendingLcdRaceKey = timer.getRaceKey();
                 s_pendingLcdRaceSave.lapTimes = laps;
                 s_pendingLcdRaceSave.fastestLap = timer.getFastestLapMs();
                 s_pendingLcdRaceSave.best3LapsTotal = timer.getFastest3ConsecutiveMs();
@@ -1040,12 +1059,6 @@ void loop() {
             DEBUG("[LCD] Web threshold sync: enter=%d exit=%d\n", curEnter, curExit);
         }
         
-        // Forward web-originated laps and clears to LCD
-        uint32_t webLap;
-        if (ws.consumePendingLap(webLap)) {
-            timer.addManualLap(webLap);  // Update LapTimer state
-            g_lcdUi->addLap(webLap);     // Update LCD display
-        }
         if (ws.consumePendingClear()) {
             g_lcdUi->clearLaps();
         }

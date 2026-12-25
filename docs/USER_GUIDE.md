@@ -139,7 +139,10 @@ saved with the race and shown in History and Visual Marshal. See
 **Discard & Reset**. The race stays in RAM until one succeeds; Start and Clear
 are blocked meanwhile. See [Troubleshooting](TROUBLESHOOTING.md#sd-cards).
 
-Non-C5 races keep the browser-driven completion and history save. See
+Non-C5 races are stopped at their limits and saved by an open page. The gate
+keeps the last race's laps until the next start or clear, so a race stopped
+while no page was open is saved when one next connects. If the gate refuses a
+save, the race stays in that browser and **Retry Save** appears. See
 [gate race completion](GATE_RACE_COMPLETION.md).
 
 ## Race synchronization (multi-timer)

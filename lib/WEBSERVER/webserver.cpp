@@ -590,7 +590,28 @@ void Webserver::triggerClearLaps() {
         return;
     }
     sendSyncCommand(conf, "/timer/clearLaps");
+    timer->clearRaceLaps();
     pendingRaceState = "cleared";
+}
+
+void Webserver::soloRaceSaved(uint32_t key, uint32_t timestamp, bool byGate) {
+    if (!key) return;
+    portENTER_CRITICAL(&soloSaveMux_);
+    soloSave_ = {key, timestamp, (uint32_t)millis(), byGate};
+    portEXIT_CRITICAL(&soloSaveMux_);
+}
+
+void Webserver::soloRaceSaveFailed(uint32_t key) {
+    portENTER_CRITICAL(&soloSaveMux_);
+    if (soloSave_.key == key) soloSave_ = {};
+    portEXIT_CRITICAL(&soloSaveMux_);
+}
+
+Webserver::SoloSave Webserver::soloSave() {
+    portENTER_CRITICAL(&soloSaveMux_);
+    const SoloSave copy = soloSave_;
+    portEXIT_CRITICAL(&soloSaveMux_);
+    return copy;
 }
 
 void Webserver::triggerConfigUpdated() {
@@ -1747,6 +1768,7 @@ EEPROM:\n";
             return;
         }
         elrsBackpack.clearSolo();
+        timer->clearRaceLaps();
         // Send sync to slaves first (if master)
         sendSyncCommand(conf, "/timer/clearLaps");
         // Broadcast clearLaps event to all connected clients (including OSD)
@@ -1797,6 +1819,34 @@ EEPROM:\n";
         handleStop(request, false);
     });
 
+    // The current or last RX5808 race, so a page that missed laps, or a stop
+    // made elsewhere, can catch up before it saves.
+    server.on("/timer/race", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        JsonDocument doc(&webJsonAllocator);
+        if (conf->getReceiverRadio() == 2) {
+            doc["gateManaged"] = true;
+        } else {
+            char gate[13];
+            snprintf(gate, sizeof(gate), "%012llx", ESP.getEfuseMac());
+            const uint32_t key = timer->getRaceKey();
+            const SoloSave saved = soloSave();
+            doc["gate"] = gate;
+            doc["key"] = key;
+            doc["running"] = timer->isRaceRunning();
+            doc["elapsedMs"] = timer->getElapsedRaceTimeMs();
+            doc["lapElapsedMs"] = timer->getCurrentLapTimeMs();
+            doc["total"] = timer->getRaceLapTotal();
+            doc["savedTimestamp"] = key && saved.key == key ? saved.timestamp : 0;
+            std::vector<uint32_t> kept;
+            timer->getLapTimesForSave(kept);
+            auto laps = doc["laps"].to<JsonArray>();
+            for (uint32_t ms : kept) laps.add(ms);
+        }
+        String body;
+        serializeJson(doc, body);
+        request->send(200, "application/json", body);
+    });
+
     server.on("/timer/lap", HTTP_POST, [this](AsyncWebServerRequest *request) {
 #ifdef HAS_RGB_LED
         if (g_rgbLed) {
@@ -1843,8 +1893,19 @@ EEPROM:\n";
     });
     server.addHandler(addLapHandler);
 
-    // Playback endpoints - replay saved races
-    AsyncCallbackJsonWebHandler *playbackStartHandler = new AsyncCallbackJsonWebHandler("/timer/playbackStart", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+    // Playback endpoints - replay saved races to the overlays and LEDs. The
+    // "playback" event goes out just before each replayed one, so the race
+    // page does not take it for a real start, lap or stop.
+    auto playbackBlocked = [this](AsyncWebServerRequest *request) {
+        if (!timer->isRaceRunning()) {
+            events.send("1", "playback");
+            return false;
+        }
+        request->send(409, "application/json", "{\"status\":\"ERROR\",\"message\":\"A race is running\"}");
+        return true;
+    };
+    AsyncCallbackJsonWebHandler *playbackStartHandler = new AsyncCallbackJsonWebHandler("/timer/playbackStart", [this, playbackBlocked](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (playbackBlocked(request)) return;
         if (transportMgr) {
             transportMgr->broadcastRaceStateEvent("started");
         }
@@ -1856,7 +1917,12 @@ EEPROM:\n";
     });
     server.addHandler(playbackStartHandler);
 
-    AsyncCallbackJsonWebHandler *playbackLapHandler = new AsyncCallbackJsonWebHandler("/timer/playbackLap", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+    AsyncCallbackJsonWebHandler *playbackLapHandler = new AsyncCallbackJsonWebHandler("/timer/playbackLap", [this, playbackBlocked](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (json["lapTime"].isNull()) {
+            request->send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing lapTime\"}");
+            return;
+        }
+        if (playbackBlocked(request)) return;
         JsonObject jsonObj = json.as<JsonObject>();
         if (!jsonObj["lapTime"].isNull()) {
             uint32_t lapTimeMs = jsonObj["lapTime"].as<uint32_t>();
@@ -1877,7 +1943,8 @@ EEPROM:\n";
     });
     server.addHandler(playbackLapHandler);
 
-    AsyncCallbackJsonWebHandler *playbackStopHandler = new AsyncCallbackJsonWebHandler("/timer/playbackStop", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+    AsyncCallbackJsonWebHandler *playbackStopHandler = new AsyncCallbackJsonWebHandler("/timer/playbackStop", [this, playbackBlocked](AsyncWebServerRequest *request, JsonVariant &json) {
+        if (playbackBlocked(request)) return;
         if (transportMgr) {
             transportMgr->broadcastRaceStateEvent("stopped");
         }
@@ -3974,6 +4041,23 @@ EEPROM:\n";
         
         RaceSession race;
         race.timestamp = jsonObj["timestamp"];
+        const uint32_t raceKey = jsonObj["raceKey"] | 0u;
+        if (raceKey) {
+            const SoloSave saved = soloSave();
+            if (saved.key == raceKey) {
+                // The LCD's save has only the laps. A page that stopped with it
+                // adds the notes, track and other pilots to the same record; a
+                // page that wakes up later must not undo edits made since.
+                constexpr uint32_t REPLACE_GATE_SAVE_MS = 30000;
+                if (!saved.byGate || millis() - saved.atMs > REPLACE_GATE_SAVE_MS) {
+                    char body[72];
+                    snprintf(body, sizeof(body), "{\"status\":\"OK\",\"timestamp\":%lu,\"duplicate\":true}", (unsigned long)saved.timestamp);
+                    request->send(200, "application/json", body);
+                    return;
+                }
+                race.timestamp = saved.timestamp;
+            }
+        }
         race.fastestLap = jsonObj["fastestLap"];
         race.medianLap = jsonObj["medianLap"];
         race.best3LapsTotal = jsonObj["best3LapsTotal"];
@@ -4030,7 +4114,10 @@ EEPROM:\n";
         }
         
         bool success = history->saveRace(race);
-        request->send(200, "application/json", success ? "{\"status\": \"OK\"}" : "{\"status\": \"ERROR\"}");
+        if (success) soloRaceSaved(raceKey, race.timestamp, false);
+        char body[48];
+        snprintf(body, sizeof(body), "{\"status\":\"%s\",\"timestamp\":%lu}", success ? "OK" : "ERROR", (unsigned long)race.timestamp);
+        request->send(200, "application/json", body);
         led->on(200);
     });
 

@@ -50,7 +50,7 @@ function race({ mode, maxLaps = 0, pilot = "Ann", sync = 0, format = "full", pho
     updateLapCounter: () => {},
     updateAnalysisSectionVisibility: () => {},
     updateRaceLeader: () => {},
-    stopRace: () => { stops.push("stop"); stubs.stopRaceButton.disabled = true; },
+    stopRace: (o) => { stops.push("stop"); if (o?.automatic) spoken.push("settings.tts.race_complete"); stubs.stopRaceButton.disabled = true; },
     stopRaceButton: { disabled: false },
     setTimeout: (fn, delay) => { expect(delay).toBe(500); pending.push(fn); },
     maxLaps,
@@ -160,7 +160,7 @@ function c5RaceSandbox(mode, maxLaps = 0, gateManaged = false, extras = {}, form
     c5RaceResync: () => { throw new Error("Unexpected resync"); },
     maxLaps,
     stopRaceButton: { disabled: false },
-    stopRace: () => { stops.push("stop"); stubs.stopRaceButton.disabled = true; },
+    stopRace: (o) => { stops.push("stop"); if (o?.automatic) spoken.push("settings.tts.race_complete"); stubs.stopRaceButton.disabled = true; },
     setTimeout: (fn, delay) => { expect(delay).toBe(500); pending.push(fn); },
   };
   const api = new Function(...Object.keys(stubs),

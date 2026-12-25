@@ -71,7 +71,7 @@ Saved race results continue to use the existing paginated endpoint. [Race result
 
 | Endpoint | Response |
 | --- | --- |
-| `GET /api/v1/race` | Race state, elapsed time in milliseconds, lap and time limits, heat step, group name and per-slot laps, best lap and last lap in milliseconds. |
+| `GET /api/v1/race` | Race state, elapsed time in milliseconds, lap and time limits, heat step, group name and per-slot laps, best lap and last lap in milliseconds. Gate 1 (start to first pass) is not a lap and is left out for every receiver. A finished race's laps stay listed until the next start or clear. |
 | `POST /api/v1/race/countdown` | Request the gate countdown cue. Returns HTTP 200 `{"ok":true}`. |
 | `POST /api/v1/race/start` | Start the gate race. Returns HTTP 200 `{"ok":true}` on single-pilot receivers, HTTP 202 `{"ok":true,"queued":true,"gateManaged":true}` on C5, or HTTP 409 `{"ok":false,"error":"..."}` if busy/blocked. Watch the race stream for the resulting state. |
 | `POST /api/v1/race/stop` | Stop the race using the gate's normal result-saving path. Returns HTTP 200 `{"ok":true}` (or HTTP 202 `{"ok":true,"queued":true,"gateManaged":true}` on C5). |

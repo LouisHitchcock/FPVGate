@@ -77,6 +77,12 @@ class Webserver : public TransportInterface {
     bool consumePendingLap(uint32_t& lapMs);
     bool consumePendingClear();
 
+    // An RX5808 race can be stopped by a page, ELRS, the LCD or the API, and
+    // every open page then offers it for saving. The first save of a race key
+    // is kept; later ones are told where it went.
+    void soloRaceSaved(uint32_t key, uint32_t timestamp, bool byGate);
+    void soloRaceSaveFailed(uint32_t key);
+
     /** Pending LCD display event: show countdown or finish overlay (set by web timer handlers, consumed by main loop). */
     enum class PendingLcdEvent { None, Countdown, ShowFinish };
     void setPendingLcdEvent(PendingLcdEvent ev);
@@ -143,6 +149,15 @@ class Webserver : public TransportInterface {
     
     // Pending lap/clear for LCD (set by HTTP handlers, consumed by main loop)
     volatile uint32_t _pendingLcdLap = 0;
+    struct SoloSave {
+        uint32_t key = 0;
+        uint32_t timestamp = 0;
+        uint32_t atMs = 0;
+        bool byGate = false;
+    };
+    SoloSave soloSave_;
+    portMUX_TYPE soloSaveMux_ = portMUX_INITIALIZER_UNLOCKED;
+    SoloSave soloSave();
     volatile bool _hasLcdLap = false;
     // Set by /api/system/reboot. The restart is deferred to handleWebUpdate so
     // the response is actually delivered before the device goes down; zero

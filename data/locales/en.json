@@ -8,6 +8,10 @@
   "race": {
     "timer_default": "00:00:00s",
     "lap_counter": "Lap {n}",
+    "stop_failed": "The gate did not confirm the stop, so the race is still running. Check the connection and press Stop again.",
+    "save_failed": "{n} race(s) could not be saved to the gate. They are kept in this browser and will be retried when the gate answers.",
+    "save_failed_not_kept": "The race could not be saved to the gate or kept in this browser. Leave this page open and press Retry Save.",
+    "retry_save": "Retry Save",
     "c5_lap_capacity": "Race ended at the recording limit of 64 crossings per pilot, including Gate 1.",
     "lap_of": "Lap {n} / {total}",
     "ready": "Ready",
@@ -1239,6 +1243,8 @@
     "voltage_placeholder": "--V (--V/cell)"
   },
   "messages": {
+    "race_unsaved_discard": "The last race could not be saved. Continue and lose its laps?",
+    "race_stop_before_clear": "Stop the race before clearing its laps.",
     "confirm_clear_history": "Are you sure you want to clear all race history? This cannot be undone.",
     "config_imported": "Configuration imported successfully! Page will reload.",
     "calib_peaks_marked": "All peaks marked! Click \"Calculate Thresholds\"",

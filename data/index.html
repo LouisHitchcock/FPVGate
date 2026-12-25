@@ -208,6 +208,17 @@
           </div>
         </div>
         <div id="c5LapCapacityBanner" class="settings-callout settings-callout-warn" style="display: none;" role="status" data-i18n="race.c5_lap_capacity">Race ended at the recording limit of 64 crossings per pilot, including Gate 1.</div>
+        <div id="raceStopFailedBanner" class="settings-callout settings-callout-warn" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #f59e0b; background: rgba(245,158,11,0.14);" role="alert">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span data-message style="font-weight: 600;"></span>
+          </div>
+        </div>
+        <div id="raceSaveFailedBanner" class="settings-callout settings-callout-warn" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #f59e0b; background: rgba(245,158,11,0.14);" role="alert">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span data-message style="font-weight: 600;"></span>
+            <button type="button" onclick="retryRaceSave()" data-i18n="race.retry_save">Retry Save</button>
+          </div>
+        </div>
         <div id="c5SaveFailedBanner" class="settings-callout settings-callout-warn" style="display: none; margin: 10px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #f59e0b; background: rgba(245,158,11,0.14);" role="alert">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
             <span id="c5SaveFailedMessage" style="font-weight: 600;">Race history could not be saved.</span>

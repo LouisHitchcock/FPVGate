@@ -117,6 +117,7 @@ void LapTimer::start() {
     // that can false-trigger the first lap. The step limiter rate-limits
     // output changes anyway, so a reset provides no benefit.
 
+    clearRaceLaps();
     raceStartTimeMs = millis();
     startTimeMs = raceStartTimeMs;
     state = RUNNING;
@@ -615,6 +616,7 @@ void LapTimer::finishLap() {
     } else {
         lapTimes[lapCount] = rssiPeakTimeMs - startTimeMs;
     }
+    recordRaceLap(lapTimes[lapCount]);
     // Record race-elapsed time at this crossing for RotorHazard timestamp
     lastCrossingRaceTimeMs = rssiPeakTimeMs - raceStartTimeMs;
     DEBUG("Lap finished, lap time = %u\n", lapTimes[lapCount]);
@@ -693,6 +695,7 @@ void LapTimer::addManualLap(uint32_t lapTimeMs) {
     
     // Store the lap time in the circular buffer
     lapTimes[lapCount] = lapTimeMs;
+    recordRaceLap(lapTimeMs);
     
     // Update distance tracking if track is set
     if (selectedTrack && selectedTrack->distance > 0) {
@@ -742,11 +745,24 @@ uint32_t LapTimer::getCurrentLapTimeMs() {
     return millis() - startTimeMs;
 }
 
+void LapTimer::recordRaceLap(uint32_t lapTimeMs) {
+    const uint32_t n = raceLapTotal;
+    if (n < LAPTIMER_RACE_LAPS) raceLaps[n] = lapTimeMs;
+    raceLapTotal = n + 1;   // last, so a reader never counts an unwritten lap
+}
+
+void LapTimer::clearRaceLaps() {
+    raceLapTotal = 0;
+    raceKey = raceKey ? raceKey + 1 : (esp_random() | 1u);
+}
+
+// Gate 1 is the run up to the first pass, not a lap, so it never counts here.
 uint32_t LapTimer::getFastestLapMs() {
     uint32_t fastest = UINT32_MAX;
-    for (uint8_t i = 0; i < LAPTIMER_LAP_HISTORY; i++) {
-        if (lapTimes[i] > 0 && lapTimes[i] < fastest) {
-            fastest = lapTimes[i];
+    const uint32_t kept = keptRaceLaps();
+    for (uint32_t i = 1; i < kept; i++) {
+        if (raceLaps[i] > 0 && raceLaps[i] < fastest) {
+            fastest = raceLaps[i];
         }
     }
     uint32_t result = (fastest == UINT32_MAX) ? 0 : fastest;
@@ -765,16 +781,16 @@ uint32_t LapTimer::getFastest3ConsecutiveMs() {
 
     if (doLog) DEBUG("getFastest3ConsecutiveMs: lapCount=%u, wraparound=%d\n", lapCount, lapCountWraparound);
 
-    if (lapCount < 3 && !lapCountWraparound) {
-        if (doLog) DEBUG("  Not enough laps yet (need 3)\n");
+    const uint32_t kept = keptRaceLaps();
+    if (kept < 4) {
+        if (doLog) DEBUG("  Not enough laps yet (need Gate 1 and 3 laps)\n");
         return 0;
     }
 
     uint32_t fastestSum = UINT32_MAX;
-    for (uint8_t i = 0; i < LAPTIMER_LAP_HISTORY - 2; i++) {
-        if (lapTimes[i] > 0 && lapTimes[i+1] > 0 && lapTimes[i+2] > 0) {
-            uint32_t sum = lapTimes[i] + lapTimes[i+1] + lapTimes[i+2];
-            if (doLog) DEBUG("  Window[%u]: %u + %u + %u = %u\n", i, lapTimes[i], lapTimes[i+1], lapTimes[i+2], sum);
+    for (uint32_t i = 1; i + 2 < kept; i++) {
+        if (raceLaps[i] > 0 && raceLaps[i+1] > 0 && raceLaps[i+2] > 0) {
+            uint32_t sum = raceLaps[i] + raceLaps[i+1] + raceLaps[i+2];
             if (sum < fastestSum) {
                 fastestSum = sum;
             }
@@ -794,12 +810,8 @@ uint8_t LapTimer::getLapCount() {
 
 void LapTimer::getLapTimesForSave(std::vector<uint32_t>& out) const {
     out.clear();
-    uint8_t n = lapCountWraparound ? LAPTIMER_LAP_HISTORY : lapCount;
-    for (uint8_t i = 0; i < n; i++) {
-        if (lapTimes[i] > 0) {
-            out.push_back(lapTimes[i]);
-        }
-    }
+    const uint32_t kept = keptRaceLaps();
+    out.assign(raceLaps, raceLaps + kept);
 }
 
 void LapTimer::startCalibrationWizard() {

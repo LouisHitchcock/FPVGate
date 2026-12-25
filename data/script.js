@@ -503,6 +503,7 @@ function setupWiFiEvents() {
         console.log("[SSE] Connection OPEN - readyState:", eventSource.readyState);
         eventSourceReconnectAttempts = 0; // Reset counter on successful connect
         if (c5ReceiverSelected()) c5RaceResync();
+        else catchUpSoloRace();
         updateConnectionStatus("WiFi", true);
         window.lastSSEEvent = Date.now();
 
@@ -592,7 +593,12 @@ function setupWiFiEvents() {
         window.lastSSEEvent = Date.now();
         var lap = (parseFloat(e.data) / 1000).toFixed(2);
         console.log("[SSE] LAP EVENT RECEIVED - raw:", e.data, "formatted:", lap);
-        if (!c5ReceiverSelected()) addLap(lap);
+        if (takePlaybackEcho()) return;
+        if (c5ReceiverSelected()) return;
+        // Already in the laps just fetched from the gate.
+        if (Date.now() - soloLapsFetchedAt < 3000 && lapTimes.length &&
+            Math.round(lapTimes[lapTimes.length - 1] * 1000) === Number(e.data)) return;
+        addLap(lap);
       },
       false
     );
@@ -601,10 +607,15 @@ function setupWiFiEvents() {
       "raceState",
       function (e) {
         console.log("[SSE] raceState event:", e.data);
+        if (takePlaybackEcho()) return;
         handleRaceStateEvent(e.data);
       },
       false
     );
+
+    // Sent just before each start, lap and stop of a replayed race. Those are
+    // for the overlays and LEDs, not for this page's own race.
+    eventSource.addEventListener("playback", function () { playbackEcho = true; }, false);
     
     eventSource.addEventListener(
       "slaveLap",
@@ -669,6 +680,13 @@ function handleRaceStateEvent(state) {
       beep(500, 880, "square");
       if (navigator.vibrate) navigator.vibrate(500);
     }
+    // An RX5808 race started from ELRS, the LCD, the API or another page: the
+    // last race's laps must not count towards this one.
+    const soloStart = !c5ReceiverSelected();
+    if (soloStart && lapTimes.length) {
+      if (!currentRaceSessionTimestamp && raceSyncMode !== 2) saveCurrentRace();
+      beginFreshLaps();
+    }
     currentRaceSessionTimestamp = null;
     // Race started (from master or local)
     raceRunning = true;
@@ -682,11 +700,16 @@ function handleRaceStateEvent(state) {
     startRaceTimer();
     updateRaceButtons();
     clearRaceLeader();
+    if (soloStart) {
+      armHeatLimit();
+      syncSoloRace();   // learns the race's key for saving
+    }
     console.log("[Sync] Race started via SSE");
     if (c5ReceiverSelected()) c5RaceResync().then((d) => { if (d && d.timestamp) c5ObservedTimestamp = d.timestamp; });
   } else if (state === "stopped") {
     // Race stopped (e.g. from LCD) â€“ stop timer and reset displays like stopRace()
     raceRunning = false;
+    cancelHeatLimit();
     if (audioAnnouncer?.endRacePlayback) audioAnnouncer.endRacePlayback();
     stopRaceTimer();
     timer.innerHTML = i18n.t("race.timer_default");
@@ -700,12 +723,20 @@ function handleRaceStateEvent(state) {
     announceRaceStoppedOnce();
     if (c5ReceiverSelected()) {
       completeC5RaceInBrowser().catch((err) => { console.error("[C5] Save status:", err); alert(err.message); });
+    } else if (!stopRequest) {
+      // Stopped from ELRS, the LCD, the API or another page. That page saves
+      // first if it can (it may hold notes); this one makes sure.
+      setTimeout(() => { if (!raceRunning && !stopRequest) catchUpSoloRace(); }, 1500);
     }
   } else if (state === "cleared") {
-    // Laps cleared - reset UI
-    raceRunning = false;
-    if (audioAnnouncer?.endRacePlayback) audioAnnouncer.endRacePlayback();
-    stopRaceTimer();
+    // Laps cleared - reset UI. The gate can clear an RX5808 race's laps
+    // without stopping it, so keep Stop and the clock while it still runs.
+    if (c5ReceiverSelected() || !raceRunning) {
+      raceRunning = false;
+      if (audioAnnouncer?.endRacePlayback) audioAnnouncer.endRacePlayback();
+      stopRaceTimer();
+    }
+    soloRace.key = 0;
     resetLapDisplay();
     updateRaceButtons();
     console.log("[Sync] Laps cleared via SSE");
@@ -716,6 +747,7 @@ function handleRaceStateEvent(state) {
 
 // Reset lap display without sending commands
 function resetLapDisplay() {
+  lapSession = {};
   lapNo = -1;
   lapTimes = [];
   updateLapCounter();
@@ -724,6 +756,7 @@ function resetLapDisplay() {
   }
   updateRaceNotesIndicator();
   currentRaceSessionTimestamp = null;
+  unsavedRaceTimestamp = 0;
   
   // Clear lap analysis
   const analysisContent = document.getElementById("analysisContent");
@@ -1270,8 +1303,7 @@ function handleC5RaceLap(d) {
     if (!c5GateManaged && c5Race.racers.every((r) => c5Race.finished[r.slot])) {
       setTimeout(function () {
         if (!stopRaceButton.disabled) {
-          stopRace();
-          queueSpeak(`<p>${i18n.t("settings.tts.race_complete")}</p>`);
+          stopRace({ automatic: true });
         }
       }, 500);
     }
@@ -1678,39 +1710,22 @@ function saveMasterHostname() {
 // Race running state
 var raceRunning = false;
 
-// Start race timer display (no HTTP call)
-function startRaceTimer() {
+// Start race timer display (no HTTP call). The elapsed times are for a race
+// that was already running when this page caught up with it.
+function startRaceTimer(elapsedMs = 0, lapElapsedMs = elapsedMs) {
   if (timerInterval) {
     clearInterval(timerInterval);
   }
-  
-  var millis = 0;
-  var seconds = 0;
-  var minutes = 0;
-  
-  // Track current lap start time
-  currentLapStartMs = Date.now();
-  
+
+  // Read the clock on every tick instead of counting ticks: browsers slow
+  // timers down in background tabs and on busy phones.
+  const startedAt = Date.now() - elapsedMs;
+  currentLapStartMs = Date.now() - lapElapsedMs;
+
   timerInterval = setInterval(function () {
-    millis += 1;
-    if (millis == 100) {
-      millis = 0;
-      seconds++;
-      if (seconds == 60) {
-        seconds = 0;
-        minutes++;
-        if (minutes == 60) {
-          minutes = 0;
-        }
-      }
-    }
-    // Total race time
-    let m = minutes < 10 ? "0" + minutes : minutes;
-    let s = seconds < 10 ? "0" + seconds : seconds;
-    let ms = millis < 10 ? "0" + millis : millis;
-    timer.innerHTML = `${m}:${s}:${ms}` + i18n.t("race.table.seconds_short");
-    
-    // Current lap time
+    const centis = Math.floor((Date.now() - startedAt) / 10);
+    const two = (n) => String(n).padStart(2, "0");
+    timer.innerHTML = `${two(Math.floor(centis / 6000) % 60)}:${two(Math.floor(centis / 100) % 60)}:${two(centis % 100)}` + i18n.t("race.table.seconds_short");
     updateCurrentLapTimer();
   }, 10);
 }
@@ -1721,6 +1736,216 @@ function stopRaceTimer() {
     clearInterval(timerInterval);
     timerInterval = null;
   }
+}
+
+// ============================================
+// RX5808 race: catching up with the gate and keeping unsaved races
+// ============================================
+
+var playbackEcho = false;       // the next start, lap or stop is a replay's
+var soloRace = { gate: "", key: 0 };
+var stopRequest = null;         // promise while a Stop is waiting on the gate
+var unsavedRaceTimestamp = 0;   // the shown race's save failed; retry as this
+var unsavedRaceKept = true;     // whether that race is stored in this browser
+var lapSession = {};            // replaced whenever the lap table starts afresh
+var soloLapsFetchedAt = 0;
+var soloRaceReady = false;      // settings loaded, so a save has the pilot's name
+const UNSAVED_RACES_KEY = "fpvgate.unsavedRaces";
+
+function takePlaybackEcho() {
+  const echo = playbackEcho;
+  playbackEcho = false;
+  return echo;
+}
+
+async function fetchJsonWithin(ms, url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ms);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// Empty lap table for the next race. Notes typed before the first race of a
+// session are for the coming race, so they stay; notes on finished laps go.
+function beginFreshLaps() {
+  const notes = !lapTimes.length && raceNotesInput ? raceNotesInput.value : "";
+  resetLapDisplay();
+  if (notes) {
+    raceNotesInput.value = notes;
+    updateRaceNotesIndicator();
+  }
+  soloRace.key = 0;
+}
+
+// Take over the gate's own record of the RX5808 race. The gate has every lap;
+// a page that slept, reloaded or lost Wi-Fi does not. Returns null when there
+// is no answer or a C5 is in charge.
+async function syncSoloRace() {
+  let state;
+  try {
+    state = await fetchJsonWithin(5000, "/timer/race", { cache: "no-store" });
+  } catch (err) {
+    console.warn("[Race] Could not read the race from the gate:", err);
+    return null;
+  }
+  if (!state || state.gateManaged || !Array.isArray(state.laps) || c5ReceiverSelected()) return null;
+
+  // The laps shown belong to a race before the gate's: this page missed the
+  // change. Save them before they are replaced.
+  if (soloRace.key && state.key && state.key !== soloRace.key && lapTimes.length && !currentRaceSessionTimestamp && raceSyncMode !== 2) {
+    await saveCurrentRace();
+    beginFreshLaps();
+  }
+  soloRace = { gate: state.gate || "", key: state.key || 0 };
+
+  // A lap can reach this page while the answer is on its way, so during a
+  // race never go back to fewer laps.
+  const complete = state.laps.length >= state.total;
+  if (soloRace.key && complete && (!state.running || state.laps.length >= lapTimes.length)) {
+    const changed = state.laps.length !== lapTimes.length;
+    lapTimes = state.laps.map((ms) => ms / 1000);
+    lapNo = lapTimes.length - 1;
+    if (changed) {
+      soloLapsFetchedAt = Date.now();
+      updateLapCounter();
+      renderUnifiedRaceView();
+      updateAnalysisSectionVisibility();
+    }
+  }
+  if (state.running && !raceRunning) {
+    raceRunning = true;
+    currentRaceSessionTimestamp = null;
+    startRaceTimer(state.elapsedMs, state.lapElapsedMs);
+    armHeatLimit(state.elapsedMs);
+    updateRaceButtons();
+  } else if (!state.running) {
+    if (raceRunning && !stopRequest) showSoloRaceStopped();
+    if (state.savedTimestamp && lapTimes.length) currentRaceSessionTimestamp = state.savedTimestamp;
+  }
+  const practising = typeof practiceMode !== "undefined" && practiceMode;
+  if (state.running && !practising && maxLaps > 0 && lapNo >= maxLaps) stopRace({ automatic: true });
+  return state;
+}
+
+// After a reconnect, a reload or a stop made elsewhere: catch up, then save
+// the race if nobody has.
+async function catchUpSoloRace() {
+  if (!soloRaceReady) return;
+  const state = await syncSoloRace();
+  if (!state || state.running || raceRunning || raceSyncMode === 2) return;
+  if (state.savedTimestamp) loadRaceHistory();
+  else if (lapTimes.length && !currentRaceSessionTimestamp) await saveCurrentRace();
+  await retryUnsavedRaces();
+}
+
+function showSoloRaceStopped() {
+  raceRunning = false;
+  cancelHeatLimit();
+  if (audioAnnouncer?.endRacePlayback) audioAnnouncer.endRacePlayback();
+  stopRaceTimer();
+  timer.innerHTML = i18n.t("race.timer_default");
+  currentLapStartMs = 0;
+  const currentLapTimerEl = document.getElementById("currentLapTimer");
+  if (currentLapTimerEl) currentLapTimerEl.textContent = "00:00:00s";
+  stopDistancePolling();
+  updateRaceButtons();
+}
+
+function setRaceNotice(id, text) {
+  const banner = document.getElementById(id);
+  if (!banner) return;
+  banner.style.display = text ? "" : "none";
+  const message = banner.querySelector("[data-message]");
+  if (message) message.textContent = text || "";
+}
+
+// Races the gate did not accept, kept in this browser until it does.
+function readUnsavedRaces() {
+  try {
+    const races = JSON.parse(localStorage.getItem(UNSAVED_RACES_KEY) || "[]");
+    return Array.isArray(races) ? races : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function writeUnsavedRaces(races) {
+  let kept = true;
+  try {
+    if (races.length) localStorage.setItem(UNSAVED_RACES_KEY, JSON.stringify(races));
+    else localStorage.removeItem(UNSAVED_RACES_KEY);
+  } catch (err) {
+    console.error("[Race] Could not keep the unsaved race in this browser:", err);
+    kept = false;
+  }
+  return kept;
+}
+
+function showUnsavedRaces() {
+  const count = readUnsavedRaces().length;
+  const lost = unsavedRaceTimestamp && !unsavedRaceKept;
+  setRaceNotice("raceSaveFailedBanner", lost ? i18n.t("race.save_failed_not_kept") : count ? i18n.t("race.save_failed", { n: count }) : "");
+}
+
+function keepUnsavedRace(race) {
+  const races = readUnsavedRaces().filter((r) => r.timestamp !== race.timestamp);
+  races.push(race);
+  return writeUnsavedRaces(races);
+}
+
+function dropUnsavedRace(timestamp) {
+  const races = readUnsavedRaces();
+  const left = races.filter((r) => r.timestamp !== timestamp);
+  if (left.length !== races.length) writeUnsavedRaces(left);
+}
+
+function postRace(race) {
+  return fetchJsonWithin(20000, "/races/save", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(race),
+  }).then((data) => {
+    if (!data || data.status !== "OK") throw new Error("Race save failed");
+    return data;
+  });
+}
+
+// Retry Save button: the race on screen first, in case it is only there.
+async function retryRaceSave() {
+  if (unsavedRaceTimestamp && !raceRunning) await saveCurrentRace();
+  await retryUnsavedRaces();
+}
+
+let retryingRaces = false;
+async function retryUnsavedRaces() {
+  if (retryingRaces || raceRunning || pendingRaceSavePromise || c5ReceiverSelected()) return;
+  retryingRaces = true;
+  let saved = 0;
+  try {
+    for (const race of readUnsavedRaces()) {
+      // Every gate's hotspot has the same address, so this may be another one.
+      if (race.gate && soloRace.gate && race.gate !== soloRace.gate) continue;
+      const data = await postRace(race);
+      if (data.gateManaged) break;   // a C5 gate answers for its own race
+      dropUnsavedRace(race.timestamp);
+      if (race.timestamp === unsavedRaceTimestamp) {
+        currentRaceSessionTimestamp = data.timestamp || race.timestamp;
+        unsavedRaceTimestamp = 0;
+      }
+      saved++;
+    }
+  } catch (err) {
+    console.warn("[Race] Unsaved race still not accepted:", err);
+  } finally {
+    retryingRaces = false;
+    showUnsavedRaces();
+  }
+  if (saved) loadRaceHistory();
 }
 
 // Update race control buttons based on race state
@@ -1937,8 +2162,13 @@ async function initializeApp(e) {
     addLapButton.disabled = true;
     clearInterval(timerInterval);
     timer.innerHTML = i18n.t("race.timer_default");
-    clearLaps();
-    updateRaceNotesIndicator();
+    // Only this page's table: opening a page must not clear the laps of a
+    // race that is running, or of one still waiting to be saved.
+    resetLapDisplay();
+    soloRaceReady = true;
+    if (c5ReceiverSelected()) c5RaceResync();
+    else catchUpSoloRace();
+    showUnsavedRaces();
     // Already created up-front; keep call site as a safety net in case the
     // early createRssiChart() above failed for any reason.
     if (!rssiChart) createRssiChart();
@@ -3729,8 +3959,7 @@ function addLap(lapStr) {
     heatGraceActive = false;
     setTimeout(function () {
       if (!stopRaceButton.disabled) {
-        stopRace();
-        queueSpeak(`<p>${i18n.t("settings.tts.race_complete")}</p>`);
+        stopRace({ automatic: true });
       }
     }, 500); // Small delay to allow lap announcement
   }
@@ -3756,37 +3985,7 @@ async function startC5RaceTimer() {
 
 function startTimer() {
   if (c5ReceiverSelected() && c5GateManaged) return startC5RaceTimer();
-  var millis = 0;
-  var seconds = 0;
-  var minutes = 0;
-  
-  // Initialize current lap timer
-  currentLapStartMs = Date.now();
-  
-  timerInterval = setInterval(function () {
-    millis += 1;
-
-    if (millis == 100) {
-      millis = 0;
-      seconds++;
-
-      if (seconds == 60) {
-        seconds = 0;
-        minutes++;
-
-        if (minutes == 60) {
-          minutes = 0;
-        }
-      }
-    }
-    let m = minutes < 10 ? "0" + minutes : minutes;
-    let s = seconds < 10 ? "0" + seconds : seconds;
-    let ms = millis < 10 ? "0" + millis : millis;
-    timer.innerHTML = `${m}:${s}:${ms}` + i18n.t("race.table.seconds_short");
-    
-    // Update current lap timer
-    updateCurrentLapTimer();
-  }, 10);
+  startRaceTimer();
 
   return fetch("/timer/start?timestamp=" + Math.floor(Date.now() / 1000), {
     method: "POST",
@@ -4287,6 +4486,19 @@ async function startRace() {
     return;
   }
 
+  if (!c5ReceiverSelected()) {
+    if (raceRunning || stopRequest) return;
+    startRaceButton.disabled = true;
+    // The last race's laps are normally saved by now. If not, try again, and
+    // only ask when they would really be lost.
+    if (lapTimes.length && !currentRaceSessionTimestamp && !(await saveCurrentRace()) && !unsavedRaceKept &&
+        !confirm(i18n.t("messages.race_unsaved_discard"))) {
+      startRaceButton.disabled = false;
+      return;
+    }
+    beginFreshLaps();
+  }
+
   raceStopAnnouncementQueued = false;
 
   // Always read the current dropdown value at start, so a just-changed mode
@@ -4391,6 +4603,7 @@ async function startRace() {
     return;
   }
   startRaceButton.classList.remove("active");
+  if (!c5ReceiverSelected()) raceRunning = true;   // even if the started event is lost
   stopRaceButton.disabled = false;
   addLapButton.disabled = false;
 
@@ -4403,121 +4616,131 @@ async function startRace() {
   // Start polling distance if tracks enabled
   startDistancePolling();
 
-  // Auto-stop the race after maxHeatTime30s * 30 seconds (0 = unlimited).
-  // Guarded by stopRaceButton.disabled in case stopRace already ran.
+  armHeatLimit();
+
+  // Note: Sync commands now sent by master device directly (device-to-device)
+}
+
+function cancelHeatLimit() {
   if (heatTimeoutId) {
     clearTimeout(heatTimeoutId);
     heatTimeoutId = null;
   }
   heatGraceActive = false;
-  raceHeatMs = !isPractice && maxHeatTime30s > 0 ? maxHeatTime30s * 30 * 1000 : 0;
-  raceGraceMs = raceHeatMs ? finishGraceS * 1000 : 0;
-  if (raceHeatMs) {
-    const heatMs = raceHeatMs;
-    // A gate-managed C5 race stops itself; the browser only announces.
-    const browserStops = !c5ReceiverSelected() || !c5GateManaged;
-    const finishHeat = () => {
-      heatTimeoutId = null;
-      heatGraceActive = false;
-      if (browserStops && !stopRaceButton.disabled) {
-        console.log("[Race] Heat time and finish grace over - stopping race");
-        stopRace();
-        queueSpeak(`<p>${i18n.t("settings.tts.race_complete")}</p>`);
-      }
-    };
-    console.log(`[Race] Heat time limit ${maxHeatTime30s * 30}s, finish grace ${finishGraceS}s`);
-    heatTimeoutId = setTimeout(function () {
-      heatTimeoutId = null;
-      if (stopRaceButton.disabled) return;
-      if (finishGraceS > 0) {
-        heatGraceActive = true;
-        queueSpeak(`<p>${i18n.t("settings.tts.finish_lap")}</p>`);
-        heatTimeoutId = setTimeout(finishHeat, finishGraceS * 1000);
-      } else finishHeat();
-    }, heatMs);
-  }
-
-  // Note: Sync commands now sent by master device directly (device-to-device)
 }
 
-function stopRace() {
+// Auto-stop the race after maxHeatTime30s * 30 seconds (0 = unlimited), plus
+// the finish grace. elapsedMs: how long the race had already been running.
+function armHeatLimit(elapsedMs = 0) {
+  cancelHeatLimit();
+  if (raceSyncMode === 2) return;   // the master stops the race
+  const isPractice = !!(typeof practiceMode !== "undefined" && practiceMode);
+  raceHeatMs = !isPractice && maxHeatTime30s > 0 ? maxHeatTime30s * 30 * 1000 : 0;
+  raceGraceMs = raceHeatMs ? finishGraceS * 1000 : 0;
+  if (!raceHeatMs) return;
+  // A gate-managed C5 race stops itself; the browser only announces.
+  const browserStops = !c5ReceiverSelected() || !c5GateManaged;
+  const finishHeat = () => {
+    heatTimeoutId = null;
+    heatGraceActive = false;
+    if (browserStops && !stopRaceButton.disabled) {
+      console.log("[Race] Heat time and finish grace over - stopping race");
+      stopRace({ automatic: true });
+    }
+  };
+  console.log(`[Race] Heat time limit ${maxHeatTime30s * 30}s, finish grace ${finishGraceS}s`);
+  heatTimeoutId = setTimeout(function () {
+    heatTimeoutId = null;
+    if (stopRaceButton.disabled) return;
+    if (finishGraceS > 0) {
+      heatGraceActive = true;
+      queueSpeak(`<p>${i18n.t("settings.tts.finish_lap")}</p>`);
+      heatTimeoutId = setTimeout(finishHeat, Math.max(0, raceGraceMs - Math.max(0, elapsedMs - raceHeatMs)));
+    } else finishHeat();
+  }, Math.max(0, raceHeatMs - elapsedMs));
+}
+
+// automatic: a lap or heat limit ended the race, not a button press.
+// Resolves once the race is stopped and saved, or the gate did not answer.
+function stopRace({ automatic = false } = {}) {
   // If slave mode, don't allow local race control
   if (raceSyncMode === 2) {
     console.log("[Race] Slave mode - race control disabled");
     return;
   }
-  // Cancel pending heat-time auto-stop (idempotent)
-  if (heatTimeoutId) {
-    clearTimeout(heatTimeoutId);
-    heatTimeoutId = null;
+  if (stopRequest) return stopRequest;
+  stopRaceButton.disabled = true;
+  stopRequest = requestStop(automatic).finally(() => { stopRequest = null; });
+  return stopRequest;
+}
+
+async function requestStop(automatic) {
+  try {
+    await fetchJsonWithin(8000, "/timer/stop", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+    });
+  } catch (err) {
+    console.error("Failed to stop timer:", err);
+    if (c5ReceiverSelected()) {
+      stopRaceButton.disabled = false;
+      c5RaceResync();
+      alert(err.message);
+      return;
+    }
+    // The reply can be lost after the gate has stopped; its stopped event
+    // says so. Otherwise it is still timing: keep the clock, laps and limits
+    // going and leave Stop usable.
+    if (raceRunning) {
+      stopRaceButton.disabled = false;
+      setRaceNotice("raceStopFailedBanner", i18n.t("race.stop_failed"));
+      if (automatic) setTimeout(() => { if (raceRunning) stopRace({ automatic: true }); }, 2000);
+      return;
+    }
   }
-  heatGraceActive = false;
+  setRaceNotice("raceStopFailedBanner", "");
+  cancelHeatLimit();
   announceRaceStoppedOnce();
+  if (automatic) queueSpeak(`<p>${i18n.t("settings.tts.race_complete")}</p>`);
   clearInterval(timerInterval);
   timer.innerHTML = i18n.t("race.timer_default");
-  
+
   // Reset current lap timer display
   currentLapStartMs = 0;
   const currentLapTimerEl = document.getElementById("currentLapTimer");
   if (currentLapTimerEl) currentLapTimerEl.textContent = "00:00:00s";
 
-  stopRaceButton.disabled = true;
   startRaceButton.disabled = false;
   addLapButton.disabled = true;
 
   // Stop distance polling
   stopDistancePolling();
 
+  // The laps stay on screen for the lap analysis until the next race starts
+  // or Clear Laps is pressed.
   const shouldOpenRaceNotes = openRaceNotesOnRaceEnd;
-  const afterStop = async () => {
-    if (c5ReceiverSelected()) await c5RaceResync();
-    if (c5ReceiverSelected() && c5GateManaged) {
-      currentRaceSessionTimestamp = await completeC5RaceInBrowser();
+  if (c5ReceiverSelected()) {
+    try {
+      await c5RaceResync();
+      if (c5GateManaged) {
+        currentRaceSessionTimestamp = await completeC5RaceInBrowser();
+        return;
+      }
+    } catch (err) {
+      console.error("Failed to finish the C5 race:", err);
+      c5RaceResync();
+      alert(err.message);
       return;
     }
-    // Auto-save after stop so the device can finalize its RSSI capture before
-    // saveCurrentRace attaches the sidecar to the race.
-    if (hasRaceLaps()) {
-      return saveCurrentRace().then(() => {
-        if (shouldOpenRaceNotes) {
-          openRaceNotesModal();
-        }
-      });
-    }
-    if (shouldOpenRaceNotes) {
-      openRaceNotesModal();
-    }
-    return Promise.resolve();
-  };
-
-  return fetch("/timer/stop", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-  })
-    .then((response) => response.json())
-    .then((response) => {
-      console.log("/timer/stop:" + JSON.stringify(response));
-      return afterStop();
-    })
-    .catch((err) => {
-      console.error("Failed to stop timer:", err);
-      if (c5ReceiverSelected()) c5RaceResync();
-      alert(err.message);
-    });
-
-  // Don't clear lapNo or lapTimes here - keep them visible until user clicks "Clear Laps"
-  // This allows the lap analysis to remain visible after the race ends
-  currentTotalDistance = 0;
-  currentDistanceRemaining = 0;
-  currentLapDistance = 0.0;
-  currentLapStartTime = 0;
-  lastCompletedLapTime = 0;
-  updateDistanceDisplay();
-  
-  // Note: Sync commands now sent by master device directly (device-to-device)
+  } else {
+    raceRunning = false;
+    updateRaceButtons();
+    await syncSoloRace();
+  }
+  // Auto-save after stop so the device can finalize its RSSI capture before
+  // saveCurrentRace attaches the sidecar to the race.
+  if (hasRaceLaps()) await saveCurrentRace();
+  if (shouldOpenRaceNotes) openRaceNotesModal();
 }
 
 async function clearLaps({ beforeHeat = false } = {}) {
@@ -4531,6 +4754,10 @@ async function clearLaps({ beforeHeat = false } = {}) {
   // If slave mode, don't allow local race control
   if (raceSyncMode === 2) {
     console.log("[Race] Slave mode - race control disabled");
+    return false;
+  }
+  if (!c5ReceiverSelected() && raceRunning) {
+    alert(i18n.t("messages.race_stop_before_clear"));
     return false;
   }
   const requestClear = () => fetch("/timer/clearLaps", {
@@ -4551,10 +4778,15 @@ async function clearLaps({ beforeHeat = false } = {}) {
     heatTimeoutId = null;
   }
   // Auto-save race if there are laps before clearing (only if it wasn't already saved on stopRace)
-  if (hasRaceLaps() && !currentRaceSessionTimestamp && !pendingRaceSavePromise) {
-    // Builds the race from the current state before its fetch, so the C5
-    // race can be reset straight after.
-    saveCurrentRace({ setAsCurrentSession: false });
+  if (c5ReceiverSelected()) {
+    if (hasRaceLaps() && !currentRaceSessionTimestamp && !pendingRaceSavePromise) {
+      // Builds the race from the current state before its fetch, so the C5
+      // race can be reset straight after.
+      saveCurrentRace({ setAsCurrentSession: false }).catch((err) => console.error("[C5] Save status:", err));
+    }
+  } else if (lapTimes.length && !currentRaceSessionTimestamp) {
+    if (!(await saveCurrentRace()) && !unsavedRaceKept && !confirm(i18n.t("messages.race_unsaved_discard"))) return false;
+    if (raceRunning) return false;   // started elsewhere meanwhile
   }
   c5RaceReset(false);
 
@@ -4571,6 +4803,9 @@ async function clearLaps({ beforeHeat = false } = {}) {
   }
   updateRaceNotesIndicator();
   currentRaceSessionTimestamp = null;
+  unsavedRaceTimestamp = 0;
+  soloRace.key = 0;
+  lapSession = {};
   
   // Reset current lap timer display
   currentLapStartMs = 0;
@@ -6134,6 +6369,7 @@ function escapeHtml(input) {
     .replace(/'/g, "&#39;");
 }
 
+// Resolves to the saved race's timestamp, or null if it could not be saved.
 function saveCurrentRace(options = {}) {
   const { setAsCurrentSession = true } = options;
   if (c5ReceiverSelected() && c5GateManaged) {
@@ -6181,7 +6417,9 @@ function saveCurrentRace(options = {}) {
     console.warn(`Did you select a track before starting the race? currentTrackId=${currentTrackId}`);
   }
 
-  const raceTimestamp = Math.floor(Date.now() / 1000);
+  // A retry reuses the timestamp: the gate files races by it, so a save that
+  // arrived without its reply getting back is replaced, not repeated.
+  const raceTimestamp = unsavedRaceTimestamp || Math.floor(Date.now() / 1000);
   const raceData = {
     timestamp: raceTimestamp,
     lapTimes: baseLaps.map((t) => Math.round(t * 1000)), // Convert to milliseconds
@@ -6266,29 +6504,32 @@ function saveCurrentRace(options = {}) {
     console.log(`[Race] Saving multi-pilot race with ${pilots.length} pilots`);
   }
 
-  pendingRaceSavePromise = fetch("/races/save", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(raceData),
-  })
-    .then((response) => response.json())
+  if (!c5ReceiverSelected()) {
+    raceData.gate = soloRace.gate;
+    raceData.raceKey = soloRace.key;
+  }
+  const session = lapSession;
+
+  pendingRaceSavePromise = postRace(raceData)
     .then((data) => {
-      if (!data || data.status !== "OK") {
-        throw new Error("Race save failed");
-      }
       console.log("Race saved:", data);
-      if (setAsCurrentSession) {
-        currentRaceSessionTimestamp = raceTimestamp;
+      // Another page or the LCD may have saved this race already.
+      const savedAs = data.timestamp || raceTimestamp;
+      dropUnsavedRace(raceTimestamp);
+      if (setAsCurrentSession && lapSession === session) {
+        currentRaceSessionTimestamp = savedAs;
+        unsavedRaceTimestamp = 0;
       }
+      showUnsavedRaces();
       if (c5Multi && typeof RaceEvent !== "undefined") RaceEvent.recordRace(raceData);
       loadRaceHistory();
-      return raceTimestamp;
+      return savedAs;
     })
     .catch((error) => {
       console.error("Error saving race:", error);
+      unsavedRaceKept = keepUnsavedRace(raceData);
+      if (lapSession === session) unsavedRaceTimestamp = raceTimestamp;
+      showUnsavedRaces();
       return null;
     })
     .finally(() => {
@@ -6692,6 +6933,7 @@ function closeRaceDetails() {
 let playbackInterval = null;
 let playbackTimeouts = [];
 let playbackStartTime = 0;
+let playbackBroadcasting = false;   // overlays were told a replay started
 let playbackTotalTime = 0;
 
 function playbackRace() {
@@ -6730,6 +6972,7 @@ function playbackRace() {
   let cumulativeTime = 0;
 
   // Broadcast race start
+  playbackBroadcasting = enableWebhooks;
   if (enableWebhooks) {
     fetch("/timer/playbackStart", {
       method: "POST",
@@ -6777,16 +7020,6 @@ function playbackRace() {
   // Schedule race stop
   const totalTime = lapTimes.reduce((sum, t) => sum + t, 0);
   const stopTimeout = setTimeout(() => {
-    if (enableWebhooks) {
-      fetch("/timer/playbackStop", {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-      }).catch((err) => console.error("Playback stop failed:", err));
-    }
-
     console.log("Playback: Race complete");
     stopPlayback();
   }, totalTime * 1000);
@@ -6801,6 +7034,16 @@ function stopPlayback() {
 
   if (playBtn) playBtn.style.display = "inline-block";
   if (stopBtn) stopBtn.style.display = "none";
+
+  // Also when stopped early, or the overlays' clocks would run on.
+  if (playbackBroadcasting) {
+    playbackBroadcasting = false;
+    fetch("/timer/playbackStop", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: "{}",
+    }).catch((err) => console.error("Playback stop failed:", err));
+  }
 
   // Hide playhead
   if (playhead) {

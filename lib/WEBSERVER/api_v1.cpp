@@ -1088,7 +1088,8 @@ void begin(AsyncWebServer &server, Config *config, LapTimer *lapTimer, C5MultiPi
             const size_t count =
                 c5 && multi ? multi->copyLaps(i, times, C5MultiPilot::MAX_RACE_LAPS) : single.size();
             uint32_t best = 0, last = 0;
-            for (size_t n = c5 ? 1 : 0; n < count; ++n) {
+            // [0] is Gate 1 on every receiver: not a lap, so never listed.
+            for (size_t n = 1; n < count; ++n) {
                 last = c5 ? times[n] : single[n];
                 laps.add(last);
                 if (!best || last < best)
