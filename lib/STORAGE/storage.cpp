@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <memory>
+#include <new>
 #include "storage.h"
 #include "debug.h"
 #include "config.h"
@@ -82,8 +84,12 @@ bool Storage::initSDDeferred() {
     
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
-        DEBUG("SD card already initialized\n");
-        return true;
+        if (!sdLost && probeSD()) {
+            DEBUG("SD card already initialized\n");
+            return true;
+        }
+        sdLost = true;
+        return remountSD();
     }
     
     uint32_t startTime = millis();
@@ -104,7 +110,54 @@ bool Storage::initSDDeferred() {
 #endif
 }
 
+bool Storage::serviceSD(uint32_t nowMs) {
 #ifdef HAS_SD_CARD_SUPPORT
+    constexpr uint32_t CHECK_MS = 5000, REMOUNT_MS = 15000;
+    if (!sdAvailable || nowMs - sdCheckedMs < (sdLost ? REMOUNT_MS : CHECK_MS)) return false;
+    sdCheckedMs = nowMs;
+    if (sdLost) return remountSD();
+    if (probeSD()) return false;
+    DEBUG("SD card stopped responding\n");
+    sdLost = true;
+#endif
+    return false;
+}
+
+#ifdef HAS_SD_CARD_SUPPORT
+// Reads one sector straight from the card: file calls can be answered from
+// memory and SD.cardType() keeps saying what was mounted. True when another
+// task is using the card, which is no evidence that it is missing.
+bool Storage::probeSD() {
+    std::unique_ptr<uint8_t[]> sector(new (std::nothrow) uint8_t[512]);
+    if (!sector || !lockSdGlobal(0)) return true;
+    bool ok = false;
+    if (SD.cardType() != CARD_NONE) {
+        for (int attempt = 0; attempt < 2 && !ok; ++attempt) ok = SD.readRAW(sector.get(), 0);
+    }
+    unlockSdGlobal();
+    return ok;
+}
+
+// A card that lost power needs its start-up sequence again, even if it is the
+// same one. Files still open on the old mount fail cleanly from here on.
+bool Storage::remountSD() {
+    if (!spi || !lockSdGlobal(pdMS_TO_TICKS(2000))) return false;
+    SD.end();
+    bool ok = SD.begin(PIN_SD_CS, *spi, 10000000u);
+    if (!ok) ok = SD.begin(PIN_SD_CS, *spi, 4000000u);
+    if (ok && SD.cardType() == CARD_NONE) {
+        SD.end();
+        ok = false;
+    }
+    if (ok) {
+        usedBytesValid = false;
+        sdLost = false;
+        DEBUG("SD card mounted again\n");
+    }
+    unlockSdGlobal();
+    return ok;
+}
+
 bool Storage::initSD() {
     DEBUG("\n=== SD Card Initialization ===\n");
     DEBUG("Pin Configuration:\n");
@@ -222,6 +275,7 @@ void Storage::shutdownForPowerOff() {
     if (!lockSdGlobal(pdMS_TO_TICKS(3000))) return;
     SD.end();
     sdAvailable = false;
+    sdLost = false;
     usedBytesValid = false;
     unlockSdGlobal();
 #endif
@@ -692,6 +746,7 @@ bool Storage::listDir(const String& path, std::vector<String>& files, bool direc
 uint64_t Storage::getTotalBytes() {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
+        if (sdLost) return 0;
         if (!lockSdGlobal(pdMS_TO_TICKS(500))) return 0;
         uint64_t size = SD.cardSize();
         unlockSdGlobal();
@@ -704,6 +759,7 @@ uint64_t Storage::getTotalBytes() {
 uint64_t Storage::getUsedBytes() {
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
+        if (sdLost) return 0;
         const uint32_t now = millis();
         const bool shouldRefresh = !usedBytesValid || (usedBytesDirty && (now - lastUsedRefreshMs) >= 15000u);
         if (shouldRefresh && lockSdGlobal(pdMS_TO_TICKS(50))) {

@@ -491,10 +491,13 @@ bool EventDirector::recover() {
 }
 
 void EventDirector::update() {
-    if (!storage_ || active_ || millis() - checkedAt_ < 1000) return;
+    if (!storage_ || active_ || millis() - checkedAt_ < recheckMs_) return;
     checkedAt_ = millis();
     auto lock = lease();
-    if (lock) recover();
+    if (!lock) return;
+    // Each check opens several files, so once all is well look only rarely.
+    recheckMs_ = SETTLED_MS;
+    if (!recover()) recheckMs_ = RETRY_MS;
 }
 
 void EventDirector::timingHeat(String& group, int& step) {

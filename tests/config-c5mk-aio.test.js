@@ -75,6 +75,7 @@ ${method('void Config::initV25Fields()')}
 ${method('void Config::initV26Fields()')}
 ${method('void Config::setDefaults(void)')}
 ${method('void Config::load(void)')}
+${method('void Config::sanitize()')}
 ${method('uint8_t Config::getReceiverRadio()')}
 ${method('void Config::setReceiverRadio(uint8_t radio)')}
 ${method('uint16_t Config::getC5Frequency')}

@@ -22,6 +22,13 @@
 - Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
 - Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
 
+- SD card and settings:
+  - A card that is pulled or works loose is noticed between races and mounted again when it returns. **Retry SD mount** now checks that a mounted card still answers. Until then saves fail visibly instead of being reported as stored.
+  - Settings are backed up to the SD card on every board with a card slot, not only the ESP32S3 dev boards.
+  - The backup is restored only when the gate has lost its own settings. It used to replace them at every start on the ESP32S3 dev boards, undoing changes made while the card was out.
+  - Restored settings get the same range checks as stored ones.
+  - The single-receiver race loop no longer reads the SD card every second for Event recovery.
+
 ### rc.2
 
 - Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.

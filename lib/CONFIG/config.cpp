@@ -4,6 +4,9 @@
 #include <EEPROM.h>
 #include <LittleFS.h>
 #include <freertos/semphr.h>
+#include <memory>
+#include <new>
+#include <vector>
 
 #include "debug.h"
 #include "history_snapshot.h"
@@ -57,7 +60,7 @@ static const char* normalizeSelectedVoiceValue(const char* voiceValue) {
 #include "storage.h"
 #include "battery.h"
 
-#ifdef ESP32S3
+#ifdef HAS_SD_CARD_SUPPORT
 #include <SD.h>
 #endif
 
@@ -382,18 +385,19 @@ void Config::load(void) {
         // Unknown or very old version - try SD backup or reset
         else if (version > CONFIG_VERSION || version < 10) {
             DEBUG("Cannot migrate from version %u\n", version);
-            if (loadFromSD()) {
-                DEBUG("Successfully restored config from SD card backup\n");
-                DEBUG("After SD restore: timerNumber=%d\n", conf.timerNumber);
-                modified = true;
-                write();
-            } else {
-                DEBUG("No SD backup found, using defaults\n");
-                setDefaults();
-            }
+            // The card is not mounted this early. onSdCardReady() tries its
+            // backup once it is.
+            setDefaults();
+            sanitize();
+            write();
+            restoreWanted_ = true;   // last: write() clears it
+            return;
         }
     }
+    sanitize();
+}
 
+void Config::sanitize() {
     // Sanity: ledCount was added at the end of the v25 struct without a
     // version bump, so upgraded boards read erased EEPROM (0xFF) there.
     // 0 means "board default NUM_LEDS".
@@ -520,6 +524,7 @@ bool Config::write(void) {
         modified = false;
     }
     DEBUG("Writing to EEPROM (timerNumber=%d)\n", snapshot.timerNumber);
+    restoreWanted_ = false;   // settings made since the reset win over a backup
     EEPROM.put(0, snapshot);
     const bool committed = EEPROM.commit();
     if (!committed) modified = true;
@@ -2233,7 +2238,7 @@ bool Config::saveToSD(const laptimer_config_t& snapshot) {
     
     DEBUG("Saving config to SD: %s\n", CONFIG_BACKUP_PATH);
     
-#ifdef ESP32S3
+#ifdef HAS_SD_CARD_SUPPORT
     {
         // The LCD board's shared SPI lock is not recursive. Release it
         // before calling the replacement helper, which takes its own lock.
@@ -2255,14 +2260,31 @@ bool Config::saveToSD(const laptimer_config_t& snapshot) {
 #endif
 }
 
+void Config::backupToSD() {
+#ifdef HAS_SD_CARD_SUPPORT
+    if (!storage || !storage->isSDAvailable()) return;
+    std::vector<uint8_t> current;
+    storage->readBinaryFile(CONFIG_BACKUP_PATH, current);
+    std::unique_ptr<laptimer_config_t> snapshot(new (std::nothrow) laptimer_config_t);
+    if (!snapshot) return;
+    {
+        ConfigStateLock lock;
+        *snapshot = conf;
+    }
+    if (current.size() == sizeof(*snapshot) && !memcmp(current.data(), snapshot.get(), sizeof(*snapshot))) return;
+    saveToSD(*snapshot);
+#endif
+}
+
 bool Config::loadFromSD() {
-    if (!storage || !storage->isSDAvailable()) {
+    if (!restoreWanted_ || !storage || !storage->isSDAvailable()) {
         return false;
     }
+    restoreWanted_ = false;
     
     DEBUG("Attempting to load config from SD: %s\n", CONFIG_BACKUP_PATH);
     
-#ifdef ESP32S3
+#ifdef HAS_SD_CARD_SUPPORT
     if (!storage->recoverFile(CONFIG_BACKUP_PATH)) return false;
     Storage::SdGuard sdGuard(pdMS_TO_TICKS(2000));
     if (!sdGuard.locked) {
@@ -2312,6 +2334,8 @@ bool Config::loadFromSD() {
     {
         ConfigStateLock lock;
         conf = temp_conf;
+        sanitize();   // a card can carry another board's settings
+        modified = true;
     }
     DEBUG("Config loaded from SD successfully\n");
     return true;
