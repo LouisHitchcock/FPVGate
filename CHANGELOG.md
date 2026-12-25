@@ -27,6 +27,7 @@
 - Pilot import: a pilot with Enter but no Exit gets Exit 4 below Enter instead of 0.
 - Self-test checks the C5 pilots' settings when the C5 is selected and counts the stored tracks.
 - Node Editor: a race ending or a save finishing no longer moves a card being dragged to the corner or clears text being typed, and seeding says when pilots have no seat.
+- Waveshare LCD board: pin the ESP32 platform and find the ROM miniz header on Arduino 3, so the code compiles again. The firmware is still too large for its slot.
 - Live Race Marshal keeps your lap edits when the trace is refreshed or a refresh fails. Two passes can no longer sit on the same instant, which swapped their discarded marks or added a 1 ms lap.
 - Repair garbled letters in the German, French and Spanish voice pack messages and in a few English ones.
 - The live single-pilot RSSI reading is the newest sample instead of the oldest of 100.
