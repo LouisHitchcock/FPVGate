@@ -900,8 +900,11 @@
       roster = [{ slot: 0, name: s.name || "Pilot", color: colorOf(s.color), mhz: s.frequencyMhz }];
       const v1laps = (v1 && v1.slots && v1.slots[0] && v1.slots[0].laps) || [];
       // The single-pilot list has no Gate 1 entry; a zero keeps lap numbering.
-      laps[0] = v1laps.length ? [0, ...v1laps.map(Number)] : [];
+      // The time this overlay saw live is kept, so the race total stays right.
+      const seen = S.pilots.get(0);
+      const gate1 = seen && seen.laps.length ? seen.laps[0] : undefined;
       running = !!v1 && v1.state === "running";
+      laps[0] = v1laps.length ? [gate1 || 0, ...v1laps.map(Number)] : running && gate1 !== undefined ? [gate1] : [];
     }
     setRoster(roster);
     for (const p of S.pilots.values()) p.laps = laps[p.slot] || [];
@@ -941,8 +944,10 @@
       if (mode !== "single") return;
       const p = S.pilots.get(0);
       if (!p) return;
-      if (!p.laps.length) p.laps.push(0);
-      if (!onLap(0, p.laps.length, parseFloat(e.data))) scheduleSync(false);
+      // The first crossing after the start is Gate 1. An overlay opened after
+      // Gate 1 cannot tell, so every lap is checked against the gate's list.
+      onLap(0, p.laps.length, parseFloat(e.data));
+      scheduleSync(false);
     });
     es.addEventListener("raceState", (e) => {
       if (e.data === "started") {

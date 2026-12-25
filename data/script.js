@@ -282,15 +282,17 @@ async function loadInitialSyncState() {
       const config = await response.json();
       
       // Set sync mode from config
-      if (config.raceSyncMode !== undefined) {
-        raceSyncMode = config.raceSyncMode;
-      }
-      if (config.syncedTimers && Array.isArray(config.syncedTimers)) {
-        syncedTimers = config.syncedTimers.slice();
-      }
-      if (config.masterHostname !== undefined) {
-        masterHostname = config.masterHostname;
-      }
+      loadFormFromGate(() => {
+        if (config.raceSyncMode !== undefined) {
+          raceSyncMode = config.raceSyncMode;
+        }
+        if (config.syncedTimers && Array.isArray(config.syncedTimers)) {
+          syncedTimers = config.syncedTimers.slice();
+        }
+        if (config.masterHostname !== undefined) {
+          masterHostname = config.masterHostname;
+        }
+      });
       
       // Initialize sync devices and update UI
       initSyncDevicesFromConfig();
@@ -1598,7 +1600,7 @@ function renderMultiPilotRaceView() {
   let headerHtml = '<tr><th class="lap-header">' + (i18n.t("race.table.lap_no") || "Lap") + '</th>';
   for (const pilot of pilots) {
     const colorHex = '#' + (pilot.color).toString(16).padStart(6, '0');
-    const localBadge = pilot.isLocal ? ' â˜…' : '';
+    const localBadge = pilot.isLocal ? ' \u2605' : '';
     const hdrSlot = pilot.id && pilot.id.startsWith("c5-") ? parseInt(pilot.id.slice(3), 10) : -1;
     const hdrDbl = hdrSlot >= 0
       ? ` onclick="openMarshalForSlot(${hdrSlot})" class="pilot-header pilot-header-marshal" title="Open ${escapeHtml(pilot.name)} in the marshal editor" style="border-top: 4px solid ${colorHex};"`
@@ -2139,13 +2141,13 @@ async function initializeApp(e) {
     updateSlaveModelUI();
 
     // Mark config as loaded so saves from calibration tab work
-    configLoaded = true;
+    markConfigLoaded();
   } catch (err) {
     // Surface any silent failure in the config-application block instead of
     // letting the async onload promise swallow it. The RSSI chart has already
     // been created above, so we still get a usable UI.
     console.error("[Script] onload config block failed:", err);
-    configLoaded = true;
+    markConfigLoaded();
   } finally {
     _refreshingFromDevice = false;
   }
@@ -2930,21 +2932,68 @@ function updateExitRssi(obj, value) {
 
 // Debounced auto-save to prevent excessive API calls
 let saveTimeout = null;
+
+// What the gate is known to hold, in the shape readConfigForm() returns. Saves
+// send only the fields this page changed: the form also carries every other
+// setting as it was when the page loaded, and posting those would undo changes
+// made since from another phone, the LCD or an event.
+let gateConfig = null;
+let configSaveInFlight = Promise.resolve();
+
+const sameConfigValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Runs a function that writes the gate's settings into the form, and records
+// the fields it changed as saved. A field it leaves alone keeps its unsaved edit.
+function loadFormFromGate(apply) {
+  if (!gateConfig) {   // The page is still loading; markConfigLoaded() follows
+    apply();
+    return;
+  }
+  const before = readConfigForm();
+  try {
+    apply();
+  } finally {
+    const after = readConfigForm();
+    for (const key of Object.keys(after)) {
+      if (!sameConfigValue(before[key], after[key])) gateConfig[key] = after[key];
+    }
+  }
+}
+
+// From here on the form shows the gate's settings and saves are allowed. If
+// the settings could not be read, it shows defaults, which are never sent.
+function markConfigLoaded() {
+  gateConfig = readConfigForm();
+  configLoaded = true;
+}
+
+// For controls that post their own field instead of going through saveConfig().
+function noteConfigSaved(fields) {
+  if (gateConfig) Object.assign(gateConfig, fields);
+}
+
+// A settings change waits a second before it is sent. Reading the gate's
+// settings into the form inside that second would lose it, so send it first.
+async function flushPendingConfigSave() {
+  const pending = saveTimeout !== null;
+  clearTimeout(saveTimeout);
+  saveTimeout = null;
+  if (pending && configLoaded) {
+    await saveConfig().catch(error => console.error("Configuration save failed:", error));
+  }
+  await configSaveInFlight;
+}
 function autoSaveConfig() {
   if (_refreshingFromDevice) return; // Suppress saves during device-initiated refresh
   clearTimeout(saveTimeout);
   saveTimeout = setTimeout(() => {
+    saveTimeout = null;
     saveConfig().catch(error => console.error("Configuration save failed:", error));
   }, 1000); // Wait 1 second after last change before saving
 }
 
-async function saveConfig() {
-  // Don't save until initial config has been loaded from device
-  if (!configLoaded) {
-    console.log("[Config] Skipping save - config not yet loaded from device");
-    throw new Error("Configuration has not loaded yet");
-  }
-  
+// Every setting on the page, as the gate's /config expects it.
+function readConfigForm() {
   // Get pilot settings
   const callsignInput = document.getElementById("pcallsign");
   const phoneticInput = document.getElementById("pphonetic");
@@ -2968,9 +3017,10 @@ async function saveConfig() {
   const receiverRadioSelect = document.getElementById("receiverRadio");
   
   // Save band and channel indices along with frequency for accurate restoration
-  // Get the actual band index from the dataset
-  let selectedBandIndex = 0;
-  let selectedChannelIndex = 0;
+  // Get the actual band index from the dataset. With both selectors empty there
+  // is nothing to say about the channel, so the fields stay undefined (not sent).
+  let selectedBandIndex;
+  let selectedChannelIndex;
   if (bandSelect && bandSelect.selectedIndex !== -1) {
     const selectedOption = bandSelect.options[bandSelect.selectedIndex];
     if (selectedOption && selectedOption.dataset.bandIndex) {
@@ -2985,20 +3035,6 @@ async function saveConfig() {
       selectedBandIndex = parseInt(calibOption.dataset.bandIndex);
     }
     selectedChannelIndex = calibChannelSelect ? calibChannelSelect.selectedIndex : 0;
-    console.warn('[Config] bandSelect was empty during save - used calibBandSelect as fallback');
-  } else {
-    // Last resort: fetch current values from device (e.g. touch UI / empty selectors)
-    console.log("[Config] Band selector blank, fetching current freq from device");
-    try {
-      const resp = await fetch("/config");
-      const devCfg = await resp.json();
-      if (devCfg.bandIndex !== undefined) selectedBandIndex = devCfg.bandIndex;
-      if (devCfg.channelIndex !== undefined) selectedChannelIndex = devCfg.channelIndex;
-      if (devCfg.freq !== undefined) frequency = devCfg.freq;
-    } catch (e) {
-      console.error("[Config] Failed to fetch device config, skipping save");
-      throw e;
-    }
   }
   
   // Get battery settings
@@ -3009,13 +3045,13 @@ async function saveConfig() {
   const batteryVoltageDividerInput = document.getElementById("batteryVoltageDivider");
   
   const configData = {
-    freq: frequency,
+    freq: selectedBandIndex === undefined ? undefined : frequency,
     bandIndex: selectedBandIndex,
     channelIndex: selectedChannelIndex,
-    minLap: parseInt(minLapInput.value * 10),
+    minLap: Math.round(minLapInput.value * 10),  // 4.1 * 10 is 40.99...
     alarm: 0,  // Legacy alarm field (no longer used)
     anType: announcerSelect.selectedIndex,
-    anRate: parseInt(announcerRate * 10),
+    anRate: Math.round(announcerRate * 10),
     beepVolume: (function() {
       const el = document.getElementById("beepVolume");
       const v = el ? parseInt(el.value, 10) : Math.round(beepVolume * 100);
@@ -3085,7 +3121,39 @@ async function saveConfig() {
       return v === 0 ? 0 : 1;
     })(),
   };
+  // A copy, so later edits to the live lists do not change what was read.
+  if (configData.syncedTimers) configData.syncedTimers = [...configData.syncedTimers];
+  return configData;
+}
 
+async function saveConfig() {
+  // Don't save until initial config has been loaded from device
+  if (!configLoaded || !gateConfig) {
+    console.log("[Config] Skipping save - config not yet loaded from device");
+    throw new Error("Configuration has not loaded yet");
+  }
+
+  const form = readConfigForm();
+  const configData = {};
+  for (const key of Object.keys(form)) {
+    if (form[key] === undefined) continue;
+    // The Wi-Fi power and region fields are only filled in when they changed.
+    const changed = key === "wifiPolicy" || key === "wifiRegion" || !sameConfigValue(form[key], gateConfig[key]);
+    if (changed) configData[key] = form[key];
+  }
+  // The gate reads the frequency and its band and channel as one choice, and
+  // checks Exit against Enter.
+  for (const group of [["freq", "bandIndex", "channelIndex"], ["enterRssi", "exitRssi"]]) {
+    if (group.some((key) => key in configData)) group.forEach((key) => { configData[key] = form[key]; });
+  }
+  if (Object.keys(configData).length === 0) return { status: "OK" };
+
+  const save = postConfig(configData);
+  configSaveInFlight = save.catch(() => {});
+  return save;
+}
+
+function postConfig(configData) {
   return fetch("/config", {
     method: "POST",
     headers: {
@@ -3103,6 +3171,8 @@ async function saveConfig() {
       if (configData.wifiRegion !== undefined) {
         document.getElementById("wifiRegion").dataset.savedRegion = configData.wifiRegion;
       }
+      // Later edits still differ from what was sent, so they stay unsaved.
+      noteConfigSaved(configData);
       return data;
     });
 }
@@ -3322,59 +3392,62 @@ initializeBandSelectors();
 
 // Refresh band/channel/frequency from device config (called on SSE configUpdated and tab switch)
 async function refreshConfigFromDevice() {
+  await flushPendingConfigSave();
   _refreshingFromDevice = true;
-  // Cancel any pending save so stale values never overwrite the device
-  clearTimeout(saveTimeout);
   try {
     let configData;
     const response = await fetch("/config");
     configData = await response.json();
-    
-    // Device is authoritative for system/band/channel + frequency; write
-    // them straight into the UI via the shared applier. Any unsaved local
-    // selector tweak is expected to be overwritten - user saves to make
-    // their change win.
-    applyBandChannelToUI(configData);
-    
-    // Device is the source of truth; write the fetched thresholds straight
-    // into the UI. Any local drag that hasn't been saved is expected to be
-    // overwritten - user must click Save Thresholds to make their change win.
-    applyThresholdsToUI(configData);
-    // Receiver type and the C5 pilots, so a page that stays open shows what
-    // the device has (the C5 panel keeps its own edits until they're saved).
-    const receiverRadioSelect = document.getElementById("receiverRadio");
-    if (receiverRadioSelect && configData.receiverRadio !== undefined &&
-        String(configData.receiverRadio) !== receiverRadioSelect.value) {
-      receiverRadioSelect.value = configData.receiverRadio;
-      toggleNovaFilterSection();
-    }
-    loadEventMode(configData.eventMode);
-    loadPracticeMode(configData.practiceMode);
-    loadNetworkV25Fields(configData);
-    if (configData.c5Pilots && typeof C5UI !== "undefined" && !/^(pending|saving)$/.test(C5UI.saveState())) {
-      loadC5Profiles(configData.c5Pilots, configData.c5Gain);
-      if (!raceRunning && !c5Race.active) renderUnifiedRaceView();
-    }
-    if (configData.raceCountdownMode !== undefined) {
-      raceCountdownMode = parseInt(configData.raceCountdownMode) === 0 ? 0 : 1;
-      const rcEl = document.getElementById("raceCountdownMode");
-      if (rcEl) rcEl.value = String(raceCountdownMode);
-    }
-    if (configData.finishGraceS !== undefined) loadFinishGrace(configData.finishGraceS);
-    if (configData.maxHeatTime30s !== undefined && maxHeatTimeInput) {
-      maxHeatTimeInput.value = configData.maxHeatTime30s;
-      updateMaxHeatTime(maxHeatTimeInput, maxHeatTimeInput.value);
-    }
-    if (configData.maxLaps !== undefined && maxLapsInput) {
-      maxLapsInput.value = configData.maxLaps;
-      updateMaxLaps(maxLapsInput, maxLapsInput.value);
-    }
+    loadFormFromGate(() => applyLiveConfig(configData));
     
     console.log("[Config] Refreshed from device: band=" + configData.bandIndex + " ch=" + configData.channelIndex + " freq=" + configData.freq);
   } catch (err) {
     console.error("[Config] Failed to refresh from device:", err);
   } finally {
     _refreshingFromDevice = false;
+  }
+}
+
+// The settings that other clients, the LCD and events change while a page is open.
+function applyLiveConfig(configData) {
+  // Device is authoritative for system/band/channel + frequency; write
+  // them straight into the UI via the shared applier. Any unsaved local
+  // selector tweak is expected to be overwritten - user saves to make
+  // their change win.
+  applyBandChannelToUI(configData);
+
+  // Device is the source of truth; write the fetched thresholds straight
+  // into the UI. Any local drag that hasn't been saved is expected to be
+  // overwritten - user must click Save Thresholds to make their change win.
+  applyThresholdsToUI(configData);
+  // Receiver type and the C5 pilots, so a page that stays open shows what
+  // the device has (the C5 panel keeps its own edits until they're saved).
+  const receiverRadioSelect = document.getElementById("receiverRadio");
+  if (receiverRadioSelect && configData.receiverRadio !== undefined &&
+      String(configData.receiverRadio) !== receiverRadioSelect.value) {
+    receiverRadioSelect.value = configData.receiverRadio;
+    toggleNovaFilterSection();
+  }
+  loadEventMode(configData.eventMode);
+  loadPracticeMode(configData.practiceMode);
+  loadNetworkV25Fields(configData);
+  if (configData.c5Pilots && typeof C5UI !== "undefined" && !/^(pending|saving)$/.test(C5UI.saveState())) {
+    loadC5Profiles(configData.c5Pilots, configData.c5Gain);
+    if (!raceRunning && !c5Race.active) renderUnifiedRaceView();
+  }
+  if (configData.raceCountdownMode !== undefined) {
+    raceCountdownMode = parseInt(configData.raceCountdownMode) === 0 ? 0 : 1;
+    const rcEl = document.getElementById("raceCountdownMode");
+    if (rcEl) rcEl.value = String(raceCountdownMode);
+  }
+  if (configData.finishGraceS !== undefined) loadFinishGrace(configData.finishGraceS);
+  if (configData.maxHeatTime30s !== undefined && maxHeatTimeInput) {
+    maxHeatTimeInput.value = configData.maxHeatTime30s;
+    updateMaxHeatTime(maxHeatTimeInput, maxHeatTimeInput.value);
+  }
+  if (configData.maxLaps !== undefined && maxLapsInput) {
+    maxLapsInput.value = configData.maxLaps;
+    updateMaxLaps(maxLapsInput, maxLapsInput.value);
   }
 }
 
@@ -4889,12 +4962,12 @@ async function testMasterConnection() {
         
         statusDiv.style.backgroundColor = "rgba(46, 204, 113, 0.2)";
         statusDiv.style.color = "#2ecc71";
-        statusDiv.innerHTML = `<div>${i18n.t("messages.sync_browser_master_ok", { host: data.hostname })}</div><div>${i18n.t("messages.sync_firmware_sent")}</div>`;
+        statusDiv.innerHTML = `<div>${i18n.t("messages.sync_browser_master_ok", { host: escapeHtml(data.hostname) })}</div><div>${i18n.t("messages.sync_firmware_sent")}</div>`;
       } catch (backendErr) {
         console.warn("[Slave] Backend test failed:", backendErr.message);
         statusDiv.style.backgroundColor = "rgba(241, 196, 15, 0.2)";
         statusDiv.style.color = "#f1c40f";
-        statusDiv.innerHTML = `<div>${i18n.t("messages.sync_browser_master_ok_plain")}</div><div>${i18n.t("messages.sync_firmware_error", { msg: backendErr.message })}</div>`;
+        statusDiv.innerHTML = `<div>${i18n.t("messages.sync_browser_master_ok_plain")}</div><div>${i18n.t("messages.sync_firmware_error", { msg: escapeHtml(backendErr.message) })}</div>`;
       }
     } else {
       statusDiv.style.backgroundColor = "rgba(231, 76, 60, 0.2)";
@@ -5032,9 +5105,9 @@ function renderSyncDevicesList() {
   
   let html = '';
   syncDevices.forEach((device, index) => {
-    const safeId = device.address.replace(/\./g, '-').replace(/:/g, '-');
+    const safeId = escapeHtml(device.address.replace(/\./g, '-').replace(/:/g, '-'));
     const isThisDevice = device.isThisDevice;
-    const displayName = isThisDevice ? `${i18n.t("settings.sync.this_device") || "This Device"} (${device.address})` : device.address;
+    const displayName = escapeHtml(isThisDevice ? `${i18n.t("settings.sync.this_device") || "This Device"} (${device.address})` : device.address);
     
     // Check if there's already a master (other than this device if it's master)
     const hasMaster = syncDevices.some(d => d.role === 'master');
@@ -6064,7 +6137,7 @@ function renderConsistencyChart(pilots, containerId = "raceAnalysisContent") {
     const timeToX = (t) => padding.left + ((t - globalMin) / (globalMax - globalMin)) * chartWidth;
     
     // Pilot name label
-    svg += `<text x="${padding.left - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="${stats.color}" font-weight="bold">${stats.name}</text>`;
+    svg += `<text x="${padding.left - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="${stats.color}" font-weight="bold">${escapeHtml(stats.name)}</text>`;
     
     // Whiskers (lines extending from box)
     const whiskerMinX = timeToX(stats.whiskerMin);
@@ -6343,11 +6416,13 @@ function renderRaceHistory() {
     const actualLapCount = historyRaceLaps(race);
     // Calculate total race time (sum of all times)
     const totalTime = race.lapTimes.reduce((sum, t) => sum + t, 0) / 1000;
-    const name = race.name || "";
-    const tag = race.tag || "";
-    const pilotCallsign = race.pilotCallsign || race.pilotName || "";
-    const freqDisplay = race.frequency ? `${race.band}${race.channel} (${race.frequency}MHz)` : "";
-    const trackDisplay = race.trackName ? race.trackName : "";
+    // Everything typed by a person or read from an imported race file is escaped
+    // here, because the card below is built as HTML.
+    const name = escapeHtml(race.name);
+    const tag = escapeHtml(race.tag);
+    const pilotCallsign = escapeHtml(race.pilotCallsign || race.pilotName);
+    const freqDisplay = race.frequency ? escapeHtml(`${race.band}${race.channel} (${race.frequency}MHz)`) : "";
+    const trackDisplay = escapeHtml(race.trackName);
     const distanceDisplay = race.totalDistance ? `${race.totalDistance.toFixed(1)}m` : "";
     const notes = (race.notes || "").trim();
     const notesPreview = notes.length > 140 ? notes.substring(0, 137) + "..." : notes;
@@ -6360,7 +6435,7 @@ function renderRaceHistory() {
     // Build pilots display for multi-pilot races
     let pilotsDisplay = "";
     if (isMultiPilot) {
-      const pilotNames = race.pilots.map(p => p.name || p.callsign || i18n.t("history.unknown_pilot")).join(", ");
+      const pilotNames = race.pilots.map(p => escapeHtml(p.name || p.callsign || i18n.t("history.unknown_pilot"))).join(", ");
       pilotsDisplay = `<div style="font-size: 14px; color: var(--secondary-color); margin-top: 4px;"><strong>${i18n.t("history.pilot_count", { n: pilotCount })}</strong> ${pilotNames}</div>`;
     } else if (pilotCallsign) {
       pilotsDisplay = `<div style="font-size: 14px; color: var(--secondary-color); margin-top: 4px;">${i18n.t("history.item_pilot", { n: pilotCallsign })}</div>`;
@@ -7058,7 +7133,7 @@ function renderHistoryLapTimesChart() {
     const fastest = lapCount > 0 ? Math.min(...validLaps).toFixed(2) : '--';
     legend += `
       <div style="display: flex; align-items: center; gap: 8px; padding: 6px 12px; background-color: var(--bg-secondary); border-radius: 4px; border-left: 4px solid ${pilot.color};">
-        <span style="font-weight: bold;">${pilot.name}${pilot.isLocal ? ' *' : ''}</span>
+        <span style="font-weight: bold;">${escapeHtml(pilot.name)}${pilot.isLocal ? ' *' : ''}</span>
         <span style="color: var(--secondary-color); font-size: 12px;">${lapCount} laps, best: ${fastest}s</span>
       </div>
     `;
@@ -7165,7 +7240,7 @@ function renderHistoryConsistencyChart() {
     const timeToX = (t) => padding.left + ((t - globalMin) / (globalMax - globalMin)) * chartWidth;
     
     // Pilot name label
-    svg += `<text x="${padding.left - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="${stats.color}" font-weight="bold">${stats.name}</text>`;
+    svg += `<text x="${padding.left - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="${stats.color}" font-weight="bold">${escapeHtml(stats.name)}</text>`;
     
     const whiskerMinX = timeToX(stats.whiskerMin);
     const whiskerMaxX = timeToX(stats.whiskerMax);
@@ -7212,7 +7287,7 @@ function renderHistoryConsistencyChart() {
     const lapCount = stats.allLaps.length;
     legend += `
       <div style="display: flex; align-items: center; gap: 8px; padding: 6px 12px; background-color: var(--bg-secondary); border-radius: 4px; border-left: 4px solid ${stats.color};">
-        <span style="font-weight: bold;">${stats.name}${stats.isLocal ? ' *' : ''}</span>
+        <span style="font-weight: bold;">${escapeHtml(stats.name)}${stats.isLocal ? ' *' : ''}</span>
         <span style="color: var(--secondary-color); font-size: 12px;">Med: ${stats.median.toFixed(2)}s, Range: ${(stats.max - stats.min).toFixed(2)}s</span>
       </div>
     `;
@@ -7277,7 +7352,7 @@ function renderMultiPilotDetailHistory() {
   for (const pilot of pilots) {
     const colorHex = '#' + (pilot.color || 0x0080FF).toString(16).padStart(6, '0');
     const localBadge = pilot.isLocal ? ' *' : '';
-    html += `<th style="background-color: ${colorHex}; color: white;">${pilot.name || pilot.callsign || i18n.t("history.unknown_pilot")}${localBadge}</th>`;
+    html += `<th style="background-color: ${colorHex}; color: white;">${escapeHtml(pilot.name || pilot.callsign || i18n.t("history.unknown_pilot"))}${localBadge}</th>`;
   }
   html += '</tr></thead><tbody>';
   
@@ -7314,7 +7389,7 @@ function renderMultiPilotDetailHistory() {
     const totalTime = pilot.lapTimes ? (pilot.lapTimes.reduce((a, b) => a + b, 0) / 1000).toFixed(2) : '-';
     html += `
       <div style="padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; border-left: 4px solid ${colorHex}; min-width: 150px;">
-        <div style="font-weight: bold; margin-bottom: 8px;">${pilot.name || i18n.t("history.unknown_pilot")}${pilot.isLocal ? ' *' : ''}</div>
+        <div style="font-weight: bold; margin-bottom: 8px;">${escapeHtml(pilot.name || i18n.t("history.unknown_pilot"))}${pilot.isLocal ? ' *' : ''}</div>
         <div style="font-size: 13px; color: var(--secondary-color);">${i18n.t("history.fastest_label")} <strong style="color: var(--primary-color);">${fastest}s</strong></div>
         <div style="font-size: 13px; color: var(--secondary-color);">${i18n.t("history.total_label")} <strong>${totalTime}s</strong></div>
         ${discards[pilots.indexOf(pilot)].count ? `<div style="font-size: 12px; color: var(--secondary-color);">${discards[pilots.indexOf(pilot)].count} discarded</div>` : ""}
@@ -9250,7 +9325,7 @@ function renderC5FwInfo() {
   const updatable = c5.online && c5.firmware >= 3;
   if (box) {
     box.innerHTML = updatable
-      ? `<span class="ota-device-name">${c5.board}</span><span class="ota-device-sizes">${c5.version}</span>`
+      ? `<span class="ota-device-name">${escapeHtml(c5.board)}</span><span class="ota-device-sizes">${escapeHtml(c5.version)}</span>`
       : "";
   }
   if (!c5.online) c5FwShowWarning(i18n.t("settings.c5fw.offline"));
@@ -9401,8 +9476,8 @@ function loadOtaDeviceInfo() {
       const fsSize = info.filesystem ? info.filesystem.size : null;
       const appSize = info.app ? info.app.updateSize || info.app.size : null;
       box.innerHTML =
-        `<span class="ota-device-name">${info.board || "unknown board"}</span>` +
-        `<span class="ota-device-sizes">${info.version || "?"}</span>` +
+        `<span class="ota-device-name">${escapeHtml(info.board || "unknown board")}</span>` +
+        `<span class="ota-device-sizes">${escapeHtml(info.version || "?")}</span>` +
         `<span class="ota-device-sizes">&middot; ${formatBytes(appSize)} + ${formatBytes(fsSize)}</span>`;
       if (info.board === "unknown") {
         showOtaWarning(i18n.t("settings.firmware.warn_unknown_board"));
@@ -10971,11 +11046,11 @@ function resetWiFiSettings() {
   // Reload config from device
   fetch("/config")
     .then((response) => response.json())
-    .then((configData) => {
+    .then((configData) => loadFormFromGate(() => {
       loadWifiProfile(configData);
       if (configData.ssid !== undefined) document.getElementById("ssid").value = configData.ssid;
       if (configData.pwd !== undefined) document.getElementById("pwd").value = configData.pwd;
-    })
+    }))
     .catch((err) => console.error("Failed to fetch config:", err));
 }
 
@@ -11380,7 +11455,7 @@ function runSelfTest() {
       resultsListDiv.innerHTML = `
         <div style="padding: 16px; background-color: rgba(255, 85, 85, 0.1); border-left: 4px solid #ff5555; border-radius: 4px;">
           <div style="font-weight: bold; color: #ff5555; margin-bottom: 6px;">${i18n.t("settings.diagnostics.error_running")}</div>
-          <div style="font-size: 14px; color: var(--secondary-color);">${error.message}</div>
+          <div style="font-size: 14px; color: var(--secondary-color);">${escapeHtml(error.message)}</div>
         </div>
       `;
       resultsDiv.style.display = "block";
@@ -11457,7 +11532,7 @@ function runSPITest() {
       verdictDiv.innerHTML = `
         <div style="padding: 16px; background-color: rgba(255, 85, 85, 0.1); border-left: 4px solid #ff5555; border-radius: 4px;">
           <div style="font-weight: bold; color: #ff5555; margin-bottom: 6px;">${i18n.t("settings.diagnostics.error_running")}</div>
-          <div style="font-size: 14px; color: var(--secondary-color);">${error.message}</div>
+          <div style="font-size: 14px; color: var(--secondary-color);">${escapeHtml(error.message)}</div>
         </div>
       `;
       chartDiv.innerHTML = "";
@@ -11757,9 +11832,9 @@ function displayTracks() {
       <div style="padding: 12px; background-color: var(--bg-secondary); border-radius: 8px; border-left: 4px solid var(--accent-color);">
         <div style="display: flex; justify-content: between; align-items: center; margin-bottom: 8px;">
           <div style="flex: 1;">
-            <div style="font-weight: bold; font-size: 16px; margin-bottom: 4px;">${track.name}</div>
+            <div style="font-weight: bold; font-size: 16px; margin-bottom: 4px;">${escapeHtml(track.name)}</div>
             <div style="font-size: 14px; color: var(--secondary-color);">
-              ${i18n.t("modals.track.unit_meters", { n: track.distance })}${track.tags ? " â€¢ " + track.tags : ""}
+              ${i18n.t("modals.track.unit_meters", { n: track.distance })}${track.tags ? " \u2022 " + escapeHtml(track.tags) : ""}
             </div>
           </div>
           <div style="display: flex; gap: 8px;">
@@ -11767,7 +11842,7 @@ function displayTracks() {
             <button onclick="deleteTrack(${track.trackId})" style="padding: 6px 12px; font-size: 14px; background-color: var(--danger-color);">${i18n.t("history.delete")}</button>
           </div>
         </div>
-        ${track.notes ? `<div style="font-size: 13px; color: var(--secondary-color); margin-top: 8px;">${track.notes}</div>` : ""}
+        ${track.notes ? `<div style="font-size: 13px; color: var(--secondary-color); margin-top: 8px;">${escapeHtml(track.notes)}</div>` : ""}
       </div>
     `;
   });
@@ -11980,7 +12055,14 @@ function fastest3Consecutive(times) {
   return best;
 }
 
+// Every racer with at least one crossing. lapTimes starts with the Gate 1 pass.
 function collectAllPilots() {
+  if (c5ReceiverSelected()) {
+    return c5RaceRacers()
+      .map((r) => ({ name: r.label, color: r.color, lapTimes: c5Race.laps[r.slot] || [] }))
+      .filter((p) => p.lapTimes.length > 0);
+  }
+
   const pilots = [];
 
   // Local pilot
@@ -11990,7 +12072,6 @@ function collectAllPilots() {
       name: pilotNameInput?.value || "Local",
       color: localColor,
       lapTimes: lapTimes,
-      lapCount: lapTimes.length,
     });
   }
 
@@ -12002,7 +12083,6 @@ function collectAllPilots() {
         name: pilot.pilotName,
         color: hex,
         lapTimes: pilot.lapTimes,
-        lapCount: pilot.lapTimes.length,
       });
     }
   }
@@ -12010,49 +12090,37 @@ function collectAllPilots() {
   return pilots;
 }
 
+// Lower is better. Gate 1 is the run from the start to the gate, not a lap, so
+// it only counts towards who got through a lap first.
+function leaderScore(pilot, mode) {
+  const laps = pilot.lapTimes.slice(1);
+  const sum = (times) => times.reduce((s, t) => s + t, 0);
+  if (mode === 1) return [-laps.length, sum(pilot.lapTimes)];  // most laps, then first there
+  if (mode === 2) return [laps.length ? Math.min(...laps) : Infinity, 0];
+  if (mode === 3) return [fastest3Consecutive(laps), 0];
+  if (mode === 5) return [laps.length ? sum(laps) / laps.length : Infinity, 0];
+  return [Infinity, 0];
+}
+
+function findRaceLeader(pilots, mode) {
+  let leader = null;
+  let best = [Infinity, Infinity];
+  for (const pilot of pilots) {
+    const score = leaderScore(pilot, mode);
+    if (score[0] < best[0] || (score[0] === best[0] && score[0] !== Infinity && score[1] < best[1])) {
+      leader = pilot;
+      best = score;
+    }
+  }
+  return leader;
+}
+
 function updateRaceLeader(mostRecentColor) {
   const mode = getLeaderColorMode();
   if (mode === 0 || !raceRunning) return;
 
-  let leaderColor = null;
-
-  if (mode === 4) {
-    // Most recent lap - use the color passed in
-    leaderColor = mostRecentColor || null;
-  } else {
-    const pilots = collectAllPilots();
-    if (pilots.length === 0) return;
-
-    let leader = null;
-
-    if (mode === 1) {
-      // Highest lap count
-      leader = pilots.reduce((a, b) => (b.lapCount > a.lapCount ? b : a));
-    } else if (mode === 2) {
-      // Fastest single lap
-      leader = pilots.reduce((a, b) => {
-        const af = Math.min(...a.lapTimes);
-        const bf = Math.min(...b.lapTimes);
-        return bf < af ? b : a;
-      });
-    } else if (mode === 3) {
-      // Fastest 3 consecutive
-      leader = pilots.reduce((a, b) => {
-        const af = fastest3Consecutive(a.lapTimes);
-        const bf = fastest3Consecutive(b.lapTimes);
-        return bf < af ? b : a;
-      });
-    } else if (mode === 5) {
-      // Fastest average lap time
-      leader = pilots.reduce((a, b) => {
-        const aAvg = a.lapTimes.reduce((s, t) => s + t, 0) / a.lapTimes.length;
-        const bAvg = b.lapTimes.reduce((s, t) => s + t, 0) / b.lapTimes.length;
-        return bAvg < aAvg ? b : a;
-      });
-    }
-
-    if (leader) leaderColor = leader.color;
-  }
+  // Mode 4 follows whoever crossed last; the others compare every racer.
+  const leaderColor = mode === 4 ? mostRecentColor : findRaceLeader(collectAllPilots(), mode)?.color;
 
   if (!leaderColor || leaderColor === currentLeaderColor) return;
 
@@ -12090,13 +12158,13 @@ function openSettingsModal() {
 
     // Load full config to populate all settings
     _refreshingFromDevice = true;
-    clearTimeout(saveTimeout);
-    fetch("/config")
+    flushPendingConfigSave()
+      .then(() => fetch("/config"))
       .then((response) => response.json())
-      .then((config) => {
+      .then((config) => loadFormFromGate(() => {
         // When band selectors look invalid, sync band/channel from device (touch / stale DOM).
         // If band DOM looks healthy, keep current selection so an unsaved local change is not
-        // overwritten after clearTimeout(saveTimeout) (main debounce behavior).
+        // overwritten.
         const bandOpt =
           bandSelect && bandSelect.selectedIndex >= 0
             ? bandSelect.options[bandSelect.selectedIndex]
@@ -12262,8 +12330,9 @@ function openSettingsModal() {
         // Ensure mode UI is updated (badges, race view)
         updateSlaveModelUI();
         
-        // Mark config as loaded - now saves are allowed
-        configLoaded = true;
+      }))
+      .then(() => {
+        if (!configLoaded) markConfigLoaded();
         _refreshingFromDevice = false;
         console.log("[Config] Initial config loaded from device");
       })
