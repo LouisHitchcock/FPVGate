@@ -75,29 +75,35 @@ int main() {
 ''')
 
     def test_selected_track_survives_list_changes(self):
-        def method(name):
-            start = TIMER.index(f"void LapTimer::{name}(")
+        def method(name, returns="void"):
+            start = TIMER.index(f"{returns} LapTimer::{name}(")
             return TIMER[start:TIMER.index("\n}\n", start) + 3]
         run(r'''
 #include <cassert>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 #define DEBUG(...) ((void)0)
 struct Track { uint32_t trackId; std::string name; float distance; };
-struct LapTimer { Track* selectedTrack = nullptr; Track* trackCopy = nullptr; float totalDistanceTravelled = 0, distanceRemaining = 0;
-    void setTrack(const Track*); void refreshTrack(const Track&); };
-''' + method("setTrack") + method("refreshTrack") + r'''
+#define portENTER_CRITICAL(x) (void)(x)
+#define portEXIT_CRITICAL(x) (void)(x)
+struct LapTimer {
+    struct SelectedTrack { uint32_t trackId = 0; float distance = 0; char name[128] = ""; } selectedTrack;
+    int trackMux = 0; float totalDistanceTravelled = 0, distanceRemaining = 0;
+    void setTrack(const Track*); void refreshTrack(const Track&); Track getSelectedTrack(); };
+static void strlcpy(char* out, const char* in, size_t n) { std::snprintf(out, n, "%s", in); }
+''' + method("setTrack") + method("refreshTrack") + method("getSelectedTrack", "Track") + r'''
 int main() {
     std::vector<Track> list{{1, "One", 100}, {2, "Two", 200}};
     LapTimer timer; timer.setTrack(&list[1]);
     list.insert(list.begin(), Track{3, "Three", 300}); list.erase(list.begin() + 1); list.shrink_to_fit(); list.clear();
-    assert(timer.selectedTrack->trackId == 2 && timer.selectedTrack->name == "Two");
+    assert(timer.getSelectedTrack().trackId == 2 && timer.getSelectedTrack().name == "Two");
     timer.totalDistanceTravelled = 50;
     timer.refreshTrack({2, "Two again", 250}); timer.refreshTrack({9, "Other", 1});
-    assert(timer.selectedTrack->distance == 250 && timer.totalDistanceTravelled == 50);
-    timer.setTrack(timer.selectedTrack); assert(timer.selectedTrack->name == "Two again");
-    timer.setTrack(nullptr); timer.refreshTrack({2, "x", 1}); assert(!timer.selectedTrack);
+    assert(timer.getSelectedTrack().distance == 250 && timer.totalDistanceTravelled == 50);
+    const Track same = timer.getSelectedTrack(); timer.setTrack(&same); assert(timer.getSelectedTrack().name == "Two again");
+    timer.setTrack(nullptr); timer.refreshTrack({2, "x", 1}); assert(!timer.getSelectedTrack().trackId);
 }
 ''')
 
