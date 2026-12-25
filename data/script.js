@@ -685,7 +685,7 @@ function handleRaceStateEvent(state) {
     console.log("[Sync] Race started via SSE");
     if (c5ReceiverSelected()) c5RaceResync().then((d) => { if (d && d.timestamp) c5ObservedTimestamp = d.timestamp; });
   } else if (state === "stopped") {
-    // Race stopped (e.g. from LCD) â€“ stop timer and reset displays like stopRace()
+    // Race stopped (e.g. from LCD): stop timer and reset displays like stopRace()
     raceRunning = false;
     if (audioAnnouncer?.endRacePlayback) audioAnnouncer.endRacePlayback();
     stopRaceTimer();
@@ -6170,7 +6170,7 @@ function saveCurrentRace(options = {}) {
   const channelValue = parseInt(channelSelect.options[channelSelect.selectedIndex].value);
   const notes = raceNotesInput ? raceNotesInput.value.trim() : "";
 
-  // Calculate total race distance: track length per lap Ã— number of laps
+  // Calculate total race distance: track length per lap x number of laps
   let totalRaceDistance = 0;
   console.log(`DEBUG: trackLapLength=${trackLapLength}, currentTrackId=${currentTrackId}, currentTrackName='${currentTrackName}'`);
   if (trackLapLength > 0 && baseLaps.length > 0) {
@@ -7606,6 +7606,14 @@ function countedLapTimes(rawLaps, discardedPasses) {
   return out;
 }
 
+// Passes are told apart by their time, so a dragged one must not land on
+// exactly the same millisecond as another.
+function marshalFreeTime(ms, movingIndex) {
+  const taken = new Set(marshalState.absPasses.filter((_, i) => i !== movingIndex));
+  while (taken.has(ms)) ms++;
+  return ms;
+}
+
 function marshalIsDiscarded(i) {
   return !!(marshalState && marshalState.discarded && marshalState.discarded.has(marshalState.absPasses[i]));
 }
@@ -8122,10 +8130,10 @@ function refreshLiveMarshalTrace() {
       marshalState.channels = data.channels;
       marshalState.times = data.times;
       marshalState.legacySamples = null;
-      const curP = marshalState.pilots[marshalState.pilotIndex];
-      marshalState.samples = (curP && data.channels[curP.slot]) || data.channels[0] || [];
-      marshalState.hasHistory = marshalState.samples.length > 0;
       marshalState.intervalMs = data.intervalMs || 20;
+      // Laps may have been edited, on the graph or typed, while this loaded.
+      marshalStorePilot();
+      marshalSwitchPilot(marshalState.pilotIndex, true);
       marshalState.truncated = !!data.truncated;
       setMarshalGraphVisible(marshalState.hasHistory);
       marshalState.viewStartMs = 0;
@@ -8140,9 +8148,11 @@ function refreshLiveMarshalTrace() {
     })
     .catch((err) => {
       if (marshalState !== loadingState) return;
-      marshalState.hasHistory = false;
-      setMarshalGraphVisible(false);
-      renderLapEditList();
+      // Keep a trace already on screen, and the edits made on it.
+      if (marshalState.hasHistory) {
+        document.getElementById("marshalMeta").textContent = "Could not refresh the live trace (" + (err.message || err) + "). Your edits are kept.";
+        return;
+      }
       document.getElementById("marshalMeta").textContent = "Live RSSI trace not available yet (" + (err.message || err) + ") — you can still edit lap times below.";
     })
     .finally(() => { if (btn) btn.disabled = false; });
@@ -8460,7 +8470,8 @@ function onMarshalPointerMove(ev) {
       }
     }
     const draggedFrom = marshalState.absPasses[marshalState.drag.markerIndex];
-    marshalState.absPasses[marshalState.drag.markerIndex] = Math.max(1, marshalTimeAt(peakIdx));
+    marshalState.absPasses[marshalState.drag.markerIndex] =
+      marshalFreeTime(Math.max(1, marshalTimeAt(peakIdx)), marshalState.drag.markerIndex);
     if (marshalState.discarded && marshalState.discarded.delete(draggedFrom)) {
       marshalState.discarded.add(marshalState.absPasses[marshalState.drag.markerIndex]);
     }
@@ -8546,8 +8557,11 @@ function handleMarshalClickAtX(x, multi) {
       }
     }
     const newMs = Math.max(1, marshalTimeAt(peakIdx));
-    marshalState.absPasses.push(newMs);
-    marshalState.absPasses.sort((a, b) => a - b);
+    // The peak may already carry a pass: select it rather than add a 1 ms lap.
+    if (!marshalState.absPasses.includes(newMs)) {
+      marshalState.absPasses.push(newMs);
+      marshalState.absPasses.sort((a, b) => a - b);
+    }
     marshalState.selected = [marshalState.absPasses.indexOf(newMs)];
   }
 

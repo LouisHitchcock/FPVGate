@@ -70,7 +70,7 @@
     "total": "Total: {n}s",
     "total_prefix": "Total: ",
     "race_title": "Race Analysis",
-    "race_empty": "Turn on Consistency or Lap Times under Settings ? User Interface ? Race Analytics Display to see race charts.",
+    "race_empty": "Turn on Consistency or Lap Times under Settings > User Interface > Race Analytics Display to see race charts.",
     "race_no_tab": "Enable an analytics tab to display race analytics",
     "no_fastest_lap": "Complete at least 1 lap to see fastest lap",
     "no_fastest_3": "Complete at least 3 laps to see fastest 3 consecutive",
