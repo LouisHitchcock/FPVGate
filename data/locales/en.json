@@ -685,7 +685,12 @@
       "status_needs_ap": "Not active: FPVGate must be in hotspot mode (no WiFi network set)",
       "status_active": "Listening for the radio's backpack",
       "status_inactive": "Not active: the backpack link could not start",
-      "status_link_stopped": "Paused {s}s ago: a goggle OSD send was never confirmed, so the backpack link (OSD and radio switch) stopped. It restarts by itself when no race is running.",
+      "status_link_stopped": "Paused {s}s ago: the backpack link (OSD and radio switch) is down. It restarts by itself when no race is running.",
+      "status_osd_paused": "Goggle OSD paused: a send was never confirmed. The radio switch still works. The OSD restarts by itself when no race is running.",
+      "status_suspended_hotspot": "Turned off until the next restart: the WiFi hotspot could not run with the backpack on, so FPVGate started it without.",
+      "status_suspended_crashes": "Turned off until the next restart: FPVGate restarted unexpectedly several times with the backpack on. Check the power supply.",
+      "status_heard": "Backpack last heard {s}s ago",
+      "status_unheard": "No backpack heard yet. Check the binding phrase and distance, then flip the switch.",
       "status_link_restarts": "Backpack link restarted {n} times after a stop",
       "status_switch": "Switch",
       "switch_on": "on",
@@ -720,6 +725,7 @@
         "running": "refused, a race is already running or saving",
         "notRunning": "ignored, no race to stop",
         "notReady": "refused, the race could not start (unsaved race, no racing pilots, or lap limit over 63)",
+        "repeated": "ignored, the radio sent the same position again (it restarted, or a message was missed). Flip the switch off and on",
         "needsC5": "refused, switch control needs the C5 receiver",
         "startFailed": "refused, the race could not start"
       }

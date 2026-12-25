@@ -54,8 +54,8 @@ playback and Marshal edits are not sent.
 `GET /api/elrs` includes an `osd` object: `enabled`, `pilot` (1 to 8),
 `layout` (0 rows, 1 column), `row`, `col`, `idle`, `clearOnStop`, the delivery
 counters `ackOk`, `ackFail` and `sendErrors`, and the displayed `laps`,
-`lastMs` and `best3Ms`. `linkStopped` is true while the link is paused after a
-missing send callback (see below), with `linkStoppedAgoMs`; `linkRestarts`
+`lastMs` and `best3Ms`. `linkStopped` is true while sending is paused after a
+missing send callback, or the link failed to start (see below), with `linkStoppedAgoMs`; `linkRestarts`
 counts restarts since boot. Settings shows the pause in its status text.
 
 `POST /api/elrs` also takes `osd`, `osdIdle`, `osdClearOnStop` (each `0` or
@@ -82,13 +82,14 @@ is added as a unicast peer at the binding UID.
 - Packets go one at a time, each after the previous one's send callback, at
   least 35 ms apart. Frames refresh every second during a race and every two
   seconds outside one, so rapid laps cannot raise airtime.
-- A failed delivery drops the rest of the frame and retries the full screen
-  after five seconds. A send callback missing for more than a second stops
-  ESP-NOW, as a late callback could be mistaken for the next packet's. That
-  also pauses the radio switch, which shares the link. ESP-NOW (not Wi-Fi)
-  restarts by itself after 5 s, doubling to a 60 s cap while stops repeat, but
-  never while a race is running or saving: stop the race from the gate's page
-  if the switch stops answering mid-race. A Wi-Fi restart also brings it back.
+- An unconfirmed packet is sent up to five times, a little later each time.
+  After that the frame is dropped and the full screen retried after 1 s, then
+  2 s, then every 5 s until something gets through.
+- A send callback missing for more than a second pauses sending, as a late
+  callback could be mistaken for the next packet's. The radio switch is still
+  received. ESP-NOW (not Wi-Fi) restarts by itself after 5 s, doubling to a
+  60 s cap while faults repeat, but never while a race is running or saving. A
+  Wi-Fi restart also brings it back.
 - Settings are version 2 of the `elrsbp` NVS record. Version 1 records from
   race control upgrade in place with the OSD off.
 

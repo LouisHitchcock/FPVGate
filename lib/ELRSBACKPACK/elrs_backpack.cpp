@@ -4,6 +4,7 @@
 #include "c5link.h"
 #include "c5multipilot.h"
 #include "c5racecontrol.h"
+#include "debug.h"
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
@@ -12,6 +13,7 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <esp_idf_version.h>
+#include <esp_system.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,6 +25,7 @@ namespace {
 uint8_t boundUid[6] = {};
 std::atomic<uint32_t> rxSeq{0}, rxFrames{0}, rxForeign{0}, rxOther{0};
 std::atomic<int8_t> rxState{-1};
+std::atomic<uint32_t> rxHeard{0}, rxHeardAt{0};
 std::atomic<uint32_t> ackOk{0}, ackFail{0}, sendErrors{0};
 std::atomic<bool> inFlight{false}, failed{false};
 
@@ -30,6 +33,8 @@ void received(const uint8_t* mac, const uint8_t* data, int length) {
     ++rxFrames;
     // Only the transmitter's own backpack sends from the binding UID.
     if (!mac || memcmp(mac, boundUid, 6) != 0) { ++rxForeign; return; }
+    rxHeardAt.store(millis());
+    ++rxHeard;
     const int state = ElrsBackpackCore::recordingState(data, length > 0 ? size_t(length) : 0);
     if (state < 0) { ++rxOther; return; }
     rxState.store(int8_t(state));
@@ -54,6 +59,16 @@ void onSent(const uint8_t*, esp_now_send_status_t status) {
     if (status == ESP_NOW_SEND_SUCCESS) ++ackOk;
     else { ++ackFail; failed.store(true); }
     inFlight.store(false);
+}
+
+RTC_NOINIT_ATTR ElrsBackpackCore::BootGuard bootGuard;
+
+bool crashed() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_PANIC: case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT: case ESP_RST_BROWNOUT: return true;
+        default: return false;
+    }
 }
 
 bool due(uint32_t now, uint32_t deadline) { return int32_t(now - deadline) >= 0; }
@@ -111,6 +126,12 @@ void ElrsBackpack::begin(Config* config, LapTimer* timer, C5Link* link, C5MultiP
         prefs.end();
     }
     memcpy(boundUid, settings_.uid, 6);
+    if (!bootGuard.allow(enabled() && crashed())) suspend("crashes");
+}
+
+void ElrsBackpack::suspend(const char* reason) {
+    suspended_.store(reason);
+    DEBUG("ELRS suspended until restart: %s\n", reason);
 }
 
 bool ElrsBackpack::racing() {
@@ -121,31 +142,84 @@ bool ElrsBackpack::racing() {
 }
 
 void ElrsBackpack::afterModeSet() {
-    macOk_ = enabled() && esp_wifi_set_mac(WIFI_IF_STA, settings_.uid) == ESP_OK;
-    // As the ExpressLRS backpacks set theirs. Station only: the hotspot
-    // keeps the standard protocols for phones and laptops.
-    if (macOk_) esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G |
-                                                   WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+    macOk_ = false;
+    if (!enabled()) return;
+    macOk_ = esp_wifi_set_mac(WIFI_IF_STA, settings_.uid) == ESP_OK;
+    // Never WIFI_PROTOCOL_LR here. The ExpressLRS backpacks set it, but they
+    // run no hotspot: with LR on the station, phones and laptops can stop
+    // seeing ours. It gains nothing either, as backpacks send at the ESP-NOW
+    // default of 1 Mbps 802.11b, and the ESP8266 ones have no LR at all.
+    esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+    // The hotspot is 20 MHz; a 40 MHz station would only let in more noise.
+    esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+}
+
+void ElrsBackpack::hotspotFailed() {
+    if (enabled() && guard_.startFailed()) suspend("hotspot");
+}
+
+bool ElrsBackpack::hotspotLost(uint32_t now) {
+    if (!apUp_ || !enabled() || !due(now, nextCheck_)) return false;
+    nextCheck_ = now + 2000;
+    // The Arduino core turns modem sleep back on when the station starts.
+    wifi_ps_type_t sleep;
+    if (esp_wifi_get_ps(&sleep) == ESP_OK && sleep != WIFI_PS_NONE) esp_wifi_set_ps(WIFI_PS_NONE);
+    uint8_t protocol = 0;
+    const bool healthy = (WiFi.getMode() & WIFI_AP) && (WiFi.getStatusBits() & AP_STARTED_BIT) &&
+                         esp_wifi_get_protocol(WIFI_IF_AP, &protocol) == ESP_OK && !(protocol & WIFI_PROTOCOL_LR);
+    if (!guard_.check(healthy)) return false;
+    suspend("hotspot");
+    return true;
 }
 
 void ElrsBackpack::afterApStarted() {
     if (!networkMutex_) return;
     xSemaphoreTake(networkMutex_, portMAX_DELAY);
     stopLocked();
-    if (startLocked()) {
-        portENTER_CRITICAL(&statsMux_);
-        recovery_.cleared();
-        portEXIT_CRITICAL(&statsMux_);
+    if (enabled()) {
+        guard_.started();
+        apUp_ = true;
+        nextCheck_ = millis() + 3000;
+        if (startLocked()) {
+            portENTER_CRITICAL(&statsMux_);
+            recovery_.cleared();
+            portEXIT_CRITICAL(&statsMux_);
+        } else faultLocked(millis());
     }
     xSemaphoreGive(networkMutex_);
+}
+
+void ElrsBackpack::faultLocked(uint32_t now) {
+    portENTER_CRITICAL(&statsMux_);
+    recovery_.fault(now);
+    portEXIT_CRITICAL(&statsMux_);
+}
+
+// True while the OSD must not send. Restarts ESP-NOW once the backoff has
+// passed, but never mid-race: the radio switch shares the link. racing()
+// copies the roster, so it is asked last.
+bool ElrsBackpack::recoverLocked(uint32_t now) {
+    if (ready_ && !sendHeld_) return false;
+    if (recovery_.due(now) && !racing()) {
+        stopLocked();
+        const bool ok = startLocked();
+        portENTER_CRITICAL(&statsMux_);
+        recovery_.restarted(ok, now);
+        portEXIT_CRITICAL(&statsMux_);
+    }
+    return true;
 }
 
 bool ElrsBackpack::startLocked() {
     uint8_t channel = 0;
     wifi_second_chan_t secondary;
     // Backpacks on a binding talk on channel 1, to and from the binding UID.
-    if (esp_wifi_get_channel(&channel, &secondary) == ESP_OK && enabled() && macOk_ && channel == 1 &&
-        (WiFi.getMode() & WIFI_AP) && esp_now_init() == ESP_OK) {
+    const char* error = "";
+    if (!enabled() || !(WiFi.getMode() & WIFI_AP)) error = "hotspot";
+    else if (!macOk_) error = "mac";
+    else if (esp_wifi_get_channel(&channel, &secondary) != ESP_OK || channel != 1) error = "channel";
+    else if (esp_now_init() != ESP_OK) error = "espnow";
+    else {
         bool ok = esp_now_register_recv_cb(onReceive) == ESP_OK;
         if (ok && settings_.osd) {
             // The goggle backpack accepts frames whose source is the binding UID.
@@ -163,8 +237,10 @@ bool ElrsBackpack::startLocked() {
             esp_now_unregister_recv_cb();
             esp_now_unregister_send_cb();
             esp_now_deinit();
+            error = "espnow";
         }
     }
+    linkError_.store(error);
     return ready_;
 }
 
@@ -177,13 +253,18 @@ void ElrsBackpack::stopLocked() {
     ready_ = false;
     inFlight.store(false);
     failed.store(false);
-    count_ = cursor_ = 0;
+    count_ = cursor_ = attempts_ = misses_ = 0;
+    sending_ = sendHeld_ = false;
 }
 
 void ElrsBackpack::stop() {
     if (!networkMutex_) return;
     xSemaphoreTake(networkMutex_, portMAX_DELAY);
     stopLocked();
+    apUp_ = false;
+    portENTER_CRITICAL(&statsMux_);
+    recovery_.cleared();
+    portEXIT_CRITICAL(&statsMux_);
     xSemaphoreGive(networkMutex_);
 }
 
@@ -191,6 +272,10 @@ void ElrsBackpack::service(uint32_t now) {
     // Saving settings restarts the gate, but never in the middle of a race.
     const uint32_t reboot = rebootAt_.load();
     if (reboot && due(now, reboot) && !racing()) ESP.restart();
+    if (!bootStable_ && now >= ElrsBackpackCore::BootGuard::STABLE_MS) {
+        bootStable_ = true;
+        bootGuard.stable();
+    }
     if (!ready_ || !settings_.raceControl || !race_ || !config_) return;
     const uint32_t seq = rxSeq.load();
     if (seq != seenSeq_) {
@@ -208,6 +293,8 @@ void ElrsBackpack::service(uint32_t now) {
         }
     }
     const Command command = switch_.poll(now, settings_.invert);
+    if (switch_.takeRepeat())
+        result(switch_.position() != bool(settings_.invert) ? "start" : "stop", "repeated");
     if (command == Command::None) return;
     // Read only when a command is due: it copies the whole roster.
     const C5RaceControl::Status status = race_->status();
@@ -311,8 +398,15 @@ void ElrsBackpack::frame(bool test) {
 
 void ElrsBackpack::serviceOsd(uint32_t now) {
     // Disabled by default means no C5 snapshot or formatting work.
-    if (!networkMutex_ || !config_ || !timer_ || !osdEnabled() || !due(now, nextSample_)) return;
+    if (!networkMutex_ || !config_ || !timer_ || !enabled() || !due(now, nextSample_)) return;
     nextSample_ = now + 10;
+    if (!settings_.osd) {
+        // The radio switch needs the link kept up as well.
+        if (xSemaphoreTake(networkMutex_, 0) != pdTRUE) return;
+        if (apUp_) recoverLocked(now);
+        xSemaphoreGive(networkMutex_);
+        return;
+    }
     // Never block the detector. C5 snapshots recover laps even if the SSE
     // queue filled, and include manual laps.
     const bool c5 = config_->getReceiverRadio() == 2 && detector_ && race_;
@@ -344,36 +438,39 @@ void ElrsBackpack::serviceOsd(uint32_t now) {
                           config_->getC5Frequency(pilot));
     osdRssi_ = c5 ? detector_->rssi(pilot) : timer_->getRssi();
     osdEnter_ = c5 ? uint16_t(config_->getC5EnterRssi(pilot)) * 4 : config_->getEnterRssi();
-    if (!ready_) {
-        // Restart a link a missing callback stopped, but never mid-race: the
-        // radio switch shares it. racing() copies the roster, so ask only
-        // once the backoff has passed.
-        if (recovery_.due(now) && !racing()) {
-            const bool ok = startLocked();
-            portENTER_CRITICAL(&statsMux_);
-            recovery_.restarted(ok, now);
-            portEXIT_CRITICAL(&statsMux_);
-        }
+    if (recoverLocked(now)) {
         xSemaphoreGive(networkMutex_);
         return;
     }
     if (inFlight.load()) {
         if (now - sentAt_ > 1000) {
-            // Missing callback: fail closed. Never send another packet whose
-            // completion could be confused with this one. ESP-NOW restarts
-            // after a backoff, once no race is running.
-            stopLocked();
+            // Missing callback: never send another packet whose completion
+            // could be confused with this one. Receiving goes on, so the radio
+            // switch can still stop the race. ESP-NOW restarts after a
+            // backoff, once no race is running.
+            sendHeld_ = true;
             ++sendErrors;
-            portENTER_CRITICAL(&statsMux_);
-            recovery_.fault(now);
-            portEXIT_CRITICAL(&statsMux_);
+            faultLocked(now);
         }
         xSemaphoreGive(networkMutex_);
         return;
     }
-    if (failed.exchange(false)) {
-        count_ = cursor_ = 0;
-        nextFrame_ = now + 5000;
+    if (sending_) {
+        sending_ = false;
+        if (!failed.exchange(false)) {
+            ++cursor_;
+            attempts_ = misses_ = 0;
+        } else if (++attempts_ < 5) {
+            // The same packet again, a little later each time, to get past a
+            // fade or a burst of traffic.
+            nextPacket_ = now + 35u * attempts_;
+        } else {
+            // Out of range or switched off: drop the frame and wait, longer
+            // each time, so that a missing goggle costs little airtime.
+            count_ = cursor_ = attempts_ = 0;
+            nextFrame_ = now + (misses_ < 2 ? 1000u << misses_ : 5000u);
+            if (misses_ < 2) ++misses_;
+        }
     }
     if (cursor_ == count_ && due(now, nextFrame_)) {
         if (testPending_.exchange(false)) testUntil_ = now + 3000;
@@ -383,14 +480,15 @@ void ElrsBackpack::serviceOsd(uint32_t now) {
     // A fixed refresh bounds airtime even with rapid laps. Final results are
     // refreshed even when idle status is off.
     if (cursor_ < count_ && due(now, nextPacket_)) {
+        failed.store(false);
         inFlight.store(true);
+        sending_ = true;
         sentAt_ = now;
         if (esp_now_send(settings_.uid, packets_[cursor_], lengths_[cursor_]) != ESP_OK) {
             inFlight.store(false);
             failed.store(true);
             ++sendErrors;
         }
-        ++cursor_;
         nextPacket_ = now + 35;
     }
     xSemaphoreGive(networkMutex_);
@@ -412,6 +510,10 @@ void ElrsBackpack::registerRoutes(AsyncWebServer& server) {
         doc["other"] = rxOther.load();
         doc["switchMessages"] = rxSeq.load();
         doc["switchState"] = rxState.load();
+        // Anything on the binding, not only switch messages: a range check.
+        if (rxHeard.load()) doc["lastHeardAgoMs"] = millis() - rxHeardAt.load();
+        if (const char* reason = suspended_.load()) doc["suspended"] = reason;
+        doc["linkError"] = linkError_.load();
         portENTER_CRITICAL(&mux_);
         doc["lastCommand"] = lastCommand_;
         doc["lastResult"] = lastResult_;
@@ -435,8 +537,8 @@ void ElrsBackpack::registerRoutes(AsyncWebServer& server) {
         stats = stats_;
         recovery = recovery_;
         portEXIT_CRITICAL(&statsMux_);
-        // A stopped link restarts by itself between races; say so rather
-        // than leave only "active": false.
+        // A stopped link restarts by itself between races. With "active"
+        // still true, only the OSD is paused.
         osd["linkStopped"] = recovery.stopped;
         osd["linkStoppedAgoMs"] = recovery.stopped ? millis() - recovery.stoppedAt : 0;
         osd["linkRestarts"] = recovery.restarts;

@@ -65,6 +65,13 @@
 - Tracks: adding, editing or deleting a track can no longer leave the timer using the wrong one. Track changes are refused during a race.
 - Remove a bench-only option on `/api/c5/update` that could disconnect the C5 receiver.
 
+### Unreleased
+
+- ELRS: stop enabling Wi-Fi Long Range on the gate, the probable cause of the hotspot disappearing with ELRS on. Not yet confirmed on hardware.
+- ELRS: the hotspot now comes first. If it cannot run with ELRS on, or the gate keeps crashing, the gate starts it without ELRS and says why.
+- ELRS: a goggle OSD fault no longer stops the radio switch mid-race, a link that failed to start is retried, and lost OSD packets are sent again.
+- ELRS status shows when a backpack was last heard and when a repeated switch position was ignored. See the [ELRS audit](docs/ELRS_AUDIT_20261224.md).
+
 ### rc.2
 
 - Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.

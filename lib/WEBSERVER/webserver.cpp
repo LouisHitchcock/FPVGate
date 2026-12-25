@@ -1092,6 +1092,12 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
             if (!WiFi.reconnect()) DEBUG("WiFi retry failed to start\n");
         }
     }
+    if (wifiMode == WIFI_AP && changeMode == WIFI_OFF && !locked && elrsBackpack.hotspotLost(currentTimeMs)) {
+        // ELRS is now suspended; bring the hotspot back without it.
+        wifiMode = WIFI_OFF;
+        changeMode = WIFI_AP;
+        changeTimeMs = currentTimeMs;
+    }
     if (!locked && changeMode != wifiMode && changeMode != WIFI_OFF &&
         (currentTimeMs - changeTimeMs) > radioPolicy.startupDelay()) {
         if (!radioPolicy.scanning) radioPolicy.active = GateWifi::Policy(conf->wifiPolicy());
@@ -1117,10 +1123,12 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
                 changeTimeMs = currentTimeMs;
                 if (!WiFi.mode(effectiveWifiModeForRole(true, conf))) {
                     radioPolicy.failedStart("AP mode");
+                    elrsBackpack.hotspotFailed();
                     break;
                 }
                 if (!radioPolicy.apply(WIFI_IF_AP)) {
                     radioPolicy.failedStart(nullptr);
+                    elrsBackpack.hotspotFailed();
                     WiFi.mode(WIFI_OFF);
                     DEBUG("WiFi AP radio setup failed\n");
                     break;
@@ -1130,6 +1138,7 @@ void Webserver::handleWebUpdate(uint32_t currentTimeMs) {
                 if (!channel || !WiFi.softAPConfig(ipAddress, ipAddress, netMsk) ||
                     !WiFi.softAP(wifi_ap_ssid.c_str(), wifi_ap_password, channel, 0, 4)) {
                     radioPolicy.failedStart("hotspot");
+                    elrsBackpack.hotspotFailed();
                     DEBUG("WiFi AP start failed\n");
                     WiFi.mode(WIFI_OFF);
                     break;

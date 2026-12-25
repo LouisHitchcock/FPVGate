@@ -96,7 +96,7 @@ public:
     Status status() { return state; }
 };
 ${header}
-${['racing', 'onSoloLap', 'clearSolo', 'sub', 'line', 'frame', 'stopLocked', 'stop', 'serviceOsd'].map(method).join('\n')}
+${['racing', 'onSoloLap', 'clearSolo', 'sub', 'line', 'frame', 'faultLocked', 'recoverLocked', 'stopLocked', 'stop', 'serviceOsd'].map(method).join('\n')}
 // ESP-NOW start is hardware; count attempts instead.
 bool ElrsBackpack::startLocked() { ++starts; ready_ = startOk; return ready_; }
 
@@ -124,13 +124,39 @@ int main() {
     assert(submitted == 1 && inFlight.load());
     osd.serviceOsd(40); assert(submitted == 1); // must wait for callback
     inFlight = false; osd.serviceOsd(50); assert(submitted == 2);
-    // Failed ACK abandons the remaining frame, then backs off.
-    failed = true; inFlight = false; osd.serviceOsd(60);
-    assert(osd.count_ == 0 && osd.nextFrame_ == 5060);
-    osd.serviceOsd(1000); assert(submitted == 2);
-    osd.serviceOsd(5060); assert(submitted == 3 && wire.back()[8] == 2);
-    // Missing callback disables the transport rather than issuing another send.
-    osd.serviceOsd(6070); assert(!osd.ready_ && deinitialized == 1);
+    // A failed ACK sends the same packet again, a little later each time.
+    const std::vector<uint8_t> second = wire.back();
+    uint32_t now = 60;
+    for (unsigned retry = 1; retry <= 4; ++retry) {
+        failed = true; inFlight = false; osd.serviceOsd(now);
+        assert(submitted == int(1 + retry) && osd.nextPacket_ == now + 35 * retry);
+        now = osd.nextPacket_; osd.serviceOsd(now);
+        assert(submitted == int(2 + retry) && wire.back() == second); now += 10;
+    }
+    // The fifth failure abandons the frame. The wait grows while nothing gets
+    // through: 1 s, 2 s, then 5 s.
+    for (uint32_t wait : {1000u, 2000u, 5000u, 5000u}) {
+        failed = true; inFlight = false; osd.serviceOsd(now);
+        assert(osd.count_ == 0 && osd.nextFrame_ == now + wait);
+        const int before = submitted;
+        osd.serviceOsd(now + wait - 10); assert(submitted == before);
+        now += wait; osd.serviceOsd(now);
+        assert(submitted == before + 1 && wire.back()[8] == 2);       // from the start: clear
+        for (unsigned retry = 1; retry <= 4; ++retry) {
+            now += 10; failed = true; inFlight = false; osd.serviceOsd(now);
+            now = osd.nextPacket_; osd.serviceOsd(now);
+        }
+        now += 10;
+    }
+    // One delivery resets the wait and moves on to the next packet.
+    inFlight = false; osd.serviceOsd(now);
+    assert(osd.cursor_ == 1 && osd.misses_ == 0 && osd.attempts_ == 0);
+    now += 200; osd.serviceOsd(now); assert(inFlight.load());
+    // Missing callback: no more sends, but the radio switch is still received.
+    const uint32_t stoppedAt = now + 1010;
+    const int sent = submitted;
+    osd.serviceOsd(stoppedAt); assert(osd.ready_ && osd.sendHeld_ && deinitialized == 0);
+    inFlight = false; osd.serviceOsd(stoppedAt + 100); assert(submitted == sent);  // a late callback changes nothing
     osd.onSoloLap(100, 10000); osd.onSoloLap(100, 11000); osd.onSoloLap(100, 12000);
     assert(osd.stats_.best3 == 33000);
     osd.onSoloLap(200, 250); assert(osd.stats_.crossings == 1 && osd.stats_.best3 == 0);
@@ -138,10 +164,10 @@ int main() {
 
     // C5 multi-pilot snapshot selects slot 8 and keeps final results after stop.
     config.radio = 2; race.state.timestamp = 123; race.state.running = true;
-    osd.settings_.osdPilot = 7; osd.serviceOsd(7000);
+    osd.settings_.osdPilot = 7; osd.serviceOsd(stoppedAt + 1000);
     assert(detector.selected == 7 && osd.stats_.laps() == 5 && osd.stats_.best3 == 29000);
     assert(osd.osdRssi_ == 205 && osd.osdEnter_ == 288);
-    race.state.running = false; timer.running = false; osd.serviceOsd(7010);
+    race.state.running = false; timer.running = false; osd.serviceOsd(stoppedAt + 1010);
     osd.settings_.osdIdle = 0; osd.frame(false);
     assert(screen(osd).find("LAP 5  8.00") != std::string::npos);
     assert(screen(osd).find("BEST 3  29.00") != std::string::npos);
@@ -150,23 +176,24 @@ int main() {
     osd.settings_.osdLayout = 1; osd.settings_.osdRow = 11; osd.settings_.osdCol = 36;
     osd.frame(false); assert(osd.count_ == 8); assert(screen(osd).find("29.00") != std::string::npos);
     // A monitored, non-racing slot must not leak into the displayed results.
-    detector.mask = 1; osd.serviceOsd(7020); assert(osd.stats_.crossings == 0 && !osd.osdPilotOk_);
-    race.state.timestamp = 0; detector.laps.clear(); osd.serviceOsd(7030);
+    detector.mask = 1; osd.serviceOsd(stoppedAt + 1020); assert(osd.stats_.crossings == 0 && !osd.osdPilotOk_);
+    race.state.timestamp = 0; detector.laps.clear(); osd.serviceOsd(stoppedAt + 1030);
     assert(osd.stats_.crossings == 0);
-    osd.settings_.enabled = 0; const int before = submitted; osd.serviceOsd(8000); assert(submitted == before);
+    osd.settings_.enabled = 0; const int before = submitted; osd.serviceOsd(stoppedAt + 2000); assert(submitted == before);
     assert(due(20, UINT32_MAX - 5) && !due(UINT32_MAX - 5, 20));
 
     // The link the missing callback stopped restarts after its backoff, never
     // during a race, and reports itself stopped until then.
     osd.settings_.enabled = 1;
-    assert(osd.recovery_.stopped && osd.recovery_.stoppedAt == 6070 && starts == 0);
-    race.state.running = true; osd.serviceOsd(11070); assert(starts == 0 && !osd.ready_);
-    race.state.running = false; race.state.busy = true; osd.serviceOsd(11080); assert(starts == 0);
-    race.state.busy = false; startOk = false; osd.serviceOsd(11090);
+    assert(osd.recovery_.stopped && osd.recovery_.stoppedAt == stoppedAt && starts == 0);
+    race.state.running = true; osd.serviceOsd(stoppedAt + 5000); assert(starts == 0 && osd.ready_);
+    race.state.running = false; race.state.busy = true; osd.serviceOsd(stoppedAt + 5010); assert(starts == 0);
+    race.state.busy = false; startOk = false; osd.serviceOsd(stoppedAt + 5020);
     assert(starts == 1 && !osd.ready_ && osd.recovery_.stopped);   // retried in a minute
-    osd.serviceOsd(40000); assert(starts == 1);
-    startOk = true; osd.serviceOsd(71090);
-    assert(starts == 2 && osd.ready_ && !osd.recovery_.stopped && osd.recovery_.restarts == 1);
+    osd.serviceOsd(stoppedAt + 34000); assert(starts == 1);
+    startOk = true; osd.settings_.osd = 0; osd.apUp_ = true;           // also with the OSD off
+    osd.serviceOsd(stoppedAt + 65020);
+    assert(starts == 2 && osd.ready_ && !osd.recovery_.stopped && osd.recovery_.restarts == 1 && !osd.sendHeld_);
     puts("production OSD runtime assertions passed");
 }
 `;

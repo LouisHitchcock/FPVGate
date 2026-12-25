@@ -46,6 +46,7 @@ public:
     explicit SwitchControl(uint32_t debounceMs = 300) : debounceMs_(debounceMs) {}
 
     void received(bool on, uint32_t now) {
+        if (known_ && on != applied_) moved_ = true;
         pending_ = on;
         pendingAt_ = now;
         hasPending_ = true;
@@ -54,17 +55,33 @@ public:
     Command poll(uint32_t now, bool invert) {
         if (!hasPending_ || now - pendingAt_ < debounceMs_) return Command::None;
         hasPending_ = false;
-        if (known_ && pending_ == applied_) return Command::None;
+        const bool moved = moved_;
+        moved_ = false;
+        if (known_ && pending_ == applied_) {
+            repeated_ = !moved;
+            return Command::None;
+        }
         known_ = true;
         applied_ = pending_;
         return applied_ != invert ? Command::Start : Command::Stop;
     }
+
+    // True once after the radio repeated the position already acted on without
+    // the other one being heard: it restarted, or a message was lost. The two
+    // look the same, so it is reported rather than acted on.
+    bool takeRepeat() {
+        const bool repeated = repeated_;
+        repeated_ = false;
+        return repeated;
+    }
+    bool position() const { return applied_; }
 
 private:
     uint32_t debounceMs_;
     uint32_t pendingAt_ = 0;
     bool pending_ = false, hasPending_ = false;
     bool applied_ = false, known_ = false;
+    bool moved_ = false, repeated_ = false;
 };
 
 struct RaceState {
@@ -88,5 +105,38 @@ inline Command decide(Command command, const RaceState& race, const char** reaso
     if (!race.running && !race.busy && !race.saveFailed) { *reason = "notRunning"; return Command::None; }
     return Command::Stop;
 }
+
+// The hotspot is how most people reach the gate, including to turn ELRS off,
+// so it outranks the backpack. Says when ELRS has to give the radio back.
+class HotspotGuard {
+public:
+    // A start with ELRS on failed. One retry, then give up on ELRS.
+    bool startFailed() { return ++starts_ >= 2; }
+    void started() { starts_ = checks_ = 0; }
+    // A periodic check of the running hotspot. Three bad ones in a row.
+    bool check(bool healthy) {
+        checks_ = healthy ? 0 : uint8_t(checks_ + 1);
+        return checks_ >= 3;
+    }
+
+private:
+    uint8_t starts_ = 0, checks_ = 0;
+};
+
+// Kept in RTC memory, which survives a crash but not a power cycle: a gate
+// that keeps crashing with ELRS on comes up without it.
+struct BootGuard {
+    static constexpr uint32_t MAGIC = 0x454C5253, LIMIT = 3, STABLE_MS = 60000;
+    uint32_t magic, crashes;
+
+    // Once per boot. False means leave ELRS off for this boot.
+    bool allow(bool crashed) {
+        if (magic != MAGIC || !crashed) crashes = 0;
+        else if (crashes < LIMIT) ++crashes;
+        magic = MAGIC;
+        return crashes < LIMIT;
+    }
+    void stable() { crashes = 0; }
+};
 
 } // namespace ElrsBackpackCore
