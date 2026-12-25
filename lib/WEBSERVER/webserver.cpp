@@ -559,6 +559,15 @@ bool Webserver::takeSdMountRetry() {
     return sdRetry_.compare_exchange_strong(queued, SdRetry::Mounting);
 }
 
+const char* Webserver::requestSdRetry() {
+    if (sdSetup_.active() || timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running) ||
+        (c5Link && c5Link->updating())) return "busy";
+    auto state = sdRetry_.load();
+    while (state != SdRetry::Queued && state != SdRetry::Mounting &&
+           !sdRetry_.compare_exchange_weak(state, SdRetry::Queued)) {}
+    return "pending";
+}
+
 void Webserver::finishSdMountRetry(bool mounted, bool busy) {
     sdRetry_.store(busy ? SdRetry::Busy : mounted ? SdRetry::Mounted : SdRetry::Failed);
 }
@@ -4577,10 +4586,13 @@ EEPROM:\n";
 
     // SD card initialization endpoint
     server.on("/storage/initsd", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        bool success = storage->initSDDeferred();
-        String json = success ? "{\"status\":\"OK\",\"message\":\"SD card initialized\"}" : 
-                               "{\"status\":\"ERROR\",\"message\":\"SD card init failed\"}";
-        request->send(success ? 200 : 500, "application/json", json);
+        // The main loop mounts the card. Doing it here as well could run both
+        // at once on the same bus.
+        const char* state = requestSdRetry();
+        const bool busy = !strcmp(state, "busy");
+        request->send(busy ? 409 : 202, "application/json", busy
+            ? "{\"status\":\"ERROR\",\"message\":\"Stop the race first\"}"
+            : "{\"status\":\"OK\",\"message\":\"SD card mount requested; see /api/storage/sd-retry\"}");
         led->on(200);
     });
     
@@ -4988,20 +5000,10 @@ EEPROM:\n";
 
     server.on("/api/storage/sd-retry", HTTP_POST, [this](AsyncWebServerRequest *request) {
 #ifdef HAS_SD_CARD_SUPPORT
-        if (sdSetup_.active() || timer->isRaceRunning() || (c5RaceControl && c5RaceControl->status().running) ||
-            (c5Link && c5Link->updating())) {
-            request->send(409, "application/json", "{\"state\":\"busy\"}");
-            return;
-        }
-        auto state = sdRetry_.load();
-        do {
-            if (state == SdRetry::Queued || state == SdRetry::Mounting) break;
-            if (storage->isSDAvailable()) {
-                request->send(200, "application/json", "{\"state\":\"mounted\"}");
-                return;
-            }
-        } while (!sdRetry_.compare_exchange_weak(state, SdRetry::Queued));
-        request->send(202, "application/json", "{\"state\":\"pending\"}");
+        // Also when the card counts as mounted: the main loop checks that it
+        // still answers.
+        const char* state = requestSdRetry();
+        request->send(!strcmp(state, "busy") ? 409 : 202, "application/json", String("{\"state\":\"") + state + "\"}");
 #else
         request->send(501, "application/json", "{\"state\":\"unsupported\"}");
 #endif
@@ -5010,9 +5012,9 @@ EEPROM:\n";
         const auto state = sdRetry_.load();
         const char* status = "idle";
         if (state == SdRetry::Queued || state == SdRetry::Mounting) status = "pending";
-        else if (state == SdRetry::Mounted || storage->isSDAvailable()) status = "mounted";
-        else if (state == SdRetry::Failed) status = "failed";
         else if (state == SdRetry::Busy) status = "busy";
+        else if (storage->isSDAvailable()) status = "mounted";
+        else if (state == SdRetry::Failed || state == SdRetry::Mounted) status = "failed";
         request->send(200, "application/json", String("{\"state\":\"") + status + "\"}");
     });
 

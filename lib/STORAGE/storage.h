@@ -1,6 +1,7 @@
 #ifndef STORAGE_H
 #define STORAGE_H
 
+#include <atomic>
 #include <functional>
 #include <Arduino.h>
 #include <FS.h>
@@ -30,7 +31,15 @@ class Storage {
     Storage();
     bool init();
     bool initSDDeferred();  // Initialize SD card after boot
-    bool isSDAvailable() const { return sdAvailable; }
+    // False without a card, and while a mounted card is not answering.
+    bool isSDAvailable() const { return sdAvailable && !sdLost; }
+    // Whether files are kept on the card, even if it is lost for now.
+    bool usesSD() const { return sdAvailable; }
+    // Notices a card that was pulled or worked loose, and mounts it again once
+    // it is back. Blocks for up to a second or so while a card is missing, so
+    // call it only while nothing is being timed. True when a card came back:
+    // it may be a different one, so everything read from it is out of date.
+    bool serviceSD(uint32_t nowMs);
     
     // File operations - automatically use SD if available, fall back to LittleFS
     bool writeFile(const String& path, const String& data);
@@ -91,7 +100,12 @@ class Storage {
     void shutdownForPowerOff();
     
    private:
+    // Whether files live on the card. It stays set while the card is lost, so
+    // writes fail and are reported instead of landing in the internal flash,
+    // where they would vanish from view once the card is back.
     bool sdAvailable;
+    std::atomic<bool> sdLost{false};
+    uint32_t sdCheckedMs = 0;
     uint64_t cachedUsedBytes = 0;
     bool usedBytesValid = false;
     bool usedBytesDirty = false;
@@ -100,6 +114,8 @@ class Storage {
     
 #ifdef HAS_SD_CARD_SUPPORT
     bool initSD();
+    bool probeSD();
+    bool remountSD();
     SPIClass* spi;
 #endif
 };

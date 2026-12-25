@@ -356,6 +356,7 @@ static void startHistoryIndexTask() {
 static void onSdCardReady() {
     // Ensure SD has required directories (they were created on LittleFS at boot, before SD mounted)
     DEBUG("Creating SD folders: /races, /tracks, /tracks/images\n");
+    eventDirector.recheck();
     storage.mkdir("/races");
     storage.mkdir("/tracks");
     storage.mkdir("/tracks/images");
@@ -364,7 +365,9 @@ static void onSdCardReady() {
     raceRssiRecorder.cleanupOrphans();
 #ifdef HAS_I2S_AUDIO
     // Initialize speaker audio (requires SD card)
-    audioAnnouncer.init(&config, &storage);
+    static bool audioReady = false;   // also runs when a card is put back
+    if (!audioReady) audioAnnouncer.init(&config, &storage);
+    audioReady = audioReady || storage.isSDAvailable();
 #endif
     
     // Try to restore config from SD backup if EEPROM was invalid
@@ -374,6 +377,9 @@ static void onSdCardReady() {
         DEBUG("Config restored from SD backup after SD mount\n");
         // Re-check WiFi mode - if SSID was restored, switch to STA
         ws.recheckWifiMode();
+        ws.triggerConfigUpdated();
+    } else {
+        config.backupToSD();
     }
     
     // Migrate sounds from LittleFS to SD card
@@ -779,7 +785,8 @@ void loop() {
     uint32_t currentTimeMs = nowMs;
     if (config.getReceiverRadio() == 2) startC5Task();
     c5RaceControl.update();
-    if (sdInitAttempted) eventDirector.update();
+    // Reads the card on this core, which also times RX5808 passes.
+    if (sdInitAttempted && !timer.isRaceRunning()) eventDirector.update();
     if (eventDirector.takeChanged()) ws.triggerConfigUpdated();
     if (const char* state = c5RaceControl.takeStateEvent()) ws.notifyGateRaceState(state);
     if (c5RaceControl.consumeSyncNotice()) ws.broadcastC5RaceSync();
@@ -1123,7 +1130,7 @@ void loop() {
     bool shouldAttemptInitialSdInit = !sdInitAttempted && currentTimeMs > 2000;
     bool shouldAttemptSdRetry =
         sdInitAttempted &&
-        !storage.isSDAvailable() &&
+        !storage.usesSD() &&
         sdInitAttempts < SD_INIT_MAX_ATTEMPTS &&
         (currentTimeMs - sdLastInitAttemptMs) >= SD_INIT_RETRY_INTERVAL_MS;
 
@@ -1152,10 +1159,12 @@ void loop() {
                 DEBUG("Will retry SD card initialization in %u seconds\n", SD_INIT_RETRY_INTERVAL_MS / 1000);
             } else {
                 DEBUG("SD card init retries exhausted - staying on LittleFS\n");
-                startHistoryIndexTask();   // list the races kept on LittleFS
+                if (!storage.usesSD()) startHistoryIndexTask();   // list the races kept on LittleFS
             }
         }
         if (manualSdRetry) ws.finishSdMountRetry(mounted);
+    } else if (!sdRetryBusy && !ws.sdSetupActive() && storage.serviceSD(currentTimeMs)) {
+        onSdCardReady();
     }
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
     // Boot overlay runs *after* the SD block in the loop, so we only reach this once the SD init has run (or is blocking).

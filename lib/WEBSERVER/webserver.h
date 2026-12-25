@@ -54,6 +54,7 @@ class Webserver : public TransportInterface {
     void handleWebUpdate(uint32_t currentTimeMs);
     bool takeSdMountRetry();
     void finishSdMountRetry(bool mounted, bool busy = false);
+    bool sdSetupActive() const { return sdSetup_.active(); }
     
     // TransportInterface implementation
     void sendLapEvent(uint32_t lapTimeMs) override;
@@ -105,6 +106,7 @@ class Webserver : public TransportInterface {
 
    private:
     void startServices();
+    const char* requestSdRetry();   // "pending" or "busy"
     void serviceApiEffects(uint32_t now);
     bool queueApiEffect(const char* command, JsonVariantConst args);
     QueueHandle_t apiEffects_ = nullptr;

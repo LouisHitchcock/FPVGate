@@ -90,9 +90,15 @@ Export race JSON from the UI and back up the card's actual files too:
 JSON does not include `.rssi` sidecars. Preserve event data and track images
 as well as laps. A config backup alone does not cover race/event storage.
 
+The gate keeps a copy of its settings on the card as `/config_backup.bin`,
+including the Wi-Fi password. It is read back only when the gate has lost its
+own settings.
+
 Use the built-in controls rather than editing indexes by hand. Do not remove
 a mounted card during recording or persistence. In C5 mode a failed save
 keeps the race in RAM and blocks Start/Clear; restore storage and retry Stop.
+Between races the gate checks the card every few seconds and mounts it again
+within about 15 seconds of being put back.
 Rebooting loses an unsaved in-memory race.
 
 ## Troubleshooting

@@ -32,6 +32,12 @@
   - Laps added by hand count on the gate too.
   - Replaying a saved race to the overlays no longer adds its laps to the Race tab, and is refused while a race is running.
   - The race clock follows real time in background tabs.
+- SD card and settings:
+  - A card that is pulled or works loose is noticed between races and mounted again when it returns. **Retry SD mount** now checks that a mounted card still answers. Until then saves fail visibly instead of being reported as stored.
+  - Settings are backed up to the SD card on every board with a card slot, not only the ESP32S3 dev boards.
+  - The backup is restored only when the gate has lost its own settings. It used to replace them at every start on the ESP32S3 dev boards, undoing changes made while the card was out.
+  - Restored settings get the same range checks as stored ones.
+  - The single-receiver race loop no longer reads the SD card every second for Event recovery.
 
 ### rc.2
 

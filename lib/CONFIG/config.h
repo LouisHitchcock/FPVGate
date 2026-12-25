@@ -538,7 +538,11 @@ class Config {
     
     // SD card backup/restore
     void setStorage(Storage* stor) { storage = stor; }
+    // Takes the settings from the SD card's backup, but only when this boot
+    // had to fall back to defaults and nobody has changed anything since.
     bool loadFromSD();
+    // Writes the backup if the card's copy differs from the current settings.
+    void backupToSD();
 
     // getters and setters
     uint16_t getFrequency();
@@ -744,6 +748,8 @@ class Config {
     void (*afterWrite_)() = nullptr;
     void setDefaults();
     bool saveToSD(const laptimer_config_t& snapshot);
+    void sanitize();   // puts out-of-range settings back to something usable
+    bool restoreWanted_ = false;
     // v24 C5 pilot fields: empty names, the Calibration tab's slot colours,
     // and the slot on the main frequency racing (all slots if none is).
     void initC5PilotIdentity();
