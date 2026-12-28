@@ -13,6 +13,8 @@ custom tools) use this API; RotorHazard uses the
 | **Custom gate name** | `gateName` in `/api/v1/info`, the WebSocket `hello` and the UDP discovery reply comes from **Configuration > Connections > Gate identity > Gate Name** (up to 23 characters). |
 | **Expanded CORS** | Every response carries `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET,POST,PUT,PATCH,DELETE,OPTIONS`, `Access-Control-Allow-Headers: *` and `Access-Control-Allow-Private-Network: true`, so browser-based timing apps on another origin can call the gate. |
 | **Webhooks over every transport** | Gate LED webhooks fire when the gate has Wi-Fi station, an access-point client **or** an Ethernet address, not only in Wi-Fi station mode. |
+| **Heat time in saved races** | Saved races carry `heatMs` and `graceMs` when the heat had a time limit (from v1.9.1-rc.3). See [Race completion](GATE_RACE_COMPLETION.md#api). |
+| **SD card storage endpoints** | Event templates, sponsor logos and custom overlays are stored on the SD card. See [SD card storage endpoints](#sd-card-storage-endpoints). |
 | **PSRAM-backed state** | The pass ring, RSSI sample rows and spectrum buffer are allocated in PSRAM on boards that have it, reclaiming about 10.5 KB of internal SRAM. |
 
 
@@ -79,9 +81,29 @@ Saved race results continue to use the existing paginated endpoint. [Race result
 | `GET /api/v1/event` | A JSON envelope with `schemaVersion`, `gateId` and the Event Director document in `event`. HTTP 404 returns `{"error":"no event"}`; HTTP 503 returns `{"error":"..."}`. |
 | `GET /api/v1/diagnostics` | C5 link status, scan rate in records per second, UART errors, pass counters, battery voltage, free heap, uptime and active stream counts. |
 | `GET /api/v1/traces` | Index of saved races with RSSI traces, keyed by race timestamp. |
-| `GET /api/v1/traces/{timestamp}` | Saved Marshal RSSI trace. The response uses the receiver capture format, binary for v2 and JSON for legacy traces. Check Content-Type before decoding. |
+| `GET /api/v1/traces/{timestamp}` | Saved Marshal RSSI trace. The response uses the receiver capture format, binary for v2 and JSON for legacy traces. Check Content-Type before decoding. Since v1.9.1-rc.3 the gate streams it with block reads from the SD card, so a 30-second heat loads in under half a second; the bytes are unchanged. |
 
 The trace endpoint exports saved RSSI samples at the recorder's interval and resolution. The live WebSocket remains the source for 10-bit C5 peaks and threshold edges. All HTTP error responses on `/api/v1/*` and `/api/rh/passes` return structured JSON (`{"error":"..."}`).
+
+## SD card storage endpoints
+
+Writes need an SD card (HTTP 503 without one) and are refused while a race
+runs (HTTP 409); the sponsor and overlay lists report
+`sd: false` instead. Template and logo names are 1 to 40 letters, numbers,
+spaces, `-` or `_`, and cannot start or end with a space.
+The gate creates each folder on first use, so an SD card prepared for an
+earlier version works unchanged.
+
+| Request | Meaning |
+| --- | --- |
+| `GET /api/event-templates` | `{templates:[name, ...]}` for the saved Event presets in `/event-templates` (HTTP 503 without an SD card). Add `?name=<name>` to download one. |
+| `POST /api/event-templates?name=<name>` | Saves a preset; the body is the JSON document, up to 64 KB, 50 presets at most. |
+| `DELETE /api/event-templates?name=<name>` | Deletes a preset. |
+| `GET /api/sponsors` | `{sd, maxBytes, maxCount, sponsors:[{name, bytes}]}` for the broadcast sponsor logos in `/sponsors`. |
+| `GET /api/sponsor-image?name=<name>` | Serves one logo as PNG. |
+| `POST /api/sponsors?name=<name>` | Saves a logo; the body is a PNG, up to 512 KB, 12 logos at most. |
+| `DELETE /api/sponsors?name=<name>` | Deletes a logo. |
+| `GET /api/overlays` | Custom overlays in `/overlays`, served at `/custom/<name>/`. See [Custom overlays](CUSTOM_OVERLAYS.md#api). |
 
 ## SlapRF WebSocket extensions
 
@@ -109,7 +131,7 @@ Pass replay is independent of RSSI replay.
 Send `set_nodes` with a `nodes` array containing one entry per receiver
 slot (`nodesMax` entries). Each can specify `slot` (defaults to array index),
 `freqMhz` (or `frequencyMhz`), `enabled`, `enter`, `exit`, `name`, `phonetic`,
-`color` (`#RRGGBB`) and `racing` — the same slot fields as `POST /api/v1/slots`.
+`color` (`#RRGGBB`) and `racing`: the same slot fields as `POST /api/v1/slots`.
 `enabled:false` or frequency zero parks a slot.
 Top-level `gain` sets C5 gain. Settings are volatile unless `persist:true`.
 The acknowledgement includes `ok` and an HTTP-style `status`. When present,

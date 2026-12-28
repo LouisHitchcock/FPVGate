@@ -78,6 +78,12 @@ safe. `POST /timer/clearLaps` only accepts an idle, saved session.
 | `finished` | Bitmask of racers who reached their lap limit |
 
 Wait for `busy: false` and `running: false` before treating a stop as complete.
+
+Saved races (`/races/download`, `/races/downloadOne`) include `heatMs`, the
+heat time limit in milliseconds, and `graceMs`, the finish lap grace, when the
+heat had a time limit; both are absent otherwise. Visual Marshal uses them to
+draw the overtime marker. A browser-driven save (`POST /races/save`) can send
+the same two fields. Races saved before v1.9.1-rc.3 do not have them.
 A successful HTTP stop response acknowledges the command, not a completed save.
 
 ## Verification

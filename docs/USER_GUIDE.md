@@ -205,6 +205,13 @@ is removed. The race editor has the same **Discard** / **Restore** per lap.
 and channel in the current C5 setup. Review graphs are ~20 ms peak-held
 samples, so recalculated times can differ slightly from the live ones.
 
+On a heat with a time limit, a purple **Time up** line marks where the heat
+time ran out, the overtime after it is shaded, and a dashed **Grace ends**
+line shows where the finish lap grace closed. Zoomed in past the horn, the
+chart labels the area **Overtime**. Races saved before v1.9.1-rc.3 do not
+record their heat time, so they show no marker; nor does a heat with
+**Max Heat Time** set to 0.
+
 ### Export, import and deletion
 
 Export/import race JSON from History. JSON does not include the binary
