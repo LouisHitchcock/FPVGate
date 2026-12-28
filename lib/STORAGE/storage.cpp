@@ -71,17 +71,25 @@ bool Storage::initSD() {
     // Create custom SPI bus for SD card
 #if defined(WAVESHARE_ESP32S3_LCD2)
     // Waveshare board: SD card shares SPI pins with LCD (MOSI=38, SCK=39, MISO=40)
-    // Must use FSPI (same peripheral as LCD) with proper CS management
-    spi = new SPIClass(FSPI);
-    DEBUG("SPI bus object created (FSPI - shared with LCD)\n");
+    // Must use FSPI (same peripheral as LCD) with proper CS management.
+    // Create and start that bus once and reuse it on SD retries: a second
+    // SPIClass(FSPI) begin() re-registers the APB callback ("duplicate func")
+    // and SD.begin() then hangs holding spiMutex, freezing the LCD blit until
+    // reboot. Retries only need to retry SD.begin() on the existing bus.
+    if (!spi) {
+        spi = new SPIClass(FSPI);
+        DEBUG("SPI bus object created (FSPI - shared with LCD)\n");
+        // Begin SPI bus with correct pin order: SCK, MISO, MOSI, SS
+        spi->begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+        DEBUG("SPI bus initialized\n");
+    }
 #else
     spi = new SPIClass(HSPI);
     DEBUG("SPI bus object created (HSPI)\n");
-#endif
-    
     // Begin SPI bus with correct pin order: SCK, MISO, MOSI, SS
     spi->begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
     DEBUG("SPI bus initialized\n");
+#endif
     
     // Try to initialize SD card at 10MHz (safe for short wires)
     DEBUG("Attempting SD.begin() at 10MHz...\n");
