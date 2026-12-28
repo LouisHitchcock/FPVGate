@@ -72,3 +72,17 @@ match.
    powered, and compare with `switchMessages`.
 4. Walk away with the OSD test running and note where `ackFail` starts to rise.
 5. Turn the goggles off mid-race: the switch must still stop the race.
+
+## Bench result, 28 December 2026
+
+One C5MK AIO, scanned from a Windows 11 PC. Each scan counted only beacons
+received after it started. ELRS was on with a test binding phrase and no
+backpack nearby.
+
+| Firmware | ELRS off | ELRS on |
+| --- | --- | --- |
+| rc.3 with the USB DHCP fix | Hotspot seen in 2 of 2 scans | 0 of 3, while the gate reported it active |
+| rc.4 candidate | 2 of 2 | 3 of 3 |
+
+This confirms the lost hotspot on this board. The radio switch, goggles and
+phones were not part of the test.

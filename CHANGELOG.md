@@ -67,7 +67,8 @@
 
 ### Unreleased
 
-- ELRS: stop enabling Wi-Fi Long Range on the gate, the probable cause of the hotspot disappearing with ELRS on. Not yet confirmed on hardware.
+- ELRS: stop enabling Wi-Fi Long Range on the gate, which hid the hotspot with ELRS on. Confirmed on a C5MK AIO.
+- USB networking: the gate reads DHCP requests with padding, split packets or client IDs correctly, no longer offers itself as a gateway, and answers at once when a computer asks for its previous address after a gate restart. `/api/usbnet/status` shows DHCP progress. Linux and NetworkManager help is in [USB networking](docs/USB_NETWORKING.md).
 - ELRS: the hotspot now comes first. If it cannot run with ELRS on, or the gate keeps crashing, the gate starts it without ELRS and says why.
 - ELRS: a goggle OSD fault no longer stops the radio switch mid-race, a link that failed to start is retried, and lost OSD packets are sent again.
 - ELRS: experimental multi-pilot goggle OSD with the C5 receiver. Each racing pilot sees their own laps; binding phrases are stored per pilot name, so goggles follow the pilot between heats. The gate keeps its own address, so the hotspot and radio link are not reconfigured. Off by default and not yet tested on hardware.
