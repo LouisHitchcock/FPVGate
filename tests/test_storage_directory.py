@@ -44,7 +44,7 @@ struct Storage {
  bool sdAvailable=true;
  static bool lockSdGlobal(){++locks;return true;}
  static void unlockSdGlobal(){--locks;}
- bool listDir(const String&,std::vector<String>&);
+ bool listDir(const String&,std::vector<String>&,bool directories=false);
 };
 PRODUCTION
 int main(){
