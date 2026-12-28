@@ -2363,6 +2363,30 @@ EEPROM:\n";
         request->send(200, "application/json", "{\"status\":\"OK\"}");
     });
 
+    server.on("/api/c5/restoreUart", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        const char *why = nullptr;
+        if (!c5Link || !c5Link->started()) why = "The C5 link is not enabled";
+        else if (networkLocked()) why = "Stop the race first";
+        else if (c5Link->updating()) why = "Wait for the C5 update to finish";
+        if (why) {
+            JsonDocument doc(&webJsonAllocator);
+            doc["error"] = why;
+            String out;
+            serializeJson(doc, out);
+            request->send(409, "application/json", out);
+            return;
+        }
+#ifdef FPVGATE_BENCH_RH_PROBE
+        if (request->hasParam("probeRh")) {
+            c5Link->requestRhProbe();
+            request->send(200, "application/json", "{\"status\":\"OK\",\"action\":\"probeRh\"}");
+            return;
+        }
+#endif
+        c5Link->requestRestoreUart();
+        request->send(200, "application/json", "{\"status\":\"OK\"}");
+    });
+
     // The C5's firmware, the image waiting to be sent, and update progress.
     server.on("/api/c5/monitor", HTTP_GET, [this](AsyncWebServerRequest *request) {
         JsonDocument doc(&webJsonAllocator);

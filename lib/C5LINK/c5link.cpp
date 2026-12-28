@@ -270,8 +270,36 @@ void C5Link::sendSlots(uint32_t nowMs) {
     tuningReady_ = false;
 }
 
+void C5Link::restoreUart() {
+    // Only what is waiting now: the C5 streams, so "until empty" has no bound.
+    for (int waiting = port_->available(); waiting > 0; --waiting) port_->read();
+    recState_ = 0;
+    lineLen_ = 0;
+    // The newline ends any partial line at the C5. A valid line also takes
+    // the link back when a stray byte made the C5 give it to RotorHazard.
+    port_->write((uint8_t)'\n');
+    sendPayload("Q");
+    // Scan mode does not read gainDirty_, so send the gain here.
+    char command[12];
+    snprintf(command, sizeof(command), "G,%u", gain_);
+    sendPayload(command);
+    slotsSent_ = false;   // poll() sends the slot list next
+    cycleSeqValid_ = false;
+    tuningReady_ = false;
+}
+
 bool C5Link::poll(uint32_t nowMs) {
     if (!port_) return false;
+#ifdef FPVGATE_BENCH_RH_PROBE
+    if (rhProbeRequested_ && !storagePauseRequested_ && !updating()) {
+        rhProbeRequested_ = false;
+        port_->write((uint8_t)0x22);
+    }
+#endif
+    if (restoreUartRequested_ && !storagePauseRequested_ && !updating()) {
+        restoreUartRequested_ = false;
+        restoreUart();
+    }
     if (!storagePauseRequested_ && storagePauseSent_) {
         storagePauseSent_ = false;
         storagePauseReady_ = false;

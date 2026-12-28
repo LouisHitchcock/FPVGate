@@ -804,8 +804,38 @@ const SettingsUI = (() => {
       '<dt>Link</dt><dd>921600 baud</dd>';
     const c5Btns = element('div', 'diag-actions');
     if (runC5Btn) c5Btns.append(runC5Btn);
+    const restoreUartBtn = element('button', 'fg-btn');
+    restoreUartBtn.type = 'button';
+    restoreUartBtn.id = 'restoreC5UartBtn';
+    restoreUartBtn.textContent = 'Restore UART';
+    restoreUartBtn.title = 'Reset the link to the C5 receiver and send its settings again';
+    const restoreUartStatus = element('div', 'c5m-note');
+    restoreUartStatus.id = 'restoreC5UartStatus';
+    restoreUartStatus.setAttribute('role', 'status');
+    restoreUartStatus.hidden = true;
+    restoreUartBtn.addEventListener('click', async () => {
+      restoreUartBtn.disabled = true;
+      restoreUartStatus.hidden = false;
+      restoreUartStatus.textContent = 'Restoring the C5 link...';
+      try {
+        const r = await fetch('/api/c5/restoreUart', { method: 'POST' });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(body.error || 'Could not restore the C5 link');
+        // The C5 reports once a second, so give it time to answer.
+        await new Promise(done => setTimeout(done, 2000));
+        const monitor = await (await fetch('/api/c5/monitor', { cache: 'no-store' })).json();
+        restoreUartStatus.textContent = monitor.online && monitor.hearsS3
+          ? 'C5 link is working.'
+          : 'The C5 has not answered. Power-cycle the gate, then run C5 Checks.';
+      } catch (e) {
+        restoreUartStatus.textContent = (e && e.message) || 'Could not restore the C5 link';
+      } finally {
+        restoreUartBtn.disabled = false;
+      }
+    });
+    c5Btns.append(restoreUartBtn);
     if (testBuzzerBtn) c5Btns.append(testBuzzerBtn);
-    c5Card.append(c5Kv, c5Btns);
+    c5Card.append(c5Kv, c5Btns, restoreUartStatus);
     if (testBuzzerStatus) c5Card.append(testBuzzerStatus);
 
     // Full-width C5 check results card, laid out like the self-test results

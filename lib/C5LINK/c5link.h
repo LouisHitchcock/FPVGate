@@ -155,6 +155,14 @@ public:
     static constexpr uint32_t HEALTH_TIMEOUT_MS = 10000;
     void requestHealth() { healthRequested_ = true; }
     Health health(uint32_t nowMs);
+    // Drop half-read input and send the C5 its gain and slot list again.
+    // Called from the web task; the C5 task does the work in poll().
+    void requestRestoreUart() { restoreUartRequested_ = true; }
+#ifdef FPVGATE_BENCH_RH_PROBE
+    // Bench only: send RotorHazard's revision probe, which makes the C5 give
+    // the link to RH until it reads a valid line from the gate.
+    void requestRhProbe() { rhProbeRequested_ = true; }
+#endif
 
     // Firmware update over the link. requestUpdate() is called from the web
     // task; the C5 task does the work in poll().
@@ -293,6 +301,10 @@ private:
 
     // Update.
     static constexpr uint8_t CHUNK_SYNC = 0xA6;
+    volatile bool restoreUartRequested_ = false;
+#ifdef FPVGATE_BENCH_RH_PROBE
+    volatile bool rhProbeRequested_ = false;
+#endif
     volatile bool updateRequested_ = false;
     volatile UpdateState updateState_ = UpdateState::Idle;
     char updatePath_[32] = {};
@@ -308,6 +320,7 @@ private:
     uint32_t updateBadRecords_ = 0, updateSeqGaps_ = 0;   // held while updating
 
     void sendPayload(const char *payload);
+    void restoreUart();
     void sendTune(uint8_t pilot);
     void tuneNext();
     void parseLine(char *line, uint32_t nowMs);

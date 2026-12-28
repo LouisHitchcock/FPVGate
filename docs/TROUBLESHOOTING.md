@@ -70,6 +70,8 @@ Full guide: [Networking](NETWORKING.md).
 ## ESP32-C5 receiver
 
 Run **Configuration > Diagnostics > Run C5 Checks** with no race running.
+If the receiver stopped responding, try **Restore UART** beside it first. It
+resets the link and sends the receiver its gain and channels again.
 
 | Check / symptom | Meaning and fix |
 | --- | --- |
