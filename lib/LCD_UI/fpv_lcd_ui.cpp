@@ -36,6 +36,8 @@ FpvLcdUI::FpvLcdUI()
 #if defined(BOARD_ESP32_S3_TOUCH)
       bus(nullptr), gfx(nullptr), touch(nullptr),
 #endif
+      tabview(nullptr), tab_racing(nullptr), tab_pilots(nullptr),
+      tab_pilot(nullptr), tab_calib(nullptr), tab_system(nullptr),
       rssi_label(nullptr), rssi_chart(nullptr), rssi_series(nullptr),
       lap_count_label(nullptr), status_label(nullptr),
       battery_label(nullptr), battery_icon(nullptr),
@@ -72,6 +74,40 @@ FpvLcdUI::FpvLcdUI()
         lap_times_labels[i] = nullptr;
         _lapBuffer[i] = 0;
     }
+    for (int i = 0; i < PILOT_COUNT_MAX; ++i) {
+        pilot_tiles[i] = nullptr;
+        pilot_name_labels[i] = nullptr;
+        pilot_rssi_labels[i] = nullptr;
+        pilot_rssi_bars[i] = nullptr;
+        pilot_meta_labels[i] = nullptr;
+        _pendingPilotNames[i][0] = '\0';
+        _pendingPilotRssi[i] = 0;
+        _pendingPilotLaps[i] = 0;
+        _pendingPilotMhz[i] = 0;
+        _appliedPilotNames[i][0] = '\0';
+        _appliedPilotRssi[i] = 0;
+        _appliedPilotLaps[i] = 0;
+        _appliedPilotMhz[i] = 0;
+        _appliedPilotRssiColor[i] = 0;
+        _appliedPilotBorder[i] = 0xFF;  // unknown: force first border paint
+    }
+    _pendingPilotCount = 1;
+    _pendingPilotSelected = 0;
+    _pilotGridDirty = false;
+    _appliedPilotCount = 1;
+    _selected_pilot = 0;
+    _pilotSelectCallback = nullptr;
+    _pilotTapValid = false;
+    _pilotTapSeat = 0;
+    _pilotTapStartMs = 0;
+    _pilotTapStart.x = 0;
+    _pilotTapStart.y = 0;
+    _swipe_start_.x = 0;
+    _swipe_start_.y = 0;
+    _swipe_down_ = false;
+    _swipe_done_ = false;
+    _tap_cancelled_ = false;
+    _repaint_pending_ = false;
 }
 
 FpvLcdUI::~FpvLcdUI() {
@@ -277,6 +313,7 @@ void FpvLcdUI::applyPortraitRotation(bool upsideDown) {
         spiMutexGive();
     }
     lv_disp_set_rotation(disp, rot);
+    _repaint_pending_ = true;
     lv_obj_invalidate(lv_scr_act());
 }
 
@@ -348,59 +385,71 @@ void FpvLcdUI::uiTask(void* parameter) {
     // Wait a bit before starting LVGL loop to ensure everything is initialized
     vTaskDelay(pdMS_TO_TICKS(500));
     
-    // Main LVGL event loop
+    // Main LVGL event loop: one uiTick() per pass
     while (true) {
-        // Process cross-core data updates (safe: we're on core 0)
-        ui->processRssiUpdate();
-        ui->processLapUpdate();
-        ui->processBandChannelUpdate();
-        ui->processThresholdUpdate();
-        ui->processBatteryUpdate();
-        ui->processStatusBarUpdate();
-        ui->processRaceTimingUpdate();
-        
-        // Tick countdown/finish overlays
-        if (ui->_countdownActive) ui->updateCountdown();
-        if (ui->_finishActive) ui->updateFinish();
-        ui->processBootOverlay();
-        // Process display requests from web (countdown, STOPPED overlay)
-        if (ui->_requestCountdown) {
-            bool trigger = ui->_requestCountdownTriggerStart;
-            ui->_requestCountdown = false;
-            ui->startCountdown(trigger);
-        }
-        if (ui->_requestShowFinish) {
-            ui->_requestShowFinish = false;
-            ui->showFinish();
-        }
-
-        lv_timer_handler();
-
-#if defined(WAVESHARE_ESP32S3_LCD2)
-        ui->pollPortraitAutoRotate();
-#endif
-
-#if defined(BOARD_ESP32_S3_TOUCH)
-        // ESP32-S3: Manual full screen blit (direct mode). LCD and SD share SPI.
-        // Use short timeout (80ms) always so the UI task never blocks long - prevents scroll/touch
-        // freezes when SD holds the mutex. We may skip a blit during SD I/O; next frame will draw.
-        static uint32_t lastBlitMs = 0;
-        uint32_t now = millis();
-        bool recentlyTouched = (now - ui->_lastTouchTime) < 350;
-        bool shouldBlit = recentlyTouched || (now - lastBlitMs) >= 50;
-        TickType_t blitTimeout = pdMS_TO_TICKS(80);
-
-        if (shouldBlit && ui->gfx && FpvLcdUI::s_buf) {
-            if (spiMutexTake(blitTimeout)) {
-                ui->gfx->draw16bitBeRGBBitmap(0, 0, (uint16_t*)FpvLcdUI::s_buf, 240, 320);
-                spiMutexGive();
-                lastBlitMs = now;
-            }
-        }
-#endif
-
+        ui->uiTick();
         vTaskDelay(pdMS_TO_TICKS(4));  // 250 Hz loop: more responsive scroll/touch; actual FPS limited by blit
     }
+}
+
+// One pass of the UI task (existing uiTask loop body). Public so the host sim can drive it.
+void FpvLcdUI::uiTick() {
+    // Process cross-core data updates (safe: we're on core 0)
+    processRssiUpdate();
+    processLapUpdate();
+    processBandChannelUpdate();
+    processThresholdUpdate();
+    processBatteryUpdate();
+    processStatusBarUpdate();
+    processRaceTimingUpdate();
+    processPilotGridUpdate();
+    
+    // Tick countdown/finish overlays
+    if (_countdownActive) updateCountdown();
+    if (_finishActive) updateFinish();
+    processBootOverlay();
+    // Process display requests from web (countdown, STOPPED overlay)
+    if (_requestCountdown) {
+        bool trigger = _requestCountdownTriggerStart;
+        _requestCountdown = false;
+        startCountdown(trigger);
+    }
+    if (_requestShowFinish) {
+        _requestShowFinish = false;
+        showFinish();
+    }
+
+    lv_timer_handler();
+
+#if defined(WAVESHARE_ESP32S3_LCD2)
+    pollPortraitAutoRotate();
+#endif
+
+    // State changes (page switch, overlay shown/hidden, rotation) that landed while LVGL was
+    // rendering set _repaint_pending_. Invalidate the whole screen here, between LVGL passes.
+    if (_repaint_pending_) {
+        _repaint_pending_ = false;
+        lv_obj_invalidate(lv_scr_act());
+    }
+
+#if defined(BOARD_ESP32_S3_TOUCH)
+    // ESP32-S3: Manual full screen blit (direct mode). LCD and SD share SPI.
+    // Use short timeout (80ms) always so the UI task never blocks long - prevents scroll/touch
+    // freezes when SD holds the mutex. We may skip a blit during SD I/O; next frame will draw.
+    static uint32_t lastBlitMs = 0;
+    uint32_t now = millis();
+    bool recentlyTouched = (now - _lastTouchTime) < 350;
+    bool shouldBlit = recentlyTouched || (now - lastBlitMs) >= 50;
+    TickType_t blitTimeout = pdMS_TO_TICKS(80);
+
+    if (shouldBlit && gfx && FpvLcdUI::s_buf) {
+        if (spiMutexTake(blitTimeout)) {
+            gfx->draw16bitBeRGBBitmap(0, 0, (uint16_t*)FpvLcdUI::s_buf, 240, 320);
+            spiMutexGive();
+            lastBlitMs = now;
+        }
+    }
+#endif
 }
 
 void FpvLcdUI::dispFlush(lv_disp_drv_t* disp, const lv_area_t* area, lv_color_t* color_p) {
@@ -438,6 +487,7 @@ void FpvLcdUI::touchpadRead(lv_indev_drv_t* indev_driver, lv_indev_data_t* data)
     // Throttle touch reads to ~200Hz for smoother swipe gestures
     static unsigned long lastTouchRead = 0;
     static lv_indev_data_t lastData = {0};
+    static bool s_wasTouched = false;
     unsigned long now = millis();
     
     if (now - lastTouchRead < 5) {  // 5ms = 200Hz (was 10ms = 100Hz)
@@ -450,8 +500,15 @@ void FpvLcdUI::touchpadRead(lv_indev_drv_t* indev_driver, lv_indev_data_t* data)
     uint8_t gesture;
     
     bool touched = ui->touch->getTouch(&touchX, &touchY, &gesture);
-    
+
     if (touched) {
+        if (!s_wasTouched) {
+            // Fresh touch-down: clear gesture latches left over from the previous touch so
+            // taps/clicks always work again (also covers presses on non-bubbling widgets).
+            ui->_swipe_down_ = false;
+            ui->_swipe_done_ = false;
+            ui->_tap_cancelled_ = false;
+        }
         data->state = LV_INDEV_STATE_PR;
         data->point.x = touchX;
         data->point.y = touchY;
@@ -466,6 +523,7 @@ void FpvLcdUI::touchpadRead(lv_indev_drv_t* indev_driver, lv_indev_data_t* data)
         data->state = LV_INDEV_STATE_REL;
     }
     
+    s_wasTouched = touched;
     lastData = *data;
 }
 
@@ -575,37 +633,46 @@ void FpvLcdUI::createUI() {
     // Optimize tabview animation for smoother/faster swiping
     lv_obj_set_style_anim_time(tabview, 200, 0);  // 200ms transition (default is 300ms)
 
-    // Create main swipe pages (Racing, Pilot, Calib, System)
+    // Create main swipe pages. Tab order: racing 0, pilots 1, pilot 2, calib 3, system 4.
+    // Racing stays the boot/default page (first tab -> lv_tabview_set_act(0) inside add_tab).
     tab_racing = lv_tabview_add_tab(tabview, "");
+    tab_pilots = lv_tabview_add_tab(tabview, "");
     tab_pilot = lv_tabview_add_tab(tabview, "");
     tab_calib = lv_tabview_add_tab(tabview, "");
     tab_system = lv_tabview_add_tab(tabview, "");
 
     // Style pages and disable horizontal scrolling
     lv_obj_set_style_bg_color(tab_racing, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(tab_pilots, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_color(tab_pilot, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_color(tab_calib, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_color(tab_system, lv_color_hex(0x000000), 0);
 
     lv_obj_set_size(tab_racing, lv_pct(100), lv_pct(100));
+    lv_obj_set_size(tab_pilots, lv_pct(100), lv_pct(100));
     lv_obj_set_size(tab_pilot, lv_pct(100), lv_pct(100));
     lv_obj_set_size(tab_calib, lv_pct(100), lv_pct(100));
     lv_obj_set_size(tab_system, lv_pct(100), lv_pct(100));
     
-    // Racing tab: allow all directions so gestures can be properly delegated
-    lv_obj_set_scroll_dir(tab_racing, LV_DIR_ALL);
+    // Vertical scrolling stays with LVGL for each page; horizontal page changes are ours only
+    // (tabview content itself has scroll_dir NONE, set below).
+    lv_obj_set_scroll_dir(tab_racing, LV_DIR_VER);
     lv_obj_set_scroll_dir(tab_pilot, LV_DIR_VER);
     lv_obj_set_scroll_dir(tab_calib, LV_DIR_VER);
     lv_obj_set_scroll_dir(tab_system, LV_DIR_VER);
+    lv_obj_clear_flag(tab_pilots, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(tab_pilots, LV_DIR_NONE);
     
     // Remove ALL padding to use full screen height
     lv_obj_set_style_pad_all(tab_racing, 0, 0);
+    lv_obj_set_style_pad_all(tab_pilots, 0, 0);
     lv_obj_set_style_pad_all(tab_pilot, 0, 0);
     lv_obj_set_style_pad_all(tab_calib, 0, 0);
     lv_obj_set_style_pad_all(tab_system, 0, 0);
     
     // Create content
     createRacingTab();
+    createPilotsTab();
     createPilotTab();
     createCalibTab();
     createSystemTab();
@@ -626,7 +693,34 @@ void FpvLcdUI::createUI() {
             lv_obj_set_style_radius(tv_cont, 0, LV_PART_MAIN);
             lv_obj_set_style_bg_opa(tv_cont, LV_OPA_COVER, LV_PART_MAIN);
             lv_obj_set_style_bg_color(tv_cont, lv_color_hex(0x000000), LV_PART_MAIN);
+            // Deterministic page geometry for lv_tabview_set_act(): no padding/border/gap.
+            lv_obj_set_style_pad_all(tv_cont, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_column(tv_cont, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_row(tv_cont, 0, LV_PART_MAIN);
+            lv_obj_set_style_border_width(tv_cont, 0, LV_PART_MAIN);
+            // Disable LVGL's native horizontal drag-scroll of the tabview content. Page
+            // placement still comes from lv_tabview_set_act() -> lv_obj_scroll_to_x(), which is
+            // programmatic and ignores scroll_dir, so ONLY our swipe tracker changes pages.
+            lv_obj_set_scroll_dir(tv_cont, LV_DIR_NONE);
+            lv_obj_set_scroll_snap_x(tv_cont, LV_SCROLL_SNAP_NONE);
         }
+    }
+
+    // Page swipe tracker: give every descendant of each tab page LV_OBJ_FLAG_EVENT_BUBBLE so
+    // presses anywhere on the page reach the page-level tracker. Skip the brightness_slider
+    // subtree: horizontal drags there are the slider's own.
+    bubblePressEvents(tab_racing);
+    bubblePressEvents(tab_pilots);
+    bubblePressEvents(tab_pilot);
+    bubblePressEvents(tab_calib);
+    bubblePressEvents(tab_system);
+
+    lv_obj_t* swipe_pages[TAB_COUNT] = { tab_racing, tab_pilots, tab_pilot, tab_calib, tab_system };
+    for (uint8_t i = 0; i < (uint8_t)TAB_COUNT; i++) {
+        if (!swipe_pages[i]) continue;
+        lv_obj_add_event_cb(swipe_pages[i], pageSwipeEvent, LV_EVENT_PRESSED, this);
+        lv_obj_add_event_cb(swipe_pages[i], pageSwipeEvent, LV_EVENT_PRESSING, this);
+        lv_obj_add_event_cb(swipe_pages[i], pageSwipeEvent, LV_EVENT_RELEASED, this);
     }
 
     // Boot overlay: "FPVGate" + "Booting..." until main calls setBootComplete() after SD/bootstrap
@@ -659,6 +753,11 @@ void FpvLcdUI::createUI() {
 
     // Force layout so scroll extent and hit-testing are correct (fixes scroll + touch in racing tab)
     lv_obj_update_layout(lv_scr_act());
+
+    // Initial Pilots grid geometry (count 1 = seat 0 visible, rest hidden; page skipped until count > 1)
+    layoutPilotTiles(_appliedPilotCount);
+    refreshPilotTileSelection(_appliedPilotCount, (uint8_t)_selected_pilot);
+    _repaint_pending_ = true;
 }
 
 void FpvLcdUI::createRacingTab() {
@@ -733,6 +832,8 @@ void FpvLcdUI::createRacingTab() {
     lv_obj_set_style_border_width(rssi_chart, 1, 0);
     lv_obj_set_style_border_color(rssi_chart, lv_color_hex(0x333333), 0);
     lv_obj_set_style_pad_all(rssi_chart, 2, 0);
+    // Charts must never steal taps or swipe starts from the page beneath them
+    lv_obj_clear_flag(rssi_chart, LV_OBJ_FLAG_CLICKABLE);
 
     rssi_series = lv_chart_add_series(rssi_chart, lv_color_hex(0x00ff00), LV_CHART_AXIS_PRIMARY_Y);
     lv_obj_set_style_line_width(rssi_chart, 2, LV_PART_ITEMS);
@@ -1021,6 +1122,80 @@ void FpvLcdUI::createRacingTab() {
     }
 }
 
+// === Pilots grid page (tab 1): 8 tiles in a 2-column grid, reflowed for count 1..8 ===
+void FpvLcdUI::createPilotsTab() {
+    lv_obj_t *scr = tab_pilots;
+    if (!scr) return;
+
+    // 8 tiles are pre-created; layoutPilotTiles() positions/sizes/hides them for the count.
+    for (uint8_t i = 0; i < PILOT_COUNT_MAX; i++) {
+        lv_obj_t* tile = lv_obj_create(scr);
+        lv_obj_set_style_bg_color(tile, lv_color_hex(0x1a1a1a), 0);
+        lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(tile, 1, 0);
+        lv_obj_set_style_border_color(tile, lv_color_hex(0x333333), 0);
+        lv_obj_set_style_radius(tile, 6, 0);
+        lv_obj_set_style_pad_all(tile, 0, 0);
+        lv_obj_clear_flag(tile, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(tile, pilotTileEvent, LV_EVENT_PRESSED, this);
+        lv_obj_add_event_cb(tile, pilotTileEvent, LV_EVENT_RELEASED, this);
+        lv_obj_add_event_cb(tile, pilotTileEvent, LV_EVENT_PRESS_LOST, this);
+        lv_obj_add_flag(tile, LV_OBJ_FLAG_HIDDEN);
+        pilot_tiles[i] = tile;
+
+        char defaultName[PILOT_NAME_DISPLAY_MAX + 1];
+        snprintf(defaultName, sizeof(defaultName), "P%u", (unsigned)(i + 1));
+
+        lv_obj_t* name = lv_label_create(tile);
+        lv_label_set_text(name, defaultName);
+        lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(name, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(name, lv_color_hex(0xffffff), 0);
+        lv_obj_set_style_bg_opa(name, LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(name, 6, 2);
+        pilot_name_labels[i] = name;
+
+        lv_obj_t* rssi = lv_label_create(tile);
+        lv_label_set_text(rssi, "0");
+        lv_obj_set_style_text_font(rssi, &lv_font_montserrat_24, 0);
+        lv_obj_set_style_text_color(rssi, lv_color_hex(0x00ff00), 0);
+        lv_obj_set_style_bg_opa(rssi, LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(rssi, 6, 17);
+        pilot_rssi_labels[i] = rssi;
+
+        lv_obj_t* meta = lv_label_create(tile);
+        lv_label_set_text(meta, "L0");
+        lv_label_set_long_mode(meta, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(meta, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(meta, lv_color_hex(0x888888), 0);
+        lv_obj_set_style_bg_opa(meta, LV_OPA_TRANSP, 0);
+        lv_obj_set_pos(meta, 57, 26);
+        pilot_meta_labels[i] = meta;
+
+        lv_obj_t* bar = lv_bar_create(tile);
+        lv_bar_set_range(bar, 0, 255);
+        lv_bar_set_value(bar, 0, LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(bar, lv_color_hex(0x333333), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(bar, lv_color_hex(0x00ff00), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+        lv_obj_set_style_radius(bar, 3, LV_PART_MAIN);
+        lv_obj_set_style_radius(bar, 3, LV_PART_INDICATOR);
+        lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_pos(bar, 6, 54);
+        lv_obj_set_size(bar, 99, 6);
+        pilot_rssi_bars[i] = bar;
+
+        // Cache matches the labels created above so processPilotGridUpdate() repaints only changes.
+        strncpy(_appliedPilotNames[i], defaultName, PILOT_NAME_DISPLAY_MAX + 1);
+        _appliedPilotNames[i][PILOT_NAME_DISPLAY_MAX] = '\0';
+        _appliedPilotRssi[i] = 0;
+        _appliedPilotLaps[i] = 0;
+        _appliedPilotMhz[i] = 0;
+        _appliedPilotRssiColor[i] = 0;
+    }
+}
+
 void FpvLcdUI::createPilotTab() {
     lv_obj_t *scr = tab_pilot;
     
@@ -1211,6 +1386,8 @@ void FpvLcdUI::createCalibTab() {
     lv_obj_set_style_border_width(calib_chart, 2, 0);
     lv_obj_set_style_border_color(calib_chart, lv_color_hex(0x333333), 0);
     lv_obj_set_style_pad_all(calib_chart, 5, 0);
+    // Charts must never steal taps or swipe starts from the page beneath them
+    lv_obj_clear_flag(calib_chart, LV_OBJ_FLAG_CLICKABLE);
     
     calib_series = lv_chart_add_series(calib_chart, lv_color_hex(0x00ff00), LV_CHART_AXIS_PRIMARY_Y);
     lv_obj_set_style_line_width(calib_chart, 2, LV_PART_ITEMS);
@@ -1438,6 +1615,429 @@ void FpvLcdUI::createSystemTab() {
 #endif
 }
 
+// === Pilots grid helpers (UI task only) ===
+
+// Positions/sizes/hides the 8 pre-created tiles for count 1..8: 2 columns, rows = ceil(count/2),
+// fewer pilots -> taller tiles that fill the tab content area (measured, not hard-coded).
+void FpvLcdUI::layoutPilotTiles(uint8_t count) {
+    if (!tab_pilots) return;
+    if (count < 1) count = 1;
+    if (count > PILOT_COUNT_MAX) count = PILOT_COUNT_MAX;
+
+    lv_obj_update_layout(tab_pilots);
+    lv_coord_t cw = lv_obj_get_content_width(tab_pilots);
+    lv_coord_t ch = lv_obj_get_content_height(tab_pilots);
+    if (cw < 60) cw = 240;   // fallback if called before the first layout pass
+    if (ch < 60) ch = 294;
+
+    const lv_coord_t pad = 6;
+    const lv_coord_t gap = 6;
+    uint8_t rows = (uint8_t)((count + 1) / 2);
+    lv_coord_t tileW = (cw - 2 * pad - gap) / 2;
+    lv_coord_t tileH = (ch - 2 * pad - (lv_coord_t)(rows - 1) * gap) / rows;
+    if (tileW < 40) tileW = 40;
+    if (tileH < 40) tileH = 40;
+
+    for (uint8_t i = 0; i < PILOT_COUNT_MAX; i++) {
+        lv_obj_t* tile = pilot_tiles[i];
+        if (!tile) continue;
+        if (i >= count) {
+            lv_obj_add_flag(tile, LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        uint8_t row = (uint8_t)(i / 2);
+        uint8_t col = (uint8_t)(i % 2);
+        lv_coord_t x = pad + (lv_coord_t)col * (tileW + gap);
+        lv_coord_t y = pad + (lv_coord_t)row * (tileH + gap);
+        lv_obj_set_pos(tile, x, y);
+        lv_obj_set_size(tile, tileW, tileH);
+        lv_obj_clear_flag(tile, LV_OBJ_FLAG_HIDDEN);
+
+        // Tile children: name (top-left), RSSI number (middle-left), meta "L3 5769" (middle-right),
+        // RSSI bar (bottom, full inner width). Extra height from taller tiles is split around RSSI.
+        lv_coord_t extra = (tileH > 66) ? ((tileH - 66) / 2) : 0;
+        lv_coord_t barY = tileH - 12;
+        lv_coord_t rssiY = 17 + extra;
+        if (rssiY + 27 > barY - 2) rssiY = barY - 2 - 27;
+        if (rssiY < 17) rssiY = 17;
+
+        if (pilot_name_labels[i]) {
+            lv_obj_set_pos(pilot_name_labels[i], 6, 2);
+            lv_obj_set_width(pilot_name_labels[i], tileW - 12);
+        }
+        if (pilot_rssi_labels[i]) {
+            lv_obj_set_pos(pilot_rssi_labels[i], 6, rssiY);
+        }
+        if (pilot_meta_labels[i]) {
+            lv_coord_t metaX = tileW - 6 - 48;
+            if (metaX < 56) metaX = 56;
+            if (metaX > tileW - 14) metaX = tileW - 14;
+            lv_coord_t metaW = tileW - 6 - metaX;
+            if (metaW < 8) metaW = 8;
+            lv_obj_set_pos(pilot_meta_labels[i], metaX, rssiY + 9);
+            lv_obj_set_width(pilot_meta_labels[i], metaW);
+        }
+        if (pilot_rssi_bars[i]) {
+            lv_obj_set_pos(pilot_rssi_bars[i], 6, barY);
+            lv_obj_set_size(pilot_rssi_bars[i], tileW - 12, 6);
+        }
+    }
+}
+
+// Repaints the selected-tile border (0x00aaff 2 px) only when the highlight actually changes.
+void FpvLcdUI::refreshPilotTileSelection(uint8_t count, uint8_t selected) {
+    if (count > PILOT_COUNT_MAX) count = PILOT_COUNT_MAX;
+    if (count > 0 && selected >= count) selected = (uint8_t)(count - 1);
+    for (uint8_t i = 0; i < PILOT_COUNT_MAX; i++) {
+        if (i >= count) {
+            _appliedPilotBorder[i] = 0xFF;   // force repaint if the tile is shown again
+            continue;
+        }
+        uint8_t wanted = (i == selected) ? 1 : 0;
+        if (_appliedPilotBorder[i] == wanted) continue;
+        _appliedPilotBorder[i] = wanted;
+        lv_obj_t* tile = pilot_tiles[i];
+        if (!tile) continue;
+        lv_obj_set_style_border_color(tile, lv_color_hex(wanted ? 0x00aaff : 0x333333), 0);
+        lv_obj_set_style_border_width(tile, wanted ? 2 : 1, 0);
+    }
+}
+
+// UI task: a tile was tapped -> select that seat (stays on the Pilots page) and notify main.
+void FpvLcdUI::selectPilotFromTile(uint8_t seat) {
+    if (seat >= PILOT_COUNT_MAX || seat >= _appliedPilotCount) return;
+    _selected_pilot = seat;
+    _pendingPilotSelected = seat;   // keep the pending snapshot in sync with the tap
+    refreshPilotTileSelection(_appliedPilotCount, seat);
+    if (_pilotSelectCallback) _pilotSelectCallback(seat);
+}
+
+void FpvLcdUI::setPilotSelectCallback(void (*cb)(uint8_t seat)) {
+    _pilotSelectCallback = cb;
+}
+
+// Thread-safe: called from main task at high rate. Copies into pending fields; the UI task
+// applies them in processPilotGridUpdate() (called from uiTick()).
+void FpvLcdUI::updatePilotGrid(const uint8_t* rssi, const uint16_t* laps, const uint16_t* mhz,
+                               const char* const* names, uint8_t count, uint8_t selected) {
+    if (count < 1) count = 1;
+    if (count > PILOT_COUNT_MAX) count = PILOT_COUNT_MAX;
+    if (selected >= count) selected = (uint8_t)(count - 1);
+
+    for (uint8_t i = 0; i < PILOT_COUNT_MAX; i++) {
+        char* dst = _pendingPilotNames[i];
+        if (i < count) {
+            _pendingPilotRssi[i] = rssi ? rssi[i] : 0;
+            _pendingPilotLaps[i] = laps ? laps[i] : 0;
+            _pendingPilotMhz[i] = mhz ? mhz[i] : 0;
+            const char* src = (names && names[i]) ? names[i] : "";
+            uint8_t k = 0;
+            while (k < (uint8_t)(PILOT_NAME_BUF - 1) && src[k] != '\0') {
+                dst[k] = src[k];
+                k++;
+            }
+            dst[k] = '\0';
+        } else {
+            _pendingPilotRssi[i] = 0;
+            _pendingPilotLaps[i] = 0;
+            _pendingPilotMhz[i] = 0;
+            dst[0] = '\0';
+        }
+    }
+    _pendingPilotCount = count;
+    _pendingPilotSelected = selected;
+    _pilotGridDirty = true;
+}
+
+// Called from UI task on core 0 only - applies pending Pilots grid data to LVGL.
+void FpvLcdUI::processPilotGridUpdate() {
+    if (!_pilotGridDirty) return;
+    _pilotGridDirty = false;
+
+    uint8_t count = _pendingPilotCount;
+    if (count < 1) count = 1;
+    if (count > PILOT_COUNT_MAX) count = PILOT_COUNT_MAX;
+    uint8_t selected = _pendingPilotSelected;
+    if (selected >= count) selected = (uint8_t)(count - 1);
+
+    // Snapshot cross-core pending values
+    uint8_t rssi[PILOT_COUNT_MAX];
+    uint16_t laps[PILOT_COUNT_MAX];
+    uint16_t mhz[PILOT_COUNT_MAX];
+    char names[PILOT_COUNT_MAX][PILOT_NAME_BUF];
+    for (uint8_t i = 0; i < PILOT_COUNT_MAX; i++) {
+        rssi[i] = _pendingPilotRssi[i];
+        laps[i] = _pendingPilotLaps[i];
+        mhz[i] = _pendingPilotMhz[i];
+        strncpy(names[i], _pendingPilotNames[i], PILOT_NAME_BUF);
+        names[i][PILOT_NAME_BUF - 1] = '\0';
+    }
+
+    // With <= 1 pilot the grid page is skipped in the swipe chain: never stay on it.
+    if (count <= 1 && tabview && lv_tabview_get_tab_act(tabview) == (uint16_t)TAB_PILOTS) {
+        goToTab(TAB_RACING);   // also sets _repaint_pending_
+    }
+
+    if (!pilot_tiles[0] || !tab_pilots) {
+        _selected_pilot = selected;   // UI not created yet; keep selection readable
+        return;
+    }
+
+    if (count != _appliedPilotCount) {
+        layoutPilotTiles(count);
+        _appliedPilotCount = count;
+    }
+    if ((uint8_t)_selected_pilot != selected) {
+        _selected_pilot = selected;
+    }
+
+    const uint8_t enterThreshold = _pendingEnterRssi;
+
+    for (uint8_t i = 0; i < count; i++) {
+        // --- Name: provided name if non-empty else "P<n>"; ASCII only, max 12 chars ---
+        char disp[PILOT_NAME_DISPLAY_MAX + 1];
+        uint8_t dl = 0;
+        const char* src = names[i];
+        while (src[0] == ' ') src++;
+        while (src[dl] != '\0' && dl < (uint8_t)PILOT_NAME_DISPLAY_MAX) {
+            unsigned char c = (unsigned char)src[dl];
+            if (c < 0x20 || c > 0x7E) break;   // Montserrat fonts: ASCII only
+            disp[dl] = (char)c;
+            dl++;
+        }
+        if (dl == 0) {
+            snprintf(disp, sizeof(disp), "P%u", (unsigned)(i + 1));
+        } else {
+            disp[dl] = '\0';
+        }
+        if (strcmp(disp, _appliedPilotNames[i]) != 0) {
+            strncpy(_appliedPilotNames[i], disp, PILOT_NAME_DISPLAY_MAX + 1);
+            _appliedPilotNames[i][PILOT_NAME_DISPLAY_MAX] = '\0';
+            if (pilot_name_labels[i]) lv_label_set_text(pilot_name_labels[i], disp);
+        }
+
+        // --- RSSI number, bar and threshold colour (only when changed) ---
+        uint8_t r = rssi[i];
+        uint8_t rcol = (r >= enterThreshold) ? 1 : 0;
+        if (r != _appliedPilotRssi[i]) {
+            _appliedPilotRssi[i] = r;
+            if (pilot_rssi_labels[i]) {
+                char b[8];
+                snprintf(b, sizeof(b), "%u", (unsigned)r);
+                lv_label_set_text(pilot_rssi_labels[i], b);
+            }
+            if (pilot_rssi_bars[i]) lv_bar_set_value(pilot_rssi_bars[i], (int32_t)r, LV_ANIM_OFF);
+        }
+        if (rcol != _appliedPilotRssiColor[i]) {
+            _appliedPilotRssiColor[i] = rcol;
+            if (pilot_rssi_labels[i]) {
+                lv_obj_set_style_text_color(pilot_rssi_labels[i],
+                    lv_color_hex(rcol ? 0xff8800 : 0x00ff00), 0);
+            }
+            if (pilot_rssi_bars[i]) {
+                lv_obj_set_style_bg_color(pilot_rssi_bars[i],
+                    lv_color_hex(rcol ? 0xff8800 : 0x00ff00), LV_PART_INDICATOR);
+            }
+        }
+
+        // --- Meta label: laps + channel/freq, e.g. "L3 5769" ---
+        if (laps[i] != _appliedPilotLaps[i] || mhz[i] != _appliedPilotMhz[i]) {
+            _appliedPilotLaps[i] = laps[i];
+            _appliedPilotMhz[i] = mhz[i];
+            if (pilot_meta_labels[i]) {
+                char meta[20];
+                if (mhz[i] > 0) snprintf(meta, sizeof(meta), "L%u %u", (unsigned)laps[i], (unsigned)mhz[i]);
+                else snprintf(meta, sizeof(meta), "L%u", (unsigned)laps[i]);
+                lv_label_set_text(pilot_meta_labels[i], meta);
+            }
+        }
+    }
+
+    // Selected-tile highlight border (repaint only when it differs)
+    refreshPilotTileSelection(count, selected);
+}
+
+// === Page switching + own swipe tracker ===
+
+const char* FpvLcdUI::screenName() const {
+    if (!tabview) return "racing";
+    uint16_t act = lv_tabview_get_tab_act(tabview);
+    switch (act) {
+        case TAB_RACING: return "racing";
+        case TAB_PILOTS: return "pilots";
+        case TAB_PILOT:  return "pilot";
+        case TAB_CALIB:  return "calib";
+        case TAB_SYSTEM: return "system";
+        default:         return "racing";
+    }
+}
+
+// Only page-change path: programmatic tabview scroll (LV_ANIM_OFF). LVGL's native horizontal
+// drag-scroll is disabled (tabview content scroll_dir = LV_DIR_NONE) so only our tracker calls this.
+void FpvLcdUI::goToTab(uint8_t idx) {
+    if (!tabview) return;
+    if (idx >= (uint8_t)TAB_COUNT) idx = (uint8_t)(TAB_COUNT - 1);
+    if (idx == (uint8_t)TAB_PILOTS && _appliedPilotCount <= 1) idx = (uint8_t)TAB_RACING;
+    uint16_t cur = lv_tabview_get_tab_act(tabview);
+    if (cur == idx) return;
+    lv_tabview_set_act(tabview, idx, LV_ANIM_OFF);
+    _repaint_pending_ = true;
+}
+
+// dir > 0: finger swiped left -> next page; dir < 0: finger swiped right -> previous page.
+// Stops at both ends (no wrap). The Pilots page is skipped when its grid has <= 1 pilot.
+void FpvLcdUI::switchTabBySwipe(int8_t dir) {
+    if (!tabview) return;
+    int cur = (int)lv_tabview_get_tab_act(tabview);
+    if (cur < 0 || cur >= (int)TAB_COUNT) cur = TAB_RACING;
+    const bool pilots_visible = (_appliedPilotCount > 1);
+    if (dir > 0) {
+        switch (cur) {
+            case TAB_RACING: goToTab(pilots_visible ? TAB_PILOTS : TAB_PILOT); break;
+            case TAB_PILOTS: goToTab(TAB_PILOT); break;
+            case TAB_PILOT:  goToTab(TAB_CALIB); break;
+            case TAB_CALIB:  goToTab(TAB_SYSTEM); break;
+            default: break;  // TAB_SYSTEM: last page, stop
+        }
+    } else if (dir < 0) {
+        switch (cur) {
+            case TAB_SYSTEM: goToTab(TAB_CALIB); break;
+            case TAB_CALIB:  goToTab(TAB_PILOT); break;
+            case TAB_PILOT:  goToTab(pilots_visible ? TAB_PILOTS : TAB_RACING); break;
+            case TAB_PILOTS: goToTab(TAB_RACING); break;
+            default: break;  // TAB_RACING: first page, stop
+        }
+    }
+}
+
+// Measures total travel from the press point (not LVGL's LV_EVENT_GESTURE). 24 px horizontal
+// threshold; rejected when 2*|dx| < 3*|dy| (~1.5:1). Latches _swipe_done_ once recognised, even
+// at an end, so click handlers can ignore the release.
+void FpvLcdUI::pageSwipeCheck(lv_indev_t* indev) {
+    if (!indev || !_swipe_down_) return;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    int32_t dx = (int32_t)p.x - (int32_t)_swipe_start_.x;
+    int32_t dy = (int32_t)p.y - (int32_t)_swipe_start_.y;
+    int32_t adx = LV_ABS(dx);
+    int32_t ady = LV_ABS(dy);
+    // A drag is not a tap: once travel in ANY direction reaches TAP_SLOP_PX, latch the
+    // cancel so this gesture's release cannot fire a click. Required on pages that cannot
+    // scroll (e.g. System): LVGL never starts a scroll there, sends no PRESS_LOST, and
+    // still delivers CLICKED to the pressed button on release.
+    if (adx >= (int32_t)TAP_SLOP_PX || ady >= (int32_t)TAP_SLOP_PX) _tap_cancelled_ = true;
+    if (_swipe_done_) return;
+    if (adx < (int32_t)SWIPE_THRESHOLD_PX) return;
+    if (2 * adx < 3 * ady) return;
+    _swipe_done_ = true;
+    switchTabBySwipe(dx < 0 ? (int8_t)1 : (int8_t)-1);
+}
+
+void FpvLcdUI::pageSwipeEvent(lv_event_t* e) {
+    FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
+    if (!ui) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t* indev = lv_indev_get_act();
+    if (code == LV_EVENT_PRESSED) {
+        // Keep the original press start point when a press re-enters from another child.
+        if (ui->_swipe_down_) return;
+        if (!indev) return;
+        lv_point_t p;
+        lv_indev_get_point(indev, &p);
+        ui->_swipe_start_ = p;
+        ui->_swipe_down_ = true;
+        ui->_swipe_done_ = false;   // reset the swipe latch on the next press
+        ui->_tap_cancelled_ = false;  // reset the drag-cancels-click latch on the next press
+    } else if (code == LV_EVENT_PRESSING) {
+        ui->pageSwipeCheck(indev);
+    } else if (code == LV_EVENT_RELEASED) {
+        // Check again on release so a fast flick that never delivered a far PRESSING still lands.
+        ui->pageSwipeCheck(indev);
+        ui->_swipe_down_ = false;
+    }
+}
+
+// Recursively mark every descendant of a tab page with LV_OBJ_FLAG_EVENT_BUBBLE so press events
+// reach the page-level swipe tracker. The brightness_slider subtree is skipped: its horizontal
+// drag belongs to the slider.
+void FpvLcdUI::bubblePressEvents(lv_obj_t* obj) {
+    if (!obj) return;
+    uint32_t n = lv_obj_get_child_cnt(obj);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t* child = lv_obj_get_child(obj, (int32_t)i);
+        if (!child) continue;
+        if (child == brightness_slider) continue;
+        lv_obj_add_flag(child, LV_OBJ_FLAG_EVENT_BUBBLE);
+        // lv_btn defaults to SCROLL_ON_FOCUS: pressing a partially clipped button (e.g. START
+        // RACE at the page fold) made LVGL scroll it into view and leave the page offset by a
+        // few pixels. Touch pages are drag-scrolled, so never auto-scroll on press/focus.
+        lv_obj_clear_flag(child, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+        bubblePressEvents(child);
+    }
+}
+
+// Pilots tile tap handling: PRESSED records seat/time/start point; RELEASED selects only when the
+// original target is the same tile, no swipe happened, and travel < TAP_SLOP_PX in both axes.
+void FpvLcdUI::pilotTileEvent(lv_event_t* e) {
+    FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
+    if (!ui) return;
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t* target = lv_event_get_target(e);
+
+    // Ignore bubbled child events: only events whose original target is a tile itself count.
+    int seat = -1;
+    for (uint8_t i = 0; i < (uint8_t)PILOT_COUNT_MAX; i++) {
+        if (ui->pilot_tiles[i] == target) { seat = (int)i; break; }
+    }
+    if (seat < 0) return;
+
+    if (code == LV_EVENT_PRESSED) {
+        if (ui->_swipe_down_) {
+            // The page tracker already saw this gesture (press started elsewhere or the finger
+            // re-entered this tile mid-drag): not a fresh tap.
+            ui->_pilotTapValid = false;
+            return;
+        }
+        lv_indev_t* indev = lv_indev_get_act();
+        lv_point_t p;
+        p.x = 0;
+        p.y = 0;
+        if (indev) lv_indev_get_point(indev, &p);
+        ui->_pilotTapValid = true;
+        ui->_pilotTapSeat = (uint8_t)seat;
+        ui->_pilotTapStart = p;
+        ui->_pilotTapStartMs = millis();
+        return;
+    }
+    if (code == LV_EVENT_PRESS_LOST) {
+        ui->_pilotTapValid = false;
+        return;
+    }
+    if (code != LV_EVENT_RELEASED) return;
+    if (!ui->_pilotTapValid || ui->_pilotTapSeat != (uint8_t)seat) {
+        ui->_pilotTapValid = false;
+        return;
+    }
+    ui->_pilotTapValid = false;
+    if (ui->_swipe_done_) return;   // page already swiped: never select
+
+    // Tile RELEASED runs before the bubbled page RELEASED, so run the swipe check here for a
+    // fast flick that never crossed the threshold during PRESSING.
+    lv_indev_t* indev = lv_indev_get_act();
+    ui->pageSwipeCheck(indev);
+    if (ui->_swipe_done_) return;
+
+    lv_point_t p;
+    p.x = 0;
+    p.y = 0;
+    if (indev) lv_indev_get_point(indev, &p);
+    int32_t dx = (int32_t)p.x - (int32_t)ui->_pilotTapStart.x;
+    int32_t dy = (int32_t)p.y - (int32_t)ui->_pilotTapStart.y;
+    if (LV_ABS(dx) >= (int32_t)TAP_SLOP_PX || LV_ABS(dy) >= (int32_t)TAP_SLOP_PX) return;
+
+    ui->selectPilotFromTile((uint8_t)seat);
+}
+
 // Shorten scroll throw animation so it finishes in fewer frames (feels snappier with slow blit)
 void FpvLcdUI::racingScrollBeginEvent(lv_event_t* e) {
     lv_anim_t* a = (lv_anim_t*)lv_event_get_param(e);
@@ -1447,7 +2047,8 @@ void FpvLcdUI::racingScrollBeginEvent(lv_event_t* e) {
 // Button event callbacks (called from UI task on core 0)
 void FpvLcdUI::startBtnEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui && !ui->_countdownActive) {
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;   // swipe/drag release must never click
+    if (!ui->_countdownActive) {
         // Disable start button during countdown
         if (ui->start_btn) lv_obj_add_state(ui->start_btn, LV_STATE_DISABLED);
         ui->startCountdown();
@@ -1456,7 +2057,7 @@ void FpvLcdUI::startBtnEvent(lv_event_t* e) {
 
 void FpvLcdUI::stopBtnEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (!ui) return;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;   // swipe/drag release must never click
     // Cancel countdown if active
     if (ui->_countdownActive) {
         ui->stopCountdown();
@@ -1473,25 +2074,27 @@ void FpvLcdUI::stopBtnEvent(lv_event_t* e) {
 
 void FpvLcdUI::clearBtnEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_clearRequested = true;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_clearRequested = true;
 }
 
 void FpvLcdUI::systemPrevEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_systemDelta = -1;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_systemDelta = -1;
 }
 
 void FpvLcdUI::systemNextEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_systemDelta = 1;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_systemDelta = 1;
 }
 
 #if defined(WAVESHARE_ESP32S3_LCD2)
 void FpvLcdUI::deepSleepBtnEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) {
-        ui->_deepSleepRequested = true;
-    }
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;   // swipe/drag release must never click
+    ui->_deepSleepRequested = true;
 }
 
 bool FpvLcdUI::consumeDeepSleepRequest() {
@@ -1506,42 +2109,50 @@ bool FpvLcdUI::consumeDeepSleepRequest() {
 
 void FpvLcdUI::bandPrevEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_bandDelta = -1;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_bandDelta = -1;
 }
 
 void FpvLcdUI::bandNextEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_bandDelta = 1;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_bandDelta = 1;
 }
 
 void FpvLcdUI::channelPrevEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_channelDelta = -1;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_channelDelta = -1;
 }
 
 void FpvLcdUI::channelNextEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_channelDelta = 1;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_channelDelta = 1;
 }
 
 void FpvLcdUI::enterDecEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_enterDelta = -5;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_enterDelta = -5;
 }
 
 void FpvLcdUI::enterIncEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_enterDelta = 5;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_enterDelta = 5;
 }
 
 void FpvLcdUI::exitDecEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_exitDelta = -5;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_exitDelta = -5;
 }
 
 void FpvLcdUI::exitIncEvent(lv_event_t* e) {
     FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
-    if (ui) ui->_exitDelta = 5;
+    if (!ui || ui->_swipe_done_ || ui->_tap_cancelled_) return;
+    ui->_exitDelta = 5;
 }
 
 void FpvLcdUI::brightnessSliderEvent(lv_event_t* e) {
@@ -2184,6 +2795,7 @@ void FpvLcdUI::startCountdown(bool triggerStartWhenComplete) {
     lv_obj_align(countdown_label, LV_ALIGN_CENTER, 0, 0);
     
     _pendingBuzzerCue = BUZZER_CUE_COUNTDOWN_TICK;
+    _repaint_pending_ = true;
 }
 
 void FpvLcdUI::updateCountdown() {
@@ -2309,6 +2921,7 @@ void FpvLcdUI::stopCountdown() {
         lv_obj_del(countdown_overlay);
         countdown_overlay = nullptr;
     }
+    _repaint_pending_ = true;
 }
 
 // === Finish overlay methods ===
@@ -2345,6 +2958,7 @@ void FpvLcdUI::showFinish() {
     lv_obj_set_style_text_align(finish_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_bg_opa(finish_label, LV_OPA_TRANSP, 0);
     lv_obj_align(finish_label, LV_ALIGN_CENTER, 0, 0);
+    _repaint_pending_ = true;
 }
 
 void FpvLcdUI::updateFinish() {
@@ -2368,6 +2982,7 @@ void FpvLcdUI::stopFinish() {
         lv_obj_del(finish_overlay);
         finish_overlay = nullptr;
     }
+    _repaint_pending_ = true;
 }
 
 void FpvLcdUI::setBootComplete() {
@@ -2386,6 +3001,7 @@ void FpvLcdUI::requestShowFinish() {
 void FpvLcdUI::processBootOverlay() {
     if (!_bootComplete || !_bootOverlayActive) return;
     _bootOverlayActive = false;  // allow touch immediately (touchpadRead checks this)
+    _repaint_pending_ = true;    // overlay disappears: full repaint between LVGL passes
     if (boot_overlay) {
         // Move to back instead of delete/hide: keeps LVGL tree intact so display + touch keep working.
         // Tabview is now on top for drawing and hit-testing.
