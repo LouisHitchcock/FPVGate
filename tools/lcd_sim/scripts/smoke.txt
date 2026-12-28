@@ -1,0 +1,28 @@
+# Smoke test for the host LCD simulator (tools/lcd_sim).
+# Run from the repo root:
+#   tools/lcd_sim/build/lcdsim tools/lcd_sim/scripts/smoke.txt
+# Shots land in tools/lcd_sim/build/out/.
+
+wait 600
+shot boot
+
+boot
+wait 200
+rssi 187
+band 0 0 0 5658
+thr 120 100
+batt 41
+wifi on
+timing 45200 12300 11800 36500
+wait 200
+shot racing
+
+# Racing -> Pilot tab (horizontal swipe left)
+swipe 200 180 40 180 8 240
+wait 400
+shot pilot
+
+# Back to Racing
+swipe 40 180 200 180 8 240
+wait 400
+shot racing_again

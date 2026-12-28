@@ -1,0 +1,105 @@
+# Pilots grid page: count 3 / 8 reflow, tile names/meta, custom feeds, taps,
+# selection highlight + callback, and count -> 1 fallback.
+boot
+wait 100
+
+# --- 3 pilots: default P<n> names, distinct RSSI/laps/mhz --------------------
+pilots 3
+wait 100
+expect page racing
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilots
+expect text P1
+expect text P2
+expect text P3
+expect notext P4
+expect text 210
+expect text L3 5658
+expect text L2 5695
+expect text L1 5732
+expect px 60 32 00AAFF
+expect sel 0
+expect callback 0
+shot pilots3
+
+# Custom seat data (names, RSSI, laps, MHz); '-' resets a name to P<n>
+prssi 0 240
+plaps 0 7
+pmhz 0 5800
+pname 0 ALICE
+prssi 1 115
+plaps 1 4
+pmhz 1 5740
+pname 1 BOB
+pname 2 -
+wait 150
+expect text ALICE
+expect text BOB
+expect text P3
+expect text 240
+expect text L7 5800
+expect text 115
+expect text L4 5740
+expect text L1 5732
+shot pilots3_custom
+
+# Tap tile 1 then tile 2: callback + sel + moving 0x00AAFF selection border
+tap 170 100
+wait 100
+expect callback 1
+expect sel 1
+expect selected 1
+expect px 170 32 00AAFF
+expect px 60 32 313031
+tap 60 200
+wait 100
+expect callback 2
+expect sel 2
+expect px 90 176 00AAFF
+shot pilots3_sel2
+
+# --- 8 pilots: 2-column x 4-row reflow -------------------------------------
+pilots 8
+wait 150
+expect page pilots
+expect text ALICE
+expect text P3
+expect text P4
+expect text P8
+expect text 70
+expect text L0 5917
+expect notext P9
+shot pilots8
+
+# Tap seat 7 (bottom-right tile: x=123..233, y=248..313)
+tap 178 280
+wait 100
+expect callback 3
+expect sel 7
+expect selected 7
+expect px 178 248 00AAFF
+expect px 170 32 313031
+shot pilots8_sel7
+
+# Tap seat 4 (row 2 left: x=6..116, y=176..241)
+tap 60 225
+wait 100
+expect callback 4
+expect sel 4
+expect px 90 176 00AAFF
+sel 0
+wait 100
+expect sel 0
+expect callback 4
+
+# Count 8 -> 3 keeps the Pilots page; count -> 1 returns to Racing
+pilots 3
+wait 100
+expect page pilots
+pilots 1
+wait 100
+expect page racing
+expect sel 0
+expect callback 4
+deltas

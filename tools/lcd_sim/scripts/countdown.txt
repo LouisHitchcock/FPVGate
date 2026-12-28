@@ -1,0 +1,48 @@
+# Countdown overlays: visible 10..1..GO (mode 1, trigger start), classic
+# ARM QUAD -> GO (mode 0, visual only), and the STOPPED finish overlay.
+boot
+wait 100
+expect countdown off
+expect finish off
+
+# --- mode 1: visible 10..1..GO, auto-start race on GO -------------------------
+cd 1
+countdown 1
+expect countdown on
+expect text 10
+expect start 0
+expect finish off
+shot cd_10
+waitfor 11500 text GO!
+expect countdown on
+expect text GO!
+shot cd_go
+waitfor 1500 countdown off
+expect countdown off
+expect start 1
+expect finish off
+shot cd_done
+deltas
+
+# --- mode 0: classic "ARM QUAD" -> GO, visual only (trigger 0) ----------------
+cd 0
+countdown 0
+expect countdown on
+expect text ARM QUAD
+expect start 1
+shot cd_arm
+waitfor 11000 text GO!
+shot cd_classic_go
+waitfor 1500 countdown off
+expect countdown off
+expect start 1
+
+# --- STOPPED finish overlay (auto-hides after 2 s) ----------------------------
+finish
+expect finish on
+expect text STOPPED
+shot stopped
+waitfor 2500 finish off
+expect finish off
+expect notext STOPPED
+deltas

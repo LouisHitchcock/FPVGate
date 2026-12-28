@@ -1,0 +1,37 @@
+# Boot overlay: visible until setBootComplete(), blocks touch, then the
+# Racing page is interactive.
+expect boot on
+expect page racing
+wait 200
+expect text FPVGate
+expect text Booting
+expect countdown off
+expect finish off
+labels
+shot boot_overlay
+
+# Touch is blocked while the boot overlay is active: tapping START does nothing
+tap 120 304
+wait 100
+expect page racing
+expect countdown off
+expect start 0
+
+# Dismiss the overlay
+boot
+wait 100
+expect boot off
+expect notext Booting
+expect page racing
+expect text START RACE
+expect text READY
+labels
+shot boot_dismissed
+
+# Touch works once dismissed: tapping START RACE starts the countdown
+tap 120 304
+wait 80
+expect page racing
+expect countdown on
+expect text 10
+shot boot_countdown
