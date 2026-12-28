@@ -150,6 +150,100 @@ static uint8_t nextAvailableChannel(uint8_t bandIdx, uint8_t currentCh, int8_t d
     }
     return 0;
 }
+
+// C5 seats only tune C5_MIN_MHZ..C5_MAX_MHZ; RX5808 has no such limit.
+static bool lcdFreqUsable(uint16_t freq, bool c5Mode) {
+    if (freq == 0) return false;
+    if (c5Mode) return freq >= C5_MIN_MHZ && freq <= C5_MAX_MHZ;
+    return true;
+}
+
+// First usable channel in a band, or 8 when the band has none.
+static uint8_t firstLCDChannel(uint8_t bandIdx, bool c5Mode) {
+    for (uint8_t i = 0; i < 8; i++) {
+        if (lcdFreqUsable(Config::getFrequencyForBandChannel(bandIdx, i), c5Mode)) return i;
+    }
+    return 8;
+}
+
+// Next usable channel in a band stepping by delta (wrapping), or 0 when none.
+// RX5808 keeps the exact original nextAvailableChannel() behaviour.
+static uint8_t nextLCDChannel(uint8_t bandIdx, uint8_t currentCh, int8_t delta, bool c5Mode) {
+    if (!c5Mode) return nextAvailableChannel(bandIdx, currentCh, delta);
+    for (uint8_t i = 0; i < 8; i++) {
+        currentCh = (uint8_t)((currentCh + 8 + delta) % 8);
+        if (lcdFreqUsable(Config::getFrequencyForBandChannel(bandIdx, currentCh), c5Mode)) return currentCh;
+    }
+    return 0;
+}
+
+// First usable band of a system, or 0xFF when the system has none.
+static uint8_t firstLCDBand(uint8_t sys, bool c5Mode) {
+    uint8_t first = g_systemBands[sys].first;
+    uint8_t count = g_systemBands[sys].count;
+    for (uint8_t i = 0; i < count; i++) {
+        uint8_t b = (uint8_t)(first + i);
+        if (firstLCDChannel(b, c5Mode) < 8) return b;
+    }
+    return 0xFF;
+}
+
+// Next usable band within a system (wrapping, stepping by delta), or 0xFF when
+// the whole system has no usable band.
+static uint8_t nextLCDBand(uint8_t sys, uint8_t bandIdx, int8_t delta, bool c5Mode) {
+    uint8_t first = g_systemBands[sys].first;
+    uint8_t count = g_systemBands[sys].count;
+    int16_t local = (int16_t)(bandIdx - first) + delta;
+    local %= (int16_t)count;
+    if (local < 0) local += count;
+    int16_t step = (delta < 0) ? -1 : 1;
+    for (uint8_t i = 0; i < count; i++) {
+        uint8_t b = (uint8_t)(first + local);
+        if (firstLCDChannel(b, c5Mode) < 8) return b;
+        local = (int16_t)((local + step + count) % count);
+    }
+    return 0xFF;
+}
+
+// First system at/after startSys (stepping by delta, wrapping) with a usable band.
+static uint8_t findSystemWithLCDBand(uint8_t startSys, int8_t delta, bool c5Mode) {
+    int16_t step = (delta < 0) ? -1 : 1;
+    uint8_t sys = startSys;
+    for (uint8_t i = 0; i < LCD_NUM_SYSTEMS; i++) {
+        if (firstLCDBand(sys, c5Mode) != 0xFF) return sys;
+        sys = (uint8_t)((sys + LCD_NUM_SYSTEMS + step) % LCD_NUM_SYSTEMS);
+    }
+    return 0xFF;
+}
+
+// Map a frequency to the first matching (system, band, channel) in the 22x8
+// band table. First match wins (analog bands first), matching config's lookup.
+static bool lcdLookupBandChannel(uint16_t freq, bool c5Mode, uint8_t& sys, uint8_t& bandIdx, uint8_t& channelIdx) {
+    if (!lcdFreqUsable(freq, c5Mode)) return false;
+    for (uint8_t b = 0; b < 22; b++) {
+        for (uint8_t c = 0; c < 8; c++) {
+            if (Config::getFrequencyForBandChannel(b, c) == freq) {
+                sys = systemFromBand(b);
+                bandIdx = b;
+                channelIdx = c;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Fallback for a seat with no usable frequency: config's band/channel, nudged to
+// the band's first usable channel when the stored channel is out of range (C5).
+static void lcdConfigBandChannel(bool c5Mode, uint8_t& sys, uint8_t& bandIdx, uint8_t& channelIdx) {
+    bandIdx = config.getBandIndex();
+    channelIdx = config.getChannelIndex();
+    if (c5Mode && !lcdFreqUsable(Config::getFrequencyForBandChannel(bandIdx, channelIdx), c5Mode)) {
+        uint8_t firstCh = firstLCDChannel(bandIdx, c5Mode);
+        if (firstCh < 8) channelIdx = firstCh;
+    }
+    sys = systemFromBand(bandIdx);
+}
 #endif
 #ifdef HAS_BATTERY_MONITOR
 static BatteryMonitor monitor;  // Enabled for T-Energy S3 or testing
@@ -700,7 +794,93 @@ void loop() {
             s_pendingLcdRaceSaveFlag = false;
             raceHistory.saveRace(s_pendingLcdRaceSave);
         }
-        g_lcdUi->updateRSSI(timer.getRssi());
+        const bool c5Mode = (config.getReceiverRadio() == 2);
+        uint8_t lcdSel = 0;
+        if (c5Mode) {
+            // The grid/tile selection drives the racing/calib/pilot tabs and edits.
+            lcdSel = g_lcdUi->selectedPilot();
+            if (lcdSel > 7) lcdSel = 7;
+            uint16_t scaled = c5MultiPilot.rssi(lcdSel) / 4;
+            if (scaled > 255) scaled = 255;
+            g_lcdUi->updateRSSI((uint8_t)scaled);
+        } else {
+            g_lcdUi->updateRSSI(timer.getRssi());
+        }
+
+        // Feed the pilot grid (8 C5 seats, or a single RX5808 pilot), ~5 Hz.
+        static uint32_t lastGridFeedMs = 0;
+        if (currentTimeMs - lastGridFeedMs >= 200) {
+            lastGridFeedMs = currentTimeMs;
+            uint8_t gridRssi[8] = { 0 };
+            uint16_t gridLaps[8] = { 0 };
+            uint16_t gridMhz[8] = { 0 };
+            const char* gridNames[8] = { nullptr };
+            uint8_t gridCount = 1;
+            uint8_t gridSel = 0;
+            if (c5Mode) {
+                uint8_t highest = 0;
+                bool any = false;
+                for (uint8_t i = 0; i < 8; i++) {
+                    if (config.getC5Frequency(i) != 0) { highest = i; any = true; }
+                }
+                gridCount = any ? (uint8_t)(highest + 1) : 1;
+                static uint32_t gridLapBuf[C5MultiPilot::MAX_RACE_LAPS];
+                for (uint8_t i = 0; i < gridCount; i++) {
+                    uint16_t scaled = c5MultiPilot.rssi(i) / 4;
+                    gridRssi[i] = (uint8_t)(scaled > 255 ? 255 : scaled);
+                    uint8_t n = c5MultiPilot.copyLaps(i, gridLapBuf, C5MultiPilot::MAX_RACE_LAPS);
+                    gridLaps[i] = (uint16_t)(n > 0 ? n - 1 : 0);  // [0] is Gate 1
+                    gridMhz[i] = config.getC5Frequency(i);
+                    const char* nm = config.getC5PilotName(i);
+                    gridNames[i] = nm ? nm : "";
+                }
+                gridSel = g_lcdUi->selectedPilot();
+                if (gridSel >= gridCount) gridSel = 0;
+            } else {
+                gridRssi[0] = timer.getRssi();
+                gridLaps[0] = (uint16_t)timer.getLapCount();
+                gridMhz[0] = config.getFrequency();
+                const char* nm = config.getPilotName();
+                gridNames[0] = nm ? nm : "";
+            }
+            g_lcdUi->updatePilotGrid(gridRssi, gridLaps, gridMhz, gridNames, gridCount, gridSel);
+        }
+
+        // When the selected seat changes (or on first pass), push its
+        // band/channel/frequency and thresholds so the tabs follow the selection
+        // and the web-sync blocks below don't overwrite it.
+        static uint8_t lastLcdSel = 0xFF;
+        static bool lastLcdC5 = false;
+        if (lcdSel != lastLcdSel || c5Mode != lastLcdC5) {
+            lastLcdSel = lcdSel;
+            lastLcdC5 = c5Mode;
+            uint16_t selFreq;
+            uint8_t selEnter, selExit;
+            uint8_t selBand, selCh, selSys;
+            if (c5Mode) {
+                selFreq = config.getC5Frequency(lcdSel);
+                selEnter = config.getC5EnterRssi(lcdSel);
+                selExit = config.getC5ExitRssi(lcdSel);
+                if (!lcdLookupBandChannel(selFreq, c5Mode, selSys, selBand, selCh)) {
+                    lcdConfigBandChannel(c5Mode, selSys, selBand, selCh);
+                }
+            } else {
+                selFreq = config.getFrequency();
+                selEnter = config.getEnterRssi();
+                selExit = config.getExitRssi();
+                selBand = config.getBandIndex();
+                selCh = config.getChannelIndex();
+                selSys = systemFromBand(selBand);
+            }
+            g_currentSystem = selSys;
+            g_lcdUi->setBandChannelDisplay(selSys, selBand, selCh, selFreq);
+            g_lcdUi->setThresholdDisplay(selEnter, selExit);
+            g_lastKnownFreq = selFreq;
+            g_lastKnownEnter = selEnter;
+            g_lastKnownExit = selExit;
+            DEBUG("[LCD] Selected seat: pilot=%d sys=%d band=%d ch=%d freq=%d enter=%d exit=%d\n",
+                  lcdSel, selSys, selBand, selCh, selFreq, selEnter, selExit);
+        }
         g_lcdUi->setStatusBarIndicators(ws.isLcdWifiIndicatorOn());
         // Keep the LCD countdown style in sync with config (cheap)
         g_lcdUi->setCountdownMode(config.getRaceCountdownMode());
@@ -797,47 +977,71 @@ void loop() {
             uint8_t bandIdx = config.getBandIndex();
             uint8_t channelIdx = config.getChannelIndex();
             uint8_t sys = g_currentSystem;
+            if (c5Mode) {
+                // C5: deltas start from the selected seat's tuned frequency.
+                uint8_t selBand, selCh, selSys;
+                if (lcdLookupBandChannel(config.getC5Frequency(lcdSel), c5Mode, selSys, selBand, selCh)) {
+                    bandIdx = selBand;
+                    channelIdx = selCh;
+                    sys = selSys;
+                } else {
+                    // Slot has no usable frequency yet (or an out-of-range one):
+                    // fall back to config's band/channel, kept valid for C5.
+                    lcdConfigBandChannel(c5Mode, sys, bandIdx, channelIdx);
+                }
+            }
             
             if (systemDelta != 0) {
-                // Change system, reset to first band and first available channel
+                // Change system, reset to first usable band and first usable channel
                 sys = (sys + LCD_NUM_SYSTEMS + systemDelta) % LCD_NUM_SYSTEMS;
-                g_currentSystem = sys;
-                bandIdx = g_systemBands[sys].first;
-                channelIdx = 0;
-                // Find first available channel
-                for (uint8_t i = 0; i < 8; i++) {
-                    if (Config::getFrequencyForBandChannel(bandIdx, i) > 0) {
-                        channelIdx = i;
-                        break;
-                    }
+                if (c5Mode) {
+                    // C5: skip systems that have no usable band at all.
+                    uint8_t validSys = findSystemWithLCDBand(sys, systemDelta, c5Mode);
+                    if (validSys != 0xFF) sys = validSys;
                 }
+                g_currentSystem = sys;
+                uint8_t firstBand = firstLCDBand(sys, c5Mode);
+                bandIdx = (firstBand != 0xFF) ? firstBand : g_systemBands[sys].first;
+                channelIdx = 0;
+                uint8_t firstCh = firstLCDChannel(bandIdx, c5Mode);
+                if (firstCh < 8) channelIdx = firstCh;
             }
             
             if (bandDelta != 0) {
-                uint8_t first = g_systemBands[sys].first;
-                uint8_t count = g_systemBands[sys].count;
-                uint8_t localIdx = bandIdx - first;
-                localIdx = (localIdx + count + bandDelta) % count;
-                bandIdx = first + localIdx;
-                // Reset to first available channel when band changes
-                channelIdx = 0;
-                for (uint8_t i = 0; i < 8; i++) {
-                    if (Config::getFrequencyForBandChannel(bandIdx, i) > 0) {
-                        channelIdx = i;
-                        break;
+                uint8_t nextBand = nextLCDBand(sys, bandIdx, bandDelta, c5Mode);
+                if (nextBand == 0xFF) {
+                    // No usable band in this system: move to the next system.
+                    int8_t step = (bandDelta < 0) ? -1 : 1;
+                    uint8_t nextSys = findSystemWithLCDBand((uint8_t)((sys + LCD_NUM_SYSTEMS + step) % LCD_NUM_SYSTEMS), step, c5Mode);
+                    if (nextSys != 0xFF) {
+                        sys = nextSys;
+                        uint8_t firstBand = firstLCDBand(sys, c5Mode);
+                        nextBand = (firstBand != 0xFF) ? firstBand : g_systemBands[sys].first;
+                    } else {
+                        nextBand = bandIdx;
                     }
                 }
+                bandIdx = nextBand;
+                // Reset to first usable channel when band changes
+                channelIdx = 0;
+                uint8_t firstCh = firstLCDChannel(bandIdx, c5Mode);
+                if (firstCh < 8) channelIdx = firstCh;
             }
             
             if (channelDelta != 0) {
-                channelIdx = nextAvailableChannel(bandIdx, channelIdx, channelDelta);
+                channelIdx = nextLCDChannel(bandIdx, channelIdx, channelDelta, c5Mode);
             }
             
             uint16_t newFreq = Config::getFrequencyForBandChannel(bandIdx, channelIdx);
             if (newFreq > 0) {
-                config.setBandIndex(bandIdx);
-                config.setChannelIndex(channelIdx);
-                config.setFrequency(newFreq);
+                if (c5Mode) {
+                    config.setC5Profile(lcdSel, newFreq, config.getC5EnterRssi(lcdSel), config.getC5ExitRssi(lcdSel));
+                } else {
+                    config.setBandIndex(bandIdx);
+                    config.setChannelIndex(channelIdx);
+                    config.setFrequency(newFreq);
+                }
+                g_currentSystem = sys;
                 g_lcdUi->setBandChannelDisplay(sys, bandIdx, channelIdx, newFreq);
                 g_lastKnownFreq = newFreq;
                 ws.triggerConfigUpdated();
@@ -850,12 +1054,13 @@ void loop() {
         int8_t exitDelta = g_lcdUi->consumeExitDelta();
         
         if (enterDelta != 0 || exitDelta != 0) {
-            uint8_t enter = config.getEnterRssi();
-            uint8_t exit_val = config.getExitRssi();
+            uint8_t enter = c5Mode ? config.getC5EnterRssi(lcdSel) : config.getEnterRssi();
+            uint8_t exit_val = c5Mode ? config.getC5ExitRssi(lcdSel) : config.getExitRssi();
+            const int16_t minThreshold = c5Mode ? 1 : 50;
             
             if (enterDelta != 0) {
                 int16_t newEnter = (int16_t)enter + enterDelta;
-                if (newEnter < 50) newEnter = 50;
+                if (newEnter < minThreshold) newEnter = minThreshold;
                 if (newEnter > 255) newEnter = 255;
                 enter = (uint8_t)newEnter;
                 // Ensure enter > exit
@@ -864,15 +1069,19 @@ void loop() {
             
             if (exitDelta != 0) {
                 int16_t newExit = (int16_t)exit_val + exitDelta;
-                if (newExit < 50) newExit = 50;
+                if (newExit < minThreshold) newExit = minThreshold;
                 if (newExit > 254) newExit = 254;
                 exit_val = (uint8_t)newExit;
                 // Ensure exit < enter
                 if (exit_val >= enter) enter = exit_val + 1;
             }
             
-            config.setEnterRssi(enter);
-            config.setExitRssi(exit_val);
+            if (c5Mode) {
+                config.setC5Profile(lcdSel, config.getC5Frequency(lcdSel), enter, exit_val);
+            } else {
+                config.setEnterRssi(enter);
+                config.setExitRssi(exit_val);
+            }
             g_lcdUi->setThresholdDisplay(enter, exit_val);
             g_lastKnownEnter = enter;
             g_lastKnownExit = exit_val;
@@ -881,14 +1090,24 @@ void loop() {
         }
         
         // Detect web-originated frequency changes and sync to LCD
-        uint16_t currentFreq = config.getFrequency();
+        uint16_t currentFreq = c5Mode ? config.getC5Frequency(lcdSel) : config.getFrequency();
         if (currentFreq != g_lastKnownFreq) {
             g_lastKnownFreq = currentFreq;
-            uint8_t bandIdx = config.getBandIndex();
-            uint8_t channelIdx = config.getChannelIndex();
-            g_currentSystem = systemFromBand(bandIdx);
-            g_lcdUi->setBandChannelDisplay(g_currentSystem, bandIdx, channelIdx, currentFreq);
-            DEBUG("[LCD] Web config sync: sys=%d band=%d ch=%d freq=%d\n", g_currentSystem, bandIdx, channelIdx, currentFreq);
+            uint8_t bandIdx;
+            uint8_t channelIdx;
+            uint8_t sys;
+            if (c5Mode) {
+                if (!lcdLookupBandChannel(currentFreq, c5Mode, sys, bandIdx, channelIdx)) {
+                    lcdConfigBandChannel(c5Mode, sys, bandIdx, channelIdx);
+                }
+            } else {
+                bandIdx = config.getBandIndex();
+                channelIdx = config.getChannelIndex();
+                sys = systemFromBand(bandIdx);
+            }
+            g_currentSystem = sys;
+            g_lcdUi->setBandChannelDisplay(sys, bandIdx, channelIdx, currentFreq);
+            DEBUG("[LCD] Web config sync: sys=%d band=%d ch=%d freq=%d\n", sys, bandIdx, channelIdx, currentFreq);
         }
         
         // Handle LCD countdown / overlay buzzer cues
@@ -898,8 +1117,8 @@ void loop() {
         }
         
         // Detect web-originated threshold changes and sync to LCD
-        uint8_t curEnter = config.getEnterRssi();
-        uint8_t curExit = config.getExitRssi();
+        uint8_t curEnter = c5Mode ? config.getC5EnterRssi(lcdSel) : config.getEnterRssi();
+        uint8_t curExit = c5Mode ? config.getC5ExitRssi(lcdSel) : config.getExitRssi();
         if (curEnter != g_lastKnownEnter || curExit != g_lastKnownExit) {
             g_lastKnownEnter = curEnter;
             g_lastKnownExit = curExit;
