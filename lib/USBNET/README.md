@@ -56,7 +56,9 @@ at link time; `usbnet_txfe.c` references it so the linker takes it.
 https://github.com/espressif/esp-idf/blob/v4.4.7/components/lwip/apps/dhcpserver/dhcpserver.c
 
 Upstream SHA256: `A7FF751CF191DE080F60BF592DE26A3B8768785C774E4CE9BD1B824B4CB7C8C4`.
-Local change: return UDP bind errors so startup can report and clean up failures.
+Local changes: report UDP bind errors, validate the complete request before
+changing leases, support DHCP client identifiers and request states, and
+pin replies to the USB netif. See the [Linux compatibility audit](../../docs/engineering/LINUX_USB_RNDIS_INVESTIGATION.md).
 The `.inc` suffix keeps PlatformIO from compiling it separately.
 `usbnet_dhcp.c` namespaces its exported symbols, binds it to USB, and runs its
 lease timer on lwIP. This avoids IDF 4.4's singleton DHCP state colliding with

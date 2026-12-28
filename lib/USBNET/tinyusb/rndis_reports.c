@@ -32,6 +32,7 @@
 #include <string.h>
 #include "class/net/net_device.h"
 #include "rndis_protocol.h"
+#include "../usbnet_diagnostics.h"
 #include "netif/ethernet.h"
 
 #define RNDIS_LINK_SPEED 12000000                       /* Link baudrate (12Mbit/s for USB-FS) */
@@ -48,16 +49,16 @@ static uint32_t usbnet_msg_count, usbnet_last_msg;
 
 bool usbnet_rndis_data_ready(void)
 {
-  return rndis_state == rndis_data_initialized;
+  return __atomic_load_n(&rndis_state, __ATOMIC_RELAXED) == rndis_data_initialized;
 }
 
 uint32_t usbnet_rndis_msg_count(void) { return usbnet_msg_count; }
 uint32_t usbnet_rndis_last_msg(void)  { return usbnet_last_msg; }
-uint32_t usbnet_rndis_raw_state(void) { return (uint32_t) rndis_state; }
+uint32_t usbnet_rndis_raw_state(void) { return (uint32_t)__atomic_load_n(&rndis_state, __ATOMIC_RELAXED); }
 
 void usbnet_rndis_reset_state(void)
 {
-  rndis_state = rndis_uninitialized;
+  __atomic_store_n(&rndis_state, rndis_uninitialized, __ATOMIC_RELAXED);
   oid_packet_filter = 0;
 }
 
@@ -220,11 +221,11 @@ static void rndis_handle_set_msg(void)
       if (oid_packet_filter)
       {
         rndis_packetFilter(oid_packet_filter);
-        rndis_state = rndis_data_initialized;
+        __atomic_store_n(&rndis_state, rndis_data_initialized, __ATOMIC_RELAXED);
       }
       else
       {
-        rndis_state = rndis_initialized;
+        __atomic_store_n(&rndis_state, rndis_initialized, __ATOMIC_RELAXED);
       }
       break;
 
@@ -280,7 +281,7 @@ void rndis_class_set_handler(uint8_t *data, int size)
         m->PacketAlignmentFactor = 0;
         m->AfListOffset = 0;
         m->AfListSize = 0;
-        rndis_state = rndis_initialized;
+        __atomic_store_n(&rndis_state, rndis_initialized, __ATOMIC_RELAXED);
         rndis_report();
       }
       break;

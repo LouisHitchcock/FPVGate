@@ -54,9 +54,19 @@ void usbnet_usb_snapshot(usbnet_usb_snapshot_t *snapshot);
 typedef struct {
     uint32_t rx, queued, sent, dropped, defer_lost, pool_low, pool_free;
     uint32_t pool_bytes;
+    uint32_t rx_before_ready;
     bool pool_external;
+    bool rndis_data_ready;
 } usbnet_counters_t;
 void usbnet_counters(usbnet_counters_t *counters);
+
+// Since-boot DHCP counters. TX counts successful lwIP submissions.
+typedef struct {
+    uint32_t discover, offer, request, ack, nak, release, rejected, tx_errors;
+    uint8_t client_ip[4], client_mac[6]; // From the last successful ACK.
+    bool ready;
+} usbnet_dhcp_status_t;
+void usbnet_dhcp_status(usbnet_dhcp_status_t *status);
 #ifdef __cplusplus
 }
 #endif

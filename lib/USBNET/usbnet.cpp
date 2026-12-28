@@ -39,7 +39,7 @@ static QueueHandle_t txQueue;
 static QueueHandle_t txFreePackets;
 static SemaphoreHandle_t txDone;
 static std::atomic<uint32_t> rxPackets{0}, txQueued{0}, txSent{0}, txDropped{0};
-static std::atomic<uint32_t> txCallbacks{0};
+static std::atomic<uint32_t> txCallbacks{0}, rxBeforeReady{0};
 static std::atomic<uint32_t> rxArmFailures{0}, rxErrors{0}, lastRxLength{0}, endpointState{0};
 // RNDIS control path. The handshake runs over EP0, so the OUT-endpoint
 // counters above reveal nothing about it.
@@ -255,7 +255,9 @@ static void freeRx(void *, void *buffer) { free(buffer); }
 
 extern "C" bool tud_network_recv_cb(const uint8_t *src, uint16_t len) {
     ++rxPackets;
-    if (netifReady.load(std::memory_order_acquire) && len && len <= CFG_TUD_NET_MTU) {
+    if (!netifReady.load(std::memory_order_acquire)) {
+        ++rxBeforeReady;
+    } else if (len && len <= CFG_TUD_NET_MTU) {
         void *copy = malloc(len);
         if (copy) {
             memcpy(copy, src, len);
@@ -333,6 +335,8 @@ void usbnet_print_status(void) {
 
 void usbnet_counters(usbnet_counters_t *counters) {
     counters->rx = rxPackets.load();
+    counters->rx_before_ready = rxBeforeReady.load();
+    counters->rndis_data_ready = usbnet_rndis_data_ready();
     counters->queued = txQueued.load();
     counters->sent = txSent.load();
     counters->dropped = txDropped.load();
@@ -376,7 +380,7 @@ esp_err_t usbnet_begin(void) {
     }
     esp_netif_ip_info_t ip = {};
     IP4_ADDR(&ip.ip, 192, 168, 7, 1);
-    IP4_ADDR(&ip.gw, 192, 168, 7, 1);
+    // USB serves only its connected subnet, with no device-side next hop.
     IP4_ADDR(&ip.netmask, 255, 255, 255, 0);
     esp_netif_inherent_config_t base = {};
     // The built-in DHCP server has global state shared with WiFi AP on IDF 4.4.
