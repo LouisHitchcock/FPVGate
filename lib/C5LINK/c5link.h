@@ -116,9 +116,9 @@ public:
     static constexpr uint32_t UPDATE_TRIAL_OBSERVE_MS = 65000;
     // After u,done, a status the old image already had on the wire.
     static constexpr uint32_t UPDATE_STALE_STATUS_MS = 2000;
-    // The image is in LittleFS at path. version is what the C5 should report
-    // afterwards. False if an update is already running.
-    bool requestUpdate(const char *path, uint32_t size, const uint8_t sha256[32], const char *version);
+    // The image is on fs (defaulting to LittleFS) at path. version is what the
+    // C5 should report afterwards. False if an update is already running.
+    bool requestUpdate(const char *path, uint32_t size, const uint8_t sha256[32], const char *version, fs::FS *fs = nullptr);
     UpdateState updateState() const { return updateState_; }
     bool updating() const {
         return updateRequested_ || (updateState_ != UpdateState::Idle && updateState_ != UpdateState::Done &&
@@ -224,6 +224,7 @@ private:
     uint32_t updateTrialSeenMs_ = 0;      // first healthy status from the trial image
     uint8_t updateTries_ = 0;
     char updateError_[24] = {};
+    fs::FS *updateFs_ = nullptr;
     File updateFile_;
     uint32_t updateBadRecords_ = 0, updateSeqGaps_ = 0;   // held while updating
 

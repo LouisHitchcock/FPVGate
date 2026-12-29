@@ -22,10 +22,10 @@
 #  define LV_MEM_SIZE (40U * 1024U)
 #  define LV_MEM_ADR 0
 #else
-#  define LV_MEM_CUSTOM_INCLUDE <stdlib.h>
-#  define LV_MEM_CUSTOM_ALLOC   malloc
-#  define LV_MEM_CUSTOM_FREE    free
-#  define LV_MEM_CUSTOM_REALLOC realloc
+#  define LV_MEM_CUSTOM_INCLUDE "lv_psram_alloc.h"
+#  define LV_MEM_CUSTOM_ALLOC   lv_psram_alloc
+#  define LV_MEM_CUSTOM_FREE    lv_psram_free
+#  define LV_MEM_CUSTOM_REALLOC lv_psram_realloc
 #endif
 #define LV_MEM_BUF_MAX_NUM 16
 #define LV_MEMCPY_MEMSET_STD 0

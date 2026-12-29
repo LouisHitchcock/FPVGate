@@ -426,7 +426,7 @@ bool EventDirector::finish(const RaceSession& race) {
             return fail("Event changed during the race; result retained for recovery", 409);
         JsonDocument result;
         if (event.largestId >= UINT32_MAX - 1) return fail("Event result ID exhausted");
-        uint32_t id = std::max(event.meta["nextId"] | 1u, event.largestId + 1);
+        uint32_t id = std::max<uint32_t>(event.meta["nextId"] | 1u, event.largestId + 1);
         if (!id || id == UINT32_MAX) return fail("Event result ID exhausted");
         result["id"] = id; event.meta["nextId"] = id + 1;
         result["groupId"] = snapshot["groupId"];

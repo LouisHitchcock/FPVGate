@@ -159,9 +159,9 @@ TestResult SelfTest::testSDCard() {
     return makeSkip("SD Card", "Not supported in this build", start);
 #else
     if (!storage || !storage->isSDAvailable()) {
-        return makeSkip("SD Card",
-                        "No SD card detected (using LittleFS fallback)",
-                        start);
+        String reason = String("No SD card detected (using ") +
+                        (storage ? storage->getStorageType() : String("LittleFS")) + ")";
+        return makeSkip("SD Card", reason, start);
     }
 
     uint64_t cardSize  = storage->getTotalBytes();

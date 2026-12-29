@@ -27,8 +27,14 @@ class Storage {
     bool init();
     bool initSDDeferred();  // Initialize SD card after boot
     bool isSDAvailable() const { return sdAvailable; }
+    bool isUserdataAvailable() const { return userdataAvailable; }
+
+    // Internal flash filesystem for persistent user data: the dedicated
+    // "userdata" LittleFS partition when present on the partition table,
+    // falling back to the primary LittleFS ("spiffs") partition on legacy layouts.
+    fs::FS& internalFs();
     
-    // File operations - automatically use SD if available, fall back to LittleFS
+    // File operations - automatically use SD if available, else userdata, else LittleFS
     bool writeFile(const String& path, const String& data);
     bool writeBinaryFile(const String& path, const uint8_t* data, size_t len);
     bool appendBinaryFile(const String& path, const uint8_t* data, size_t len);
@@ -51,7 +57,9 @@ class Storage {
     uint64_t getTotalBytes();
     uint64_t getUsedBytes();
     uint64_t getFreeBytes();
-    String getStorageType() const { return sdAvailable ? "SD" : "LittleFS"; }
+    String getStorageType() const {
+        return sdAvailable ? "SD" : (userdataAvailable ? "LittleFS (userdata)" : "LittleFS");
+    }
     
     // Migration helpers
     bool migrateSoundsToSD();
@@ -62,6 +70,11 @@ class Storage {
     
    private:
     bool sdAvailable;
+    bool userdataAvailable;
+
+#ifdef ESP32
+    fs::LittleFSFS userdataFs;
+#endif
     
 #ifdef HAS_SD_CARD_SUPPORT
     bool initSD();

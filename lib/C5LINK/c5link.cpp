@@ -508,8 +508,9 @@ bool C5Link::takeSample(uint8_t pilot, uint16_t &value, uint32_t &timestampUs) {
     return true;
 }
 
-bool C5Link::requestUpdate(const char *path, uint32_t size, const uint8_t sha256[32], const char *version) {
+bool C5Link::requestUpdate(const char *path, uint32_t size, const uint8_t sha256[32], const char *version, fs::FS *fs) {
     if (!port_ || updating()) return false;
+    updateFs_ = fs;
     strlcpy(updatePath_, path, sizeof(updatePath_));
     strlcpy(updateVersion_, version, sizeof(updateVersion_));
     memcpy(updateSha_, sha256, sizeof(updateSha_));
@@ -591,7 +592,7 @@ void C5Link::serviceUpdate(uint32_t nowMs) {
         updateRequested_ = false;
         updateBadRecords_ = badRecords_;
         updateSeqGaps_ = sampleSequenceGaps_;
-        updateFile_ = LittleFS.open(updatePath_, "r");
+        updateFile_ = (updateFs_ ? *updateFs_ : LittleFS).open(updatePath_, "r");
         if (!updateFile_ || updateFile_.size() != updateSize_) return failUpdate("no image");
         char command[8 + 10 + 64 + 1];
         int n = snprintf(command, sizeof(command), "U,%lu,", (unsigned long)updateSize_);

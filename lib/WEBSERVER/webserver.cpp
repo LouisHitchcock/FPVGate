@@ -553,9 +553,10 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
     static File file;
     static mbedtls_sha256_context sha;
     static uint8_t head[80];
+    fs::FS &stageFs = storage ? storage->internalFs() : LittleFS;
     auto fail = [&](const char *why) {
         if (file) file.close();
-        LittleFS.remove(C5_IMAGE_TMP_PATH);
+        stageFs.remove(C5_IMAGE_TMP_PATH);
         strlcpy(c5Image_.error, why, sizeof(c5Image_.error));
         c5Image_.ok = false;
     };
@@ -563,8 +564,8 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
         c5Image_ = C5Image();
         if (c5Link && c5Link->updating()) return fail("A C5 update is running");
         if (total < sizeof(head) || total > C5_IMAGE_MAX_BYTES) return fail("That isn't a C5 firmware file");
-        LittleFS.remove(C5_IMAGE_PATH);   // room for the new one
-        file = LittleFS.open(C5_IMAGE_TMP_PATH, "w");
+        stageFs.remove(C5_IMAGE_PATH);   // room for the new one
+        file = stageFs.open(C5_IMAGE_TMP_PATH, "w");
         if (!file) return fail("Couldn't store the file");
         mbedtls_sha256_init(&sha);
         mbedtls_sha256_starts(&sha, 0);
@@ -588,7 +589,7 @@ void Webserver::c5ImageChunk(uint8_t *data, size_t len, size_t index, size_t tot
     if (head[0] != 0xE9 || chip != 23 || magic != 0xABCD5432) return fail("That isn't ESP32-C5 firmware");
     if (!plus || !plus[1]) return fail("That firmware doesn't say which C5 board it is for");
     *plus++ = 0;
-    if (!LittleFS.rename(C5_IMAGE_TMP_PATH, C5_IMAGE_PATH)) return fail("Couldn't store the file");
+    if (!stageFs.rename(C5_IMAGE_TMP_PATH, C5_IMAGE_PATH)) return fail("Couldn't store the file");
     strlcpy(c5Image_.version, version, sizeof(c5Image_.version));
     strlcpy(c5Image_.board, plus, sizeof(c5Image_.board));
     c5Image_.size = (uint32_t)total;
@@ -977,18 +978,42 @@ static void handleNotFound(AsyncWebServerRequest *request) {
 
     String path = request->url();
 
+    auto contentTypeFor = [](const String& p) -> const char* {
+        if (p.endsWith(".mp3")) return "audio/mpeg";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".ico")) return "image/x-icon";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".txt")) return "text/plain";
+        return "application/octet-stream";
+    };
+
 #ifdef HAS_SD_CARD_SUPPORT
-    // Try SD card as a fallback for any unknown path (e.g. /voice_*/file.mp3 or /sounds_*/file.mp3)
+    // Try SD card as a fallback for any unknown path (e.g. /voice_*/file.mp3 or /tracks/images/*.jpg)
     if (g_storage && g_storage->isSDAvailable() && SD.exists(path)) {
-        const char* contentType = "application/octet-stream";
-        if (path.endsWith(".mp3")) contentType = "audio/mpeg";
-        else if (path.endsWith(".svg")) contentType = "image/svg+xml";
-        else if (path.endsWith(".ico")) contentType = "image/x-icon";
-        else if (path.endsWith(".json")) contentType = "application/json";
-        else if (path.endsWith(".txt")) contentType = "text/plain";
         DEBUG("[404->SD] Serving from SD fallback: %s\n", path.c_str());
-        request->send(SD, path, contentType);
+        request->send(SD, path, contentTypeFor(path));
         return;
+    }
+#endif
+
+#ifdef ESP32
+    const bool userdataPublicAsset =
+        path.indexOf("..") < 0 &&
+        (path.startsWith("/tracks/images/") ||
+         path.startsWith("/voice_") ||
+         path.startsWith("/sounds_"));
+    if (userdataPublicAsset && g_storage && g_storage->isUserdataAvailable() &&
+        g_storage->internalFs().exists(path)) {
+        File uf = g_storage->internalFs().open(path, "r");
+        const bool isDir = !uf || uf.isDirectory();
+        if (uf) uf.close();
+        if (!isDir) {
+            DEBUG("[404->userdata] Serving from userdata fallback: %s\n", path.c_str());
+            request->send(g_storage->internalFs(), path, contentTypeFor(path));
+            return;
+        }
     }
 #endif
 
@@ -1648,7 +1673,8 @@ EEPROM:\n";
         else if (!c5Image_.ok) why = "Choose a C5 firmware file first";
         else if (strcmp(c5Image_.board, c5Link->board()) != 0) why = "That firmware is for a different C5 board";
         else if (timer->isRaceRunning()) why = "Stop the race first";
-        else if (!c5Link->requestUpdate(C5_IMAGE_PATH, c5Image_.size, c5Image_.sha256, c5Image_.version))
+        else if (!c5Link->requestUpdate(C5_IMAGE_PATH, c5Image_.size, c5Image_.sha256, c5Image_.version,
+                                        storage ? &storage->internalFs() : nullptr))
             why = "An update is already running";
         if (why) {
             JsonDocument doc(&webJsonAllocator);
@@ -1800,6 +1826,24 @@ EEPROM:\n";
             ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_COREDUMP, NULL);
         doc["hasCoredumpPartition"] = core != NULL;
 
+        const esp_partition_t *ud = esp_partition_find_first(
+            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "userdata");
+        if (ud) {
+            JsonObject u = doc["userdata"].to<JsonObject>();
+            u["offset"] = ud->address;
+            u["size"] = ud->size;
+            u["mounted"] = storage && storage->isUserdataAvailable();
+        }
+        if (storage) {
+            JsonObject st = doc["storage"].to<JsonObject>();
+            st["type"] = storage->getStorageType();
+            st["sd"] = storage->isSDAvailable();
+            st["userdata"] = storage->isUserdataAvailable();
+            st["totalBytes"] = storage->getTotalBytes();
+            st["usedBytes"] = storage->getUsedBytes();
+            st["freeBytes"] = storage->getFreeBytes();
+        }
+
         String out;
         serializeJson(doc, out);
         request->send(200, "application/json", out);
@@ -1918,6 +1962,11 @@ EEPROM:\n";
             return;
         }
 #endif
+        if (storage->isUserdataAvailable() && storage->internalFs().exists(path)) {
+            DEBUG("Serving from userdata: %s\n", path.c_str());
+            request->send(storage->internalFs(), path, "audio/mpeg");
+            return;
+        }
         if (LittleFS.exists(path)) {
             DEBUG("Serving from LittleFS: %s\n", path.c_str());
             request->send(LittleFS, path, "audio/mpeg");

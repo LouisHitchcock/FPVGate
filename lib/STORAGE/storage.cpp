@@ -3,11 +3,23 @@
 #include "config.h"
 #include <FS.h>
 #include "../LCD_UI/spi_mutex.h"
+#ifdef ESP32
+#include <esp_partition.h>
+#endif
 
-Storage::Storage() : sdAvailable(false) {
+Storage::Storage() : sdAvailable(false), userdataAvailable(false) {
 #ifdef HAS_SD_CARD_SUPPORT
     spi = nullptr;
 #endif
+}
+
+fs::FS& Storage::internalFs() {
+#ifdef ESP32
+    if (userdataAvailable) {
+        return userdataFs;
+    }
+#endif
+    return LittleFS;
 }
 
 bool Storage::init() {
@@ -15,7 +27,42 @@ bool Storage::init() {
     
     // SD card init deferred to after boot to prevent watchdog timeout
     sdAvailable = false;
+    userdataAvailable = false;
+
+#ifdef ESP32
+    // Mount dedicated persistent userdata LittleFS partition if present on the
+    // partition table. Surviving firmware and Web UI OTAs requires keeping user
+    // data (races, traces, tracks, events) off the spiffs web-asset partition.
+    const esp_partition_t* ud = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "userdata");
+    if (ud) {
+        if (userdataFs.begin(false, "/userdata", 10, "userdata")) {
+            userdataAvailable = true;
+        } else {
+            DEBUG("Storage: userdata mount failed, formatting dedicated partition (%u KB)...\n",
+                  (unsigned)(ud->size / 1024));
+            userdataAvailable = userdataFs.begin(true, "/userdata", 10, "userdata");
+        }
+        if (userdataAvailable) {
+            DEBUG("Storage: Mounted dedicated userdata partition (%u KB total, %u KB used)\n",
+                  (unsigned)(userdataFs.totalBytes() / 1024),
+                  (unsigned)(userdataFs.usedBytes() / 1024));
+        } else {
+            DEBUG("Storage: Failed to mount userdata partition, falling back to LittleFS\n");
+        }
+    }
+
+    if (!userdataAvailable) {
+        // Legacy single-partition layout: mount LittleFS early so saved races
+        // and tracks are readable before the web server starts.
+        if (!LittleFS.begin(false)) {
+            LittleFS.begin(true);
+        }
+        DEBUG("Storage: Using LittleFS (SD card will be initialized after boot)\n");
+    }
+#else
     DEBUG("Storage: Using LittleFS (SD card will be initialized after boot)\n");
+#endif
     return true;
 }
 
@@ -70,18 +117,27 @@ bool Storage::initSD() {
     
     // Create custom SPI bus for SD card
 #if defined(WAVESHARE_ESP32S3_LCD2)
-    // Waveshare board: SD card shares SPI pins with LCD (MOSI=38, SCK=39, MISO=40)
-    // Must use FSPI (same peripheral as LCD) with proper CS management
-    spi = new SPIClass(FSPI);
-    DEBUG("SPI bus object created (FSPI - shared with LCD)\n");
+    // Waveshare board: SD card shares SPI pins with LCD (MOSI=38, SCK=39, MISO=40).
+    // Reuse the existing FSPI SPIClass across retries: allocating a second SPIClass(FSPI)
+    // and calling spi->begin() again triggers Arduino-ESP32 3.x periman's
+    // spiDetachBus_SCK() -> spiStopBus(), which zeroes SPI2 clk_gate/user registers
+    // and permanently freezes the shared ST7789 LCD display.
+    if (!spi) {
+        spi = new SPIClass(FSPI);
+        DEBUG("SPI bus object created (FSPI - shared with LCD)\n");
+        // Begin SPI bus with correct pin order: SCK, MISO, MOSI, SS
+        spi->begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+        DEBUG("SPI bus initialized\n");
+    } else {
+        DEBUG("Reusing existing FSPI bus object (shared with LCD)\n");
+    }
 #else
     spi = new SPIClass(HSPI);
     DEBUG("SPI bus object created (HSPI)\n");
-#endif
-    
     // Begin SPI bus with correct pin order: SCK, MISO, MOSI, SS
     spi->begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
     DEBUG("SPI bus initialized\n");
+#endif
     
     // Try to initialize SD card at 10MHz (safe for short wires)
     DEBUG("Attempting SD.begin() at 10MHz...\n");
@@ -94,8 +150,8 @@ bool Storage::initSD() {
         // Some cards/socket revisions need a slower first negotiation even
         // though normal transfers are reliable at 10 MHz.
         DEBUG("SD.begin() failed at 10MHz; retrying at 1MHz...\n");
-        SD.end();
         spiMutexTake();
+        SD.end();
         sdOk = SD.begin(PIN_SD_CS, *spi, 1000000);
         spiMutexGive();
     }
@@ -122,7 +178,9 @@ bool Storage::initSD() {
     uint8_t cardType = SD.cardType();
     if (cardType == CARD_NONE) {
         DEBUG("No SD card attached\n");
+        spiMutexTake();
         SD.end();
+        spiMutexGive();
 #if defined(WAVESHARE_ESP32S3_LCD2)
         // Do NOT tear down FSPI (shared with LCD) - see comment above.
         (void)0;
@@ -190,10 +248,10 @@ bool Storage::writeFile(const String& path, const String& data) {
     }
 #endif
     
-    // Fall back to LittleFS
-    File file = LittleFS.open(path, "w");
+    // Fall back to internal flash (userdata partition if present, else LittleFS)
+    File file = internalFs().open(path, "w");
     if (!file) {
-        DEBUG("Failed to open file on LittleFS: %s\n", path.c_str());
+        DEBUG("Failed to open file on %s: %s\n", getStorageType().c_str(), path.c_str());
         return false;
     }
     size_t written = file.print(data);
@@ -221,7 +279,7 @@ bool Storage::writeBinaryFile(const String& path, const uint8_t* data, size_t le
         return written == len;
     }
 #endif
-    File file = LittleFS.open(path, "w");
+    File file = internalFs().open(path, "w");
     if (!file) {
         return false;
     }
@@ -258,7 +316,7 @@ bool Storage::appendBinaryFile(const String& path, const uint8_t* data, size_t l
         return written == len;
     }
 #endif
-    File file = LittleFS.open(path, "a");
+    File file = internalFs().open(path, "a");
     if (!file) {
         return false;
     }
@@ -295,10 +353,11 @@ bool Storage::readBinaryFile(const String& path, std::vector<uint8_t>& out) {
         return true;
     }
 #endif
-    if (!LittleFS.exists(path)) {
+    fs::FS& fs = internalFs();
+    if (!fs.exists(path)) {
         return false;
     }
-    File file = LittleFS.open(path, "r");
+    File file = fs.open(path, "r");
     if (!file) {
         return false;
     }
@@ -324,7 +383,7 @@ size_t Storage::readBinaryRange(const String& path, size_t offset, uint8_t* out,
         return got;
     }
 #endif
-    File file = LittleFS.open(path, "r");
+    File file = internalFs().open(path, "r");
     size_t got = file && file.seek(offset) ? file.read(out, len) : 0;
     if (file) file.close();
     return got;
@@ -352,7 +411,7 @@ bool Storage::patchBinaryFile(const String& path, size_t offset, const uint8_t* 
         return ok && written == len;
     }
 #endif
-    File file = LittleFS.open(path, "r+");
+    File file = internalFs().open(path, "r+");
     if (!file) {
         return false;
     }
@@ -380,7 +439,7 @@ bool Storage::fileSize(const String& path, size_t& out) {
         return true;
     }
 #endif
-    File file = LittleFS.open(path, "r");
+    File file = internalFs().open(path, "r");
     if (!file) {
         return false;
     }
@@ -403,14 +462,19 @@ bool Storage::renameFile(const String& fromPath, const String& toPath) {
         return ok;
     }
 #endif
-    if (LittleFS.exists(toPath)) {
-        LittleFS.remove(toPath);
+    fs::FS& fs = internalFs();
+    if (fs.exists(toPath)) {
+        fs.remove(toPath);
     }
-    return LittleFS.rename(fromPath, toPath);
+    return fs.rename(fromPath, toPath);
 }
 
 bool Storage::recoverFile(const String& path) {
+#ifdef ESP32
+    fs::FS* fs = &internalFs();
+#else
     fs::FS* fs = &LittleFS;
+#endif
     bool locked = false;
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
@@ -427,7 +491,11 @@ bool Storage::recoverFile(const String& path) {
 }
 
 bool Storage::replaceFileSafely(const String& fromPath, const String& toPath) {
+#ifdef ESP32
+    fs::FS* fs = &internalFs();
+#else
     fs::FS* fs = &LittleFS;
+#endif
     bool locked = false;
 #ifdef HAS_SD_CARD_SUPPORT
     if (sdAvailable) {
@@ -477,13 +545,14 @@ bool Storage::readFile(const String& path, String& data) {
     }
 #endif
     
-    // Fall back to LittleFS
-    if (!LittleFS.exists(path)) {
+    // Fall back to internal flash (userdata partition if present, else LittleFS)
+    fs::FS& fs = internalFs();
+    if (!fs.exists(path)) {
         return false;
     }
-    File file = LittleFS.open(path, "r");
+    File file = fs.open(path, "r");
     if (!file) {
-        DEBUG("Failed to open file on LittleFS: %s\n", path.c_str());
+        DEBUG("Failed to open file on %s: %s\n", getStorageType().c_str(), path.c_str());
         return false;
     }
     file.setTimeout(0);
@@ -501,7 +570,7 @@ bool Storage::deleteFile(const String& path) {
         return ok;
     }
 #endif
-    return LittleFS.remove(path);
+    return internalFs().remove(path);
 }
 
 bool Storage::exists(const String& path) {
@@ -513,7 +582,7 @@ bool Storage::exists(const String& path) {
         return ok;
     }
 #endif
-    return LittleFS.exists(path);
+    return internalFs().exists(path);
 }
 
 bool Storage::mkdir(const String& path) {
@@ -525,7 +594,7 @@ bool Storage::mkdir(const String& path) {
         return ok;
     }
 #endif
-    return LittleFS.mkdir(path);
+    return internalFs().mkdir(path);
 }
 
 bool Storage::listDir(const String& path, std::vector<String>& files) {
@@ -554,8 +623,12 @@ bool Storage::listDir(const String& path, std::vector<String>& files) {
     }
 #endif
     
-    // LittleFS
+    // Internal LittleFS (userdata partition when present, else primary LittleFS)
+#ifdef ESP32
+    File root = internalFs().open(path);
+#else
     File root = LittleFS.open(path);
+#endif
     if (!root || !root.isDirectory()) {
         return false;
     }
@@ -578,6 +651,11 @@ uint64_t Storage::getTotalBytes() {
         return size;
     }
 #endif
+#ifdef ESP32
+    if (userdataAvailable) {
+        return userdataFs.totalBytes();
+    }
+#endif
     return LittleFS.totalBytes();
 }
 
@@ -590,11 +668,18 @@ uint64_t Storage::getUsedBytes() {
         return used;
     }
 #endif
+#ifdef ESP32
+    if (userdataAvailable) {
+        return userdataFs.usedBytes();
+    }
+#endif
     return LittleFS.usedBytes();
 }
 
 uint64_t Storage::getFreeBytes() {
-    return getTotalBytes() - getUsedBytes();
+    uint64_t total = getTotalBytes();
+    uint64_t used = getUsedBytes();
+    return total > used ? (total - used) : 0;
 }
 
 bool Storage::migrateSoundsToSD() {
