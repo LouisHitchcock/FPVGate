@@ -241,7 +241,6 @@ private:
     // Pilot tile tap tracking (UI task only)
     bool _pilotTapValid;
     uint8_t _pilotTapSeat;
-    uint32_t _pilotTapStartMs;
     lv_point_t _pilotTapStart;
 
     // Own page swipe tracker (replaces tabview's native horizontal drag scrolling; UI task only)
@@ -261,6 +260,7 @@ private:
     // Countdown overlay
     lv_obj_t* countdown_overlay;
     lv_obj_t* countdown_label;
+    lv_obj_t* countdown_hint_label;  // "Tap to cancel" hint; child of countdown_overlay
     bool _countdownActive;
     int _countdownValue;
     uint32_t _countdownStartTime;
@@ -400,6 +400,7 @@ private:
     static void touchpadRead(lv_indev_drv_t* indev_driver, lv_indev_data_t* data);
     static void startBtnEvent(lv_event_t* e);
     static void stopBtnEvent(lv_event_t* e);
+    static void countdownOverlayEvent(lv_event_t* e);
     static void clearBtnEvent(lv_event_t* e);
     static void systemPrevEvent(lv_event_t* e);
     static void systemNextEvent(lv_event_t* e);

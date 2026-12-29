@@ -52,7 +52,7 @@ FpvLcdUI::FpvLcdUI()
       threshold_label(nullptr), threshold_enter_label(nullptr), threshold_exit_label(nullptr),
       brightness_slider(nullptr), brightness_label(nullptr),
       lap_times_box(nullptr),
-      countdown_overlay(nullptr), countdown_label(nullptr),
+      countdown_overlay(nullptr), countdown_label(nullptr), countdown_hint_label(nullptr),
       _countdownActive(false), _countdownValue(10), _countdownStartTime(0), _lastBeepValue(-1), _countdownTriggersStart(true), _startingInFivePlayed(false),
       finish_overlay(nullptr), finish_label(nullptr),
       _finishActive(false), _finishStartTime(0),
@@ -100,7 +100,6 @@ FpvLcdUI::FpvLcdUI()
     _pilotSelectCallback = nullptr;
     _pilotTapValid = false;
     _pilotTapSeat = 0;
-    _pilotTapStartMs = 0;
     _pilotTapStart.x = 0;
     _pilotTapStart.y = 0;
     _swipe_start_.x = 0;
@@ -2031,7 +2030,6 @@ void FpvLcdUI::pilotTileEvent(lv_event_t* e) {
         ui->_pilotTapValid = true;
         ui->_pilotTapSeat = (uint8_t)seat;
         ui->_pilotTapStart = p;
-        ui->_pilotTapStartMs = millis();
         return;
     }
     if (code == LV_EVENT_PRESS_LOST) {
@@ -2097,6 +2095,17 @@ void FpvLcdUI::stopBtnEvent(lv_event_t* e) {
     if (ui->start_btn) lv_obj_clear_flag(ui->start_btn, LV_OBJ_FLAG_HIDDEN);
     if (ui->stop_btn) lv_obj_add_flag(ui->stop_btn, LV_OBJ_FLAG_HIDDEN);
     ui->_stopRequested = true;
+}
+
+// Countdown overlay tapped: overlay lives on lv_layer_top() and receives plain clicks
+// (no page swipe / drag latch involved). Cancel the countdown, re-enable the still-visible
+// START RACE button and ask main to cancel an armed C5 countdown.
+void FpvLcdUI::countdownOverlayEvent(lv_event_t* e) {
+    FpvLcdUI* ui = static_cast<FpvLcdUI*>(lv_event_get_user_data(e));
+    if (!ui || !ui->_countdownActive) return;
+    ui->stopCountdown();
+    if (ui->start_btn) lv_obj_clear_state(ui->start_btn, LV_STATE_DISABLED);
+    ui->_countdownCancelRequested = true;
 }
 
 void FpvLcdUI::clearBtnEvent(lv_event_t* e) {
@@ -2820,6 +2829,17 @@ void FpvLcdUI::startCountdown(bool triggerStartWhenComplete) {
     lv_obj_set_style_text_align(countdown_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_bg_opa(countdown_label, LV_OPA_TRANSP, 0);
     lv_obj_align(countdown_label, LV_ALIGN_CENTER, 0, 0);
+
+    // Tapping anywhere on the overlay cancels the countdown (plain click on layer_top)
+    lv_obj_add_event_cb(countdown_overlay, countdownOverlayEvent, LV_EVENT_CLICKED, this);
+
+    // Small "Tap to cancel" hint, bottom-centre of the overlay (deleted with the overlay)
+    countdown_hint_label = lv_label_create(countdown_overlay);
+    lv_label_set_text(countdown_hint_label, "Tap to cancel");
+    lv_obj_set_style_text_font(countdown_hint_label, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(countdown_hint_label, lv_color_hex(0x888888), 0);
+    lv_obj_set_style_bg_opa(countdown_hint_label, LV_OPA_TRANSP, 0);
+    lv_obj_align(countdown_hint_label, LV_ALIGN_BOTTOM_MID, 0, -22);
     
     _pendingBuzzerCue = BUZZER_CUE_COUNTDOWN_TICK;
     _repaint_pending_ = true;
@@ -2943,6 +2963,10 @@ void FpvLcdUI::stopCountdown() {
     if (countdown_label) {
         lv_obj_del(countdown_label);
         countdown_label = nullptr;
+    }
+    if (countdown_hint_label) {
+        lv_obj_del(countdown_hint_label);
+        countdown_hint_label = nullptr;
     }
     if (countdown_overlay) {
         lv_obj_del(countdown_overlay);
