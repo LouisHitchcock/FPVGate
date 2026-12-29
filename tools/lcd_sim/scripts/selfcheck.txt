@@ -399,33 +399,61 @@ expect start 1
 tap 120 312
 wait 150
 expect countdown on
+expect text Tap to cancel
 expect countdownstart 2
 expect stop 1
 deltas
 
-# KNOWN GAP (reported): STOP cannot be reached by touch while the countdown is
-# active: countdown_overlay is a full-screen clickable layer_top object and
-# stop_btn stays hidden until GO completes, so a tap at the STOP position hits
-# the overlay and never reaches stopBtnEvent (countdowncancel stays 0). When
-# the UI makes STOP tappable during countdown, this block should become:
-#   expect countdown off / expect countdowncancel 1 / expect stop 1
+# Tapping the countdown overlay cancels it (previous KNOWN GAP: STOP position
+# was unreachable by touch). The overlay disappears, START RACE is re-enabled
+# and still visible, main consumes countdowncancel, and no start request lands.
 tap 120 312
 wait 150
 expect page racing
-expect countdown on
-expect countdowncancel 0
-expect stop 1
+expect countdown off
+expect notext Tap to cancel
+expect countdowncancel 1
+expect countdownstart 2
 expect start 1
+expect stop 1
+expect text START RACE
+expect notext STOP
+
+# Tapping the "Tap to cancel" hint label itself (non-clickable child) also
+# cancels: start a fresh countdown, then tap the bottom-centre hint position.
+tap 120 312
+wait 150
+expect countdown on
+expect text Tap to cancel
+expect countdownstart 3
+expect start 1
+tap 120 290
+wait 150
+expect page racing
+expect countdown off
+expect notext Tap to cancel
+expect countdowncancel 2
+expect countdownstart 3
+expect start 1
+expect text START RACE
 
 # --- external started while countdown is active cancels countdown + swaps ----
+tap 120 312
+wait 150
+expect countdown on
+expect text Tap to cancel
+expect countdownstart 4
+expect countdowncancel 2
+expect start 1
 extstate started
 expect countdown off
+expect notext Tap to cancel
 expect page racing
 expect notext START RACE
 expect text STOP
 expect finish off
-expect countdownstart 2
-expect countdowncancel 0
+expect countdownstart 4
+expect countdowncancel 2
 expect stop 1
 shot ext_started_from_countdown
 
@@ -440,6 +468,6 @@ expect notext STOPPED
 expect start 1
 expect stop 1
 expect clear 1
-expect countdownstart 2
-expect countdowncancel 0
+expect countdownstart 4
+expect countdowncancel 2
 deltas

@@ -89,7 +89,7 @@ ignored.
 | `scripts/swipe_tap.txt` | Page swipes, Pilot-tab control taps (`deltas`), swipe-from-START no-click, STOP/deltas | exit 0 |
 | `scripts/pilots.txt` | Pilots grid count 3/8, tile labels/meta, custom feeds, taps, selection border px, count→1 fallback | exit 0 |
 | `scripts/countdown.txt` | Mode 1 countdown → GO → start request, classic mode 0, STOPPED overlay | exit 0 (~12 s) |
-| `scripts/selfcheck.txt` | Full UI self-check (boot, page swipe chain, end stops, diagonal rejection, control-swipe, vertical scroll, slider drag, tile tap/slop/selection, count→1, extstate started/stopped/cleared, countdown start/cancel counters) | exit 0, 202 checks |
+| `scripts/selfcheck.txt` | Full UI self-check (boot, page swipe chain, end stops, diagonal rejection, control-swipe, vertical scroll, slider drag, tile tap/slop/selection, count→1, extstate started/stopped/cleared, countdown start/cancel counters, `Tap to cancel` overlay tap cancels countdown + re-enables START) | exit 0, 224 checks |
 | `scripts/goldens.txt` | Golden screens: racing, pilots8, pilots4, pilot, calib, system | exit 0 |
 | `scripts/expect_fail.txt` | Deliberately failing checks + unknown command | **exit 1** |
 
@@ -310,10 +310,14 @@ tools/lcd_sim/
   cancels the press; vertical drags from scrollable pages (e.g. START RACE on
   Racing) scroll instead and do not click. (The `_tap_cancelled_` drag latch
   added later in `fpv_lcd_ui.cpp` addresses this.)
-- Known UI gap: STOP cannot be tapped during an LCD countdown. While
-  `countdownActive()` the overlay is a full-screen clickable `lv_layer_top()`
-  object and `stop_btn` stays hidden until GO completes, so taps hit the
-  overlay and never reach `stopBtnEvent` → `consumeCountdownCancelRequest()`
-  stays false. `selfcheck.txt` documents this as a KNOWN GAP block that will
-  fail once STOP becomes tappable during countdown, at which point it should
-  assert `countdown off` / `countdowncancel 1` / unchanged `stop`.
+- Countdown cancel by touch: while `countdownActive()` the full-screen
+  `countdown_overlay` on `lv_layer_top()` shows a small "Tap to cancel" hint
+  (montserrat_12, 0x888888, bottom-centre) and handles `LV_EVENT_CLICKED`:
+  `stopCountdown()`, START RACE is re-enabled (it was disabled, still visible),
+  and `_countdownCancelRequested` is set so main consumes
+  `consumeCountdownCancelRequest()` (cancels an armed C5 countdown). `stop`
+  stays hidden and no start request is raised; tapping the hint label itself
+  also cancels (label is non-clickable, the click lands on the overlay).
+  `selfcheck.txt` asserts `countdown off` / `countdowncancel` incremented /
+  unchanged start+stop counters and page racing, plus a second tap-to-cancel
+  on the hint label itself.
