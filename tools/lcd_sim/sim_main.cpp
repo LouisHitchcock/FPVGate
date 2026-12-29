@@ -87,6 +87,8 @@ struct SimStats {
     int stopReq = 0;
     int clearReq = 0;
     int deepSleepReq = 0;
+    int countdownStartReq = 0;
+    int countdownCancelReq = 0;
     int systemCount = 0, systemSum = 0, systemLast = 0;
     int bandCount = 0, bandSum = 0, bandLast = 0;
     int channelCount = 0, channelSum = 0, channelLast = 0;
@@ -262,6 +264,10 @@ static void simFeed() {
 static void fakeMainLoopConsume() {
     if (!g_lcdUi) return;
 
+    // Same order as src/main.cpp's loop(): countdown start/cancel first, then
+    // the start/stop/clear button requests.
+    if (g_lcdUi->consumeCountdownStartRequest()) g_stats.countdownStartReq++;
+    if (g_lcdUi->consumeCountdownCancelRequest()) g_stats.countdownCancelReq++;
     if (g_lcdUi->consumeStartRequest()) g_stats.startReq++;
     if (g_lcdUi->consumeStopRequest()) g_stats.stopReq++;
     if (g_lcdUi->consumeClearRequest()) g_stats.clearReq++;
@@ -989,7 +995,7 @@ static void saveGoldens() {
 enum class CondKind {
     Page, Text, NoText, Px, Countdown, Finish, Boot, Sel, Callback,
     // extras beyond the required set (used by selfcheck for scroll/click asserts)
-    Scroll, Start, Stop, Clear, DeepSleep
+    Scroll, Start, Stop, Clear, DeepSleep, CountdownStart, CountdownCancel
 };
 
 struct Condition {
@@ -1056,17 +1062,21 @@ static Condition parseCondition(const std::vector<std::string> &a, size_t start)
         } else {
             throw SimError("usage: expect scroll Y | MIN MAX");
         }
-    } else if (k == "start" || k == "stop" || k == "clear" || k == "deepsleep") {
+    } else if (k == "start" || k == "stop" || k == "clear" || k == "deepsleep" ||
+               k == "countdownstart" || k == "countdowncancel") {
         if (n != 1) throw SimError("usage: expect " + k + " N");
-        c.kind = (k == "start") ? CondKind::Start
-                 : (k == "stop") ? CondKind::Stop
-                 : (k == "clear") ? CondKind::Clear
-                                  : CondKind::DeepSleep;
+        c.kind = (k == "start")           ? CondKind::Start
+                 : (k == "stop")          ? CondKind::Stop
+                 : (k == "clear")         ? CondKind::Clear
+                 : (k == "deepsleep")     ? CondKind::DeepSleep
+                 : (k == "countdownstart") ? CondKind::CountdownStart
+                                           : CondKind::CountdownCancel;
         c.i1 = argInt(a, start + 1, 0, 1000000, k.c_str());
     } else {
         throw SimError("unknown condition '" + k +
                        "' (expected page|text|notext|px|countdown|finish|boot|sel|"
-                       "selected|callback|scroll|start|stop|clear|deepsleep)");
+                       "selected|callback|scroll|start|stop|clear|deepsleep|"
+                       "countdownstart|countdowncancel)");
     }
     return c;
 }
@@ -1092,6 +1102,8 @@ static std::string describeCondition(const Condition &c) {
         case CondKind::Stop: return "stop " + std::to_string(c.i1);
         case CondKind::Clear: return "clear " + std::to_string(c.i1);
         case CondKind::DeepSleep: return "deepsleep " + std::to_string(c.i1);
+        case CondKind::CountdownStart: return "countdownstart " + std::to_string(c.i1);
+        case CondKind::CountdownCancel: return "countdowncancel " + std::to_string(c.i1);
     }
     return "?";
 }
@@ -1236,7 +1248,9 @@ static bool evalCondition(const Condition &c, std::string *detail) {
         case CondKind::Start:
         case CondKind::Stop:
         case CondKind::Clear:
-        case CondKind::DeepSleep: {
+        case CondKind::DeepSleep:
+        case CondKind::CountdownStart:
+        case CondKind::CountdownCancel: {
             int v = 0;
             const char *name = "start";
             if (c.kind == CondKind::Start) {
@@ -1248,9 +1262,15 @@ static bool evalCondition(const Condition &c, std::string *detail) {
             } else if (c.kind == CondKind::Clear) {
                 v = g_stats.clearReq;
                 name = "clear";
-            } else {
+            } else if (c.kind == CondKind::DeepSleep) {
                 v = g_stats.deepSleepReq;
                 name = "deepsleep";
+            } else if (c.kind == CondKind::CountdownStart) {
+                v = g_stats.countdownStartReq;
+                name = "countdownstart";
+            } else {
+                v = g_stats.countdownCancelReq;
+                name = "countdowncancel";
             }
             if (v == (int)c.i1) return true;
             if (detail) *detail = std::string(name) + "=" + std::to_string(v);
@@ -1583,6 +1603,21 @@ static void registerCommands() {
                    pump_ms(10);
                });
 
+    addCommand("extstate", 1, 1, "started|stopped|cleared",
+               "Notify external race state (notifyRaceStarted/Stopped/Cleared) + pump uiTick",
+               [](const std::vector<std::string> &a) {
+                   if (a[0] == "started") {
+                       g_lcdUi->notifyRaceStarted();
+                   } else if (a[0] == "stopped") {
+                       g_lcdUi->notifyRaceStopped();
+                   } else if (a[0] == "cleared") {
+                       g_lcdUi->notifyRaceCleared();
+                   } else {
+                       throw SimError("expected started|stopped|cleared, got '" + a[0] + "'");
+                   }
+                   pump_ms(10);
+               });
+
     addCommand("lap", 1, 2, "[add] MS", "Add a lap time MS to the lap display",
                [](const std::vector<std::string> &a) {
                    long ms;
@@ -1606,7 +1641,7 @@ static void registerCommands() {
 
     // --- self-checks ---
     addCommand("expect", 2, 6, "<condition>",
-               "Check: page NAME | text SUBSTR | notext SUBSTR | px X Y RRGGBB | countdown on|off | finish on|off | boot on|off | sel N | selected N | callback N | scroll Y|MIN MAX | start|stop|clear|deepsleep N",
+               "Check: page NAME | text SUBSTR | notext SUBSTR | px X Y RRGGBB | countdown on|off | finish on|off | boot on|off | sel N | selected N | callback N | scroll Y|MIN MAX | start|stop|clear|deepsleep|countdownstart|countdowncancel N",
                [](const std::vector<std::string> &a) {
                    pump_ms(20);
                    Condition c = parseCondition(a, 0);
@@ -1766,9 +1801,11 @@ static void registerCommands() {
                "Pump 10 ms and dump requests consumed by the fake main loop",
                [](const std::vector<std::string> &) {
                    pump_ms(10);
-                   printf("deltas: start=%d stop=%d clear=%d deepsleep=%d\n",
+                   printf("deltas: start=%d stop=%d clear=%d deepsleep=%d "
+                          "countdownstart=%d countdowncancel=%d\n",
                           g_stats.startReq, g_stats.stopReq, g_stats.clearReq,
-                          g_stats.deepSleepReq);
+                          g_stats.deepSleepReq, g_stats.countdownStartReq,
+                          g_stats.countdownCancelReq);
                    printf("deltas: system count=%d sum=%d last=%d\n", g_stats.systemCount,
                           g_stats.systemSum, g_stats.systemLast);
                    printf("deltas: band count=%d sum=%d last=%d\n", g_stats.bandCount,

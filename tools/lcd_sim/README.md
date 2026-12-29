@@ -89,7 +89,7 @@ ignored.
 | `scripts/swipe_tap.txt` | Page swipes, Pilot-tab control taps (`deltas`), swipe-from-START no-click, STOP/deltas | exit 0 |
 | `scripts/pilots.txt` | Pilots grid count 3/8, tile labels/meta, custom feeds, taps, selection border px, count→1 fallback | exit 0 |
 | `scripts/countdown.txt` | Mode 1 countdown → GO → start request, classic mode 0, STOPPED overlay | exit 0 (~12 s) |
-| `scripts/selfcheck.txt` | Full UI self-check (boot, page swipe chain, end stops, diagonal rejection, control-swipe, vertical scroll, slider drag, tile tap/slop/selection, count→1) | exit 0, 97 checks |
+| `scripts/selfcheck.txt` | Full UI self-check (boot, page swipe chain, end stops, diagonal rejection, control-swipe, vertical scroll, slider drag, tile tap/slop/selection, count→1, extstate started/stopped/cleared, countdown start/cancel counters) | exit 0, 202 checks |
 | `scripts/goldens.txt` | Golden screens: racing, pilots8, pilots4, pilot, calib, system | exit 0 |
 | `scripts/expect_fail.txt` | Deliberately failing checks + unknown command | **exit 1** |
 
@@ -160,6 +160,7 @@ tap and updates `sim sel`, so a tapped selection sticks.
 | --- | --- |
 | `countdown [trigger 0\|1]` | Request countdown overlay (`requestCountdown`); trigger defaults to 1 (auto-start race on GO; 0 = visual only) |
 | `finish` | Request STOPPED overlay (`requestShowFinish`; auto-hides after 2 s) |
+| `extstate started\|stopped\|cleared` | External race state (`notifyRaceStarted()` / `notifyRaceStopped()` / `notifyRaceCleared()`) + pump 10 ms so `uiTick()` applies it: started stops countdown/finish, hides START RACE, shows STOP; stopped shows the STOPPED overlay, shows START RACE, hides STOP; cleared removes overlays, shows START RACE, hides STOP |
 | `lap [add] MS` | Add a lap time in ms (`addLap`; both `lap add 12345` and `lap 12345` work) |
 | `clearlaps` | Clear lap display |
 
@@ -186,7 +187,7 @@ tap and updates `sim sel`, so a tapped selection sticks.
 | `sel N` / `selected N` | `selectedPilot()` equals N |
 | `callback N` | Number of pilot-select callbacks fired so far equals N |
 | `scroll Y` / `scroll MIN MAX` | Active page's vertical scroll offset (px) equals Y / is in [MIN,MAX] |
-| `start N`, `stop N`, `clear N`, `deepsleep N` | Consumed fake-main-loop request counters equal N |
+| `start N`, `stop N`, `clear N`, `deepsleep N`, `countdownstart N`, `countdowncancel N` | Consumed fake-main-loop request counters equal N (`consumeStartRequest`, `consumeStopRequest`, `consumeClearRequest`, `consumeDeepSleepRequest`, `consumeCountdownStartRequest`, `consumeCountdownCancelRequest`) |
 
 `text`/`notext` use the same visibility rules as `labels`: hidden/clipped
 labels are ignored, and labels painted over by a fully opaque object are
@@ -211,7 +212,7 @@ pump/timing behaviour.
 
 | Command | Description |
 | --- | --- |
-| `deltas` | Pump 10 ms and print what the fake main loop consumed: start/stop/clear/deep-sleep requests, system/band/channel/enter/exit delta counts+sums+last, buzzer cue counts, pilot-select callback count/last seat |
+| `deltas` | Pump 10 ms and print what the fake main loop consumed: start/stop/clear/deep-sleep/countdownstart/countdowncancel requests, system/band/channel/enter/exit delta counts+sums+last, buzzer cue counts, pilot-select callback count/last seat |
 | `probe X Y` | LVGL hit-test at (X,Y) using `lv_indev_search_obj()` in the same layer order as the indev code; prints deepest clickable object (class, pointer, coords, centre, label text) |
 | `tree [MAXDEPTH]` | Dump active screen object tree (class, pointer, coords, kids, flags, label text); `layer_top`/`layer_sys` subtrees are appended when non-empty |
 | `labels` | Visible labels with on-screen boxes and text |
@@ -307,4 +308,12 @@ tools/lcd_sim/
   that starts on the **Sleep** button still fires its click (`deepsleep`
   counter increments) because the page has no scrollable range, so LVGL never
   cancels the press; vertical drags from scrollable pages (e.g. START RACE on
-  Racing) scroll instead and do not click.
+  Racing) scroll instead and do not click. (The `_tap_cancelled_` drag latch
+  added later in `fpv_lcd_ui.cpp` addresses this.)
+- Known UI gap: STOP cannot be tapped during an LCD countdown. While
+  `countdownActive()` the overlay is a full-screen clickable `lv_layer_top()`
+  object and `stop_btn` stays hidden until GO completes, so taps hit the
+  overlay and never reach `stopBtnEvent` → `consumeCountdownCancelRequest()`
+  stays false. `selfcheck.txt` documents this as a KNOWN GAP block that will
+  fail once STOP becomes tappable during countdown, at which point it should
+  assert `countdown off` / `countdowncancel 1` / unchanged `stop`.
