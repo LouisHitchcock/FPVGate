@@ -30,6 +30,11 @@ public:
     void setEvents(C5RaceEvents* events) { events_ = events; }
     bool requestStart(uint32_t timestamp = 0);
     bool requestStartAfterCountdown(uint32_t timestamp = 0);
+    // The LCD already started its own countdown overlay: arm a countdown
+    // session without asking the LCD to start another one.
+    bool requestLcdCountdownStart(uint32_t timestamp = 0);
+    // The LCD countdown was cancelled before GO.
+    void cancelLcdCountdown();
     bool completeCountdownStart();
     bool consumeCountdownRequest();
     bool requestStop(); // also retries a failed save, without stopping twice
@@ -51,6 +56,7 @@ private:
     bool stopAfterStart_ = false;
     bool countdownRequested_ = false;
     bool countdownActive_ = false;
+    bool countdownLcdOwned_ = false;
     uint32_t countdownUntilMs_ = 0;
     uint32_t lastTimestamp_ = 0;
     uint32_t heatMs_ = 0;

@@ -367,14 +367,17 @@ static void sendSyncCommand(Config* config, const char* endpoint) {
 // Public triggers - called from main loop (core 1)
 // Timer actions happen immediately; SSE broadcast is deferred to core 0
 // via pendingRaceState, which handleWebUpdate() picks up.
-void Webserver::triggerStart() {
+bool Webserver::triggerStart() {
     if (conf->getReceiverRadio() == 2 && c5RaceControl) {
-        c5RaceControl->completeCountdownStart();
-        return;
+        if (c5RaceControl->completeCountdownStart()) return true;
+        // No armed countdown (e.g. the LCD ran its own countdown locally):
+        // start now; requestStart() validates racers/lap limits/busy state.
+        return c5RaceControl->requestStart(0);
     }
     sendSyncCommand(conf, "/timer/start");
     timer->start();
     pendingRaceState = "started";
+    return true;
 }
 
 void Webserver::triggerStop() {

@@ -61,6 +61,7 @@ FpvLcdUI::FpvLcdUI()
       _pendingRssi(0),
       _startRequested(false), _stopRequested(false), _clearRequested(false),
       _requestCountdown(false), _requestCountdownTriggerStart(false), _requestShowFinish(false),
+      _countdownStartRequested(false), _countdownCancelRequested(false), _externalRaceState(0),
       _systemDelta(0), _bandDelta(0), _channelDelta(0),
       _enterDelta(0), _exitDelta(0),
       _pendingSystemIdx(0), _pendingBandIdx(0), _pendingChannelIdx(0), _pendingFreqMhz(0), _bandChannelDirty(false),
@@ -417,6 +418,30 @@ void FpvLcdUI::uiTick() {
     if (_requestShowFinish) {
         _requestShowFinish = false;
         showFinish();
+    }
+    // External race state changes (web / C5 gate): keep the Racing buttons and
+    // overlays in step with the actual race. Runs in the UI task (core 0).
+    const uint8_t raceState = _externalRaceState;
+    if (raceState != 0) {
+        _externalRaceState = 0;
+        if (_countdownActive) stopCountdown();
+        if (start_btn) {
+            lv_obj_clear_state(start_btn, LV_STATE_DISABLED);
+        }
+        if (raceState == 1) {              // started
+            stopFinish();
+            if (start_btn) lv_obj_add_flag(start_btn, LV_OBJ_FLAG_HIDDEN);
+            if (stop_btn) lv_obj_clear_flag(stop_btn, LV_OBJ_FLAG_HIDDEN);
+        } else if (raceState == 2) {       // stopped -> STOPPED overlay
+            if (start_btn) lv_obj_clear_flag(start_btn, LV_OBJ_FLAG_HIDDEN);
+            if (stop_btn) lv_obj_add_flag(stop_btn, LV_OBJ_FLAG_HIDDEN);
+            showFinish();
+        } else {                           // cleared / reset
+            stopFinish();
+            if (start_btn) lv_obj_clear_flag(start_btn, LV_OBJ_FLAG_HIDDEN);
+            if (stop_btn) lv_obj_add_flag(stop_btn, LV_OBJ_FLAG_HIDDEN);
+        }
+        _repaint_pending_ = true;
     }
 
     lv_timer_handler();
@@ -2052,6 +2077,7 @@ void FpvLcdUI::startBtnEvent(lv_event_t* e) {
         // Disable start button during countdown
         if (ui->start_btn) lv_obj_add_state(ui->start_btn, LV_STATE_DISABLED);
         ui->startCountdown();
+        if (ui->_countdownActive) ui->_countdownStartRequested = true;
     }
 }
 
@@ -2062,6 +2088,7 @@ void FpvLcdUI::stopBtnEvent(lv_event_t* e) {
     if (ui->_countdownActive) {
         ui->stopCountdown();
         if (ui->start_btn) lv_obj_clear_state(ui->start_btn, LV_STATE_DISABLED);
+        ui->_countdownCancelRequested = true;
         return;
     }
     // Otherwise stop the race and show finish overlay
@@ -2997,6 +3024,20 @@ void FpvLcdUI::requestCountdown(bool triggerStartOnComplete) {
 void FpvLcdUI::requestShowFinish() {
     _requestShowFinish = true;
 }
+
+bool FpvLcdUI::consumeCountdownStartRequest() {
+    if (_countdownStartRequested) { _countdownStartRequested = false; return true; }
+    return false;
+}
+
+bool FpvLcdUI::consumeCountdownCancelRequest() {
+    if (_countdownCancelRequested) { _countdownCancelRequested = false; return true; }
+    return false;
+}
+
+void FpvLcdUI::notifyRaceStarted() { _externalRaceState = 1; }
+void FpvLcdUI::notifyRaceStopped() { _externalRaceState = 2; }
+void FpvLcdUI::notifyRaceCleared() { _externalRaceState = 3; }
 
 void FpvLcdUI::processBootOverlay() {
     if (!_bootComplete || !_bootOverlayActive) return;

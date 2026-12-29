@@ -96,6 +96,14 @@ public:
     void requestCountdown(bool triggerStartOnComplete = true);
     /** Request STOPPED overlay (e.g. from web). Safe to call from any core. */
     void requestShowFinish();
+    /** Core 1: true once when the START button began the LCD countdown (arm a C5 countdown session). */
+    bool consumeCountdownStartRequest();
+    /** Core 1: true once when the LCD countdown was cancelled from the LCD (STOP before GO). */
+    bool consumeCountdownCancelRequest();
+    /** External race state (web / C5 gate): sync the Racing buttons + overlays. Safe from any core. */
+    void notifyRaceStarted();
+    void notifyRaceStopped();
+    void notifyRaceCleared();
     /** Update the pre-race countdown style (0 = classic "Less than 5", 1 = visible 10s). Safe from any core. */
     void setCountdownMode(uint8_t mode) { _countdownMode = (mode <= 1) ? mode : 1; }
 
@@ -298,6 +306,10 @@ private:
     volatile bool _requestCountdown;
     volatile bool _requestCountdownTriggerStart;
     volatile bool _requestShowFinish;
+    // Cross-core countdown + external race state (UI task -> main and main -> UI task)
+    volatile bool _countdownStartRequested;
+    volatile bool _countdownCancelRequested;
+    volatile uint8_t _externalRaceState;  // 0 none, 1 started, 2 stopped, 3 cleared
     
     // Cross-core system/band/channel button deltas (written from UI task core 0, read by loop core 1)
     volatile int8_t _systemDelta;

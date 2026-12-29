@@ -731,7 +731,25 @@ void loop() {
     c5RaceControl.update();
     if (sdInitAttempted) eventDirector.update();
     if (eventDirector.takeChanged()) ws.triggerConfigUpdated();
-    if (const char* state = c5RaceControl.takeStateEvent()) ws.notifyGateRaceState(state);
+    if (const char* state = c5RaceControl.takeStateEvent()) {
+        ws.notifyGateRaceState(state);
+#if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
+        // Keep the LCD Racing buttons/overlays in step with gate-owned C5 races
+        // (web start/stop/clear, auto stop, or the C5 countdown failing).
+        if (g_lcdUi) {
+            if (strcmp(state, "started") == 0) {
+                g_lcdUi->notifyRaceStarted();
+            } else if (strcmp(state, "stopped") == 0) {
+                g_lcdUi->notifyRaceStopped();
+            } else if (strcmp(state, "cleared") == 0) {
+                g_lcdUi->clearLaps();
+                g_lcdUi->notifyRaceCleared();
+            } else if (strcmp(state, "startFailed") == 0) {
+                g_lcdUi->notifyRaceCleared();
+            }
+        }
+#endif
+    }
     elrsBackpack.service(currentTimeMs);
 
     // Debug: Periodic "alive" message every 5 seconds with detailed memory stats
@@ -916,8 +934,17 @@ void loop() {
 #endif
         
         // Handle LCD button presses (reuses webserver handler logic)
+        if (g_lcdUi->consumeCountdownStartRequest()) {
+            // C5 gate-managed race: arm the gate countdown so the web receives
+            // "starting" and the LCD's GO below starts the race through
+            // completeCountdownStart().
+            if (c5Mode) c5RaceControl.requestLcdCountdownStart(0);
+        }
+        if (g_lcdUi->consumeCountdownCancelRequest()) {
+            if (c5Mode) c5RaceControl.cancelLcdCountdown();
+        }
         if (g_lcdUi->consumeStartRequest()) {
-            ws.triggerStart();
+            if (!ws.triggerStart()) g_lcdUi->notifyRaceCleared();
         }
         if (g_lcdUi->consumeStopRequest()) {
             // Build race from timer (before stop() clears lap data); save deferred to next loop
