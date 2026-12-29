@@ -644,22 +644,85 @@ function announceRaceStoppedOnce() {
 // Handle race state changes from SSE (for slave mode sync)
 function handleRaceStateEvent(state) {
   console.log("[Sync] Handling race state:", state);
+  // Remote (LCD/ELRS) countdown overlay: mirror the device-side 10..1..GO!
+  // countdown on the open page; GO! is held until the "started" event.
+  const rc = window.__fpvRemoteCountdown || (window.__fpvRemoteCountdown = { interval: null, timeout: null, soonTimeout: null, active: false, visible: false });
+  const clearRcTimers = () => {
+    if (rc.interval) { clearInterval(rc.interval); rc.interval = null; }
+    if (rc.timeout) { clearTimeout(rc.timeout); rc.timeout = null; }
+  };
+  const clearRcSoon = () => {
+    if (rc.soonTimeout) { clearTimeout(rc.soonTimeout); rc.soonTimeout = null; }
+  };
+  const stopRemoteCountdownOverlay = (showGo) => {
+    clearRcTimers();
+    if (!rc.active && !rc.visible && !showGo) return;
+    rc.active = false;
+    const el = document.getElementById("raceCountdownOverlay");
+    const num = document.getElementById("raceCountdownNumber");
+    if (!el || !num) { rc.visible = false; return; }
+    if (showGo && rc.visible) {
+      num.textContent = "GO!";
+      num.classList.add("go");
+      rc.timeout = setTimeout(() => {
+        el.style.display = "none";
+        num.classList.remove("go");
+        rc.visible = false;
+        rc.timeout = null;
+      }, 500);
+    } else {
+      el.style.display = "none";
+      num.classList.remove("go");
+      rc.visible = false;
+    }
+  };
+  const startRemoteCountdownOverlay = () => {
+    if (raceCountdownMode === 0) return;
+    const el = document.getElementById("raceCountdownOverlay");
+    const num = document.getElementById("raceCountdownNumber");
+    if (!el || !num) return;
+    clearRcTimers();
+    el.style.display = "flex";
+    num.classList.remove("go");
+    let s = 10;
+    num.textContent = String(s);
+    rc.active = true;
+    rc.visible = true;
+    rc.interval = setInterval(() => {
+      s--;
+      if (s >= 1) {
+        num.textContent = String(s);
+        return;
+      }
+      clearInterval(rc.interval);
+      rc.interval = null;
+      // Hold at 1 until the "started" event shows GO!; hide if it never comes.
+      rc.timeout = setTimeout(() => stopRemoteCountdownOverlay(false), 3000);
+    }, 1000);
+  };
   if (state === "starting") {
     raceStopAnnouncementQueued = false;
-    // ELRS starts the device-side countdown.  Mirror only its speech here;
-    // do not call startRace() or send a second /timer/start command.
+    // The LCD/ELRS starts the device-side countdown. Mirror its speech and
+    // visible countdown here; do not call startRace() or send /timer/start.
     window.elrsRemoteStarting = true;
+    clearRcSoon();
+    startRemoteCountdownOverlay();
     queueSpeak(`<p>${i18n.t("settings.tts.arm_quad")}</p>`);
     if (raceCountdownMode === 0) {
       queueSpeak(`<p>${i18n.t("settings.tts.starting_soon")}</p>`);
     } else {
-      setTimeout(() => queueSpeak(`<p>${i18n.t("settings.tts.starting_soon")}</p>`), 5000);
+      rc.soonTimeout = setTimeout(() => {
+        rc.soonTimeout = null;
+        queueSpeak(`<p>${i18n.t("settings.tts.starting_soon")}</p>`);
+      }, 5000);
     }
     return;
   }
   
   if (state === "started") {
     raceStopAnnouncementQueued = false;
+    clearRcSoon();
+    if (rc.active || rc.visible) stopRemoteCountdownOverlay(true);
     if (window.elrsRemoteStarting) {
       window.elrsRemoteStarting = false;
       beep(1, 1, "square");
@@ -683,6 +746,8 @@ function handleRaceStateEvent(state) {
     if (c5ReceiverSelected()) c5RaceResync().then((d) => { if (d && d.timestamp) c5ObservedTimestamp = d.timestamp; });
   } else if (state === "stopped") {
     // Race stopped (e.g. from LCD) â€“ stop timer and reset displays like stopRace()
+    clearRcSoon();
+    stopRemoteCountdownOverlay(false);
     raceRunning = false;
     if (audioAnnouncer?.endRacePlayback) audioAnnouncer.endRacePlayback();
     stopRaceTimer();
@@ -700,14 +765,28 @@ function handleRaceStateEvent(state) {
     }
   } else if (state === "cleared") {
     // Laps cleared - reset UI
+    clearRcSoon();
+    stopRemoteCountdownOverlay(false);
     raceRunning = false;
     if (audioAnnouncer?.endRacePlayback) audioAnnouncer.endRacePlayback();
     stopRaceTimer();
     resetLapDisplay();
     updateRaceButtons();
     console.log("[Sync] Laps cleared via SSE");
-  } else if (state === "startFailed" && c5ReceiverSelected()) {
-    c5RaceResync().then((d) => { if (d && d.error) alert(d.error); });
+  } else if (state === "cancelled") {
+    // LCD countdown was cancelled before GO
+    clearRcSoon();
+    stopRemoteCountdownOverlay(false);
+    window.elrsRemoteStarting = false;
+    if (audioAnnouncer) audioAnnouncer.clearQueue();
+    raceStopAnnouncementQueued = false;
+    console.log("[Sync] Race countdown cancelled via SSE");
+  } else if (state === "startFailed") {
+    clearRcSoon();
+    stopRemoteCountdownOverlay(false);
+    if (c5ReceiverSelected()) {
+      c5RaceResync().then((d) => { if (d && d.error) alert(d.error); });
+    }
   }
 }
 

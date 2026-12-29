@@ -93,6 +93,7 @@ void C5RaceControl::cancelLcdCountdown() {
             status_.busy = false;
             status_.error = "";
         }
+        event_ = "cancelled";
     }
     portEXIT_CRITICAL(&mux_);
 }
