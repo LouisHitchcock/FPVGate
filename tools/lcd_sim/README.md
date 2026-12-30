@@ -321,3 +321,10 @@ tools/lcd_sim/
   `selfcheck.txt` asserts `countdown off` / `countdowncancel` incremented /
   unchanged start+stop counters and page racing, plus a second tap-to-cancel
   on the hint label itself.
+
+## Race test
+
+`race/run.sh` runs the touchscreen with the real C5 race controller and the LCD
+code lifted from `src/main.cpp` and `webserver.cpp`, using simulated taps. It
+covers starting and cancelling from the LCD, ELRS and a browser, late and
+simultaneous GO, band selection and the lap list. Run `build.sh` first.
