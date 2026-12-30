@@ -5,6 +5,9 @@ open and no extra hardware. The gate listens to the radio's own backpack over
 ESP-NOW, the same way the ExpressLRS race timer backpack and RotorHazard's
 VRxC_ELRS plugin do. Off by default.
 
+The same binding phrase and link can also show lap times in the goggles; see
+[ELRS goggle lap times](ELRS_BACKPACK_OSD.md).
+
 Not yet tested on hardware. The parser, debounce and race rules have native
 tests; the radio link has not been checked against a real backpack.
 
@@ -23,7 +26,7 @@ tests; the radio link has not been checked against a real backpack.
 1. On the radio, open the ExpressLRS Lua script, go to **Backpack**, and set
    **DVR Rec** to a spare switch. Never use the arm switch. The DVR start and
    stop delays are ignored by the gate.
-2. In FPVGate, open **Settings > ELRS Backpack**, tick **Enable ELRS backpack**,
+2. In FPVGate, open **Configuration > Radio control (ELRS)**, tick **Enable ELRS backpack**,
    enter the radio's binding phrase and keep **Start and stop races from the
    radio** ticked. Save. The gate restarts, never during a race.
 3. Reconnect, open the tab again and flip the switch. The status shows the
@@ -46,6 +49,8 @@ byte ID derived from it, the same way ExpressLRS does.
 - Stop only works during a race, or to retry a failed save, as the Stop button
   does.
 - Losing the radio link never stops a race.
+- The radio sends each change once. If the gate misses one, the next flip looks
+  like a repeat and is ignored; the status says so. Flip off and on again.
 - After a radio restart with the switch still on, nothing happens: the gate has
   already acted on that position. Flip it off and on to start the next race.
 - **Power the radio on with the switch in the Stop position.** A radio that
@@ -55,13 +60,33 @@ byte ID derived from it, the same way ExpressLRS does.
 RotorHazard keeps its own race control; the switch starts and stops only the
 gate's local race, and RotorHazard receives passes either way.
 
+## If the hotspot and ELRS cannot run together
+
+The hotspot comes first. If it fails to start twice with ELRS on, or stops while
+running, the gate starts it without ELRS, on its usual channel. The same happens
+after three crashes in a row within a minute of starting. ELRS stays off until
+the next restart, the settings are kept, and the ELRS tab says why.
+
+## Range
+
+- Put the gate where the pilot's radio has a clear line of sight, away from
+  metal and the video receiver antennas.
+- Goggles on the same phrase answer the radio as well, so the radio may not
+  resend a message only the gate missed. Test with the goggles powered.
+- **Backpack last heard** and the switch message count in the status show
+  whether messages arrive from where the pilot stands.
+
 ## Status
 
 `GET /api/elrs` returns the settings, whether the link is active, the number of
 switch messages, the last switch position, the last command and its result,
-and how many frames came from other devices and were ignored. `POST /api/elrs`
+and how many frames came from other devices and were ignored. `lastHeardAgoMs`
+is present once any backpack on the binding has been heard. `suspended`
+(`hotspot` or `crashes`) is present while ELRS is off to protect the hotspot, and
+`linkError` names the step that stopped the link starting: `hotspot`, `mac`,
+`channel` or `espnow`. `POST /api/elrs`
 takes `enabled`, `raceControl`, `invert` (each `0` or `1`), `phrase`, and
-`forget=1`. Both are unauthenticated, like the rest of the local API.
+`forget=1`, plus the goggle OSD fields. Both are unauthenticated, like the rest of the local API.
 
 ## Implementation
 

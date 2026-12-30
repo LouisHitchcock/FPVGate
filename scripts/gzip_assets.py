@@ -22,6 +22,7 @@ Wired up as `extra_scripts = pre:scripts/gzip_assets.py`.
 import gzip
 import os
 import shutil
+import zlib
 
 Import("env")  # noqa: F821  - injected by PlatformIO
 
@@ -84,6 +85,33 @@ def stage_assets(source, target):
     return raw_total, staged_total, compressed_files, copied_files
 
 
+MANIFEST_NAME = "assets.manifest"
+
+
+def write_manifest(target):
+    """List every staged file with its size and CRC-32.
+
+    The firmware checks these at boot (lib/WEBSERVER/asset_manifest.h). An
+    interrupted filesystem upload can leave LittleFS mountable with some files
+    still holding old blocks; the manifest makes that detectable.
+    """
+    entries = []
+    for root, _dirs, files in os.walk(target):
+        for name in files:
+            path = os.path.join(root, name)
+            relative = "/" + os.path.relpath(path, target).replace(os.sep, "/")
+            if relative == "/" + MANIFEST_NAME:
+                continue
+            with open(path, "rb") as handle:
+                payload = handle.read()
+            entries.append((relative, len(payload), zlib.crc32(payload) & 0xFFFFFFFF))
+    entries.sort()
+    lines = ["fpvgate-assets 1"] + [f"{size} {crc:08x} {relative}" for relative, size, crc in entries]
+    with open(os.path.join(target, MANIFEST_NAME), "w", newline="\n") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return len(entries)
+
+
 source_dir = env.subst("$PROJECT_DATA_DIR")  # noqa: F821
 staged_dir = os.path.join(env.subst("$BUILD_DIR"), "data_gz")  # noqa: F821
 
@@ -94,6 +122,8 @@ if os.path.isdir(source_dir):
     print(f"gzip_assets: {compressed_count} compressed, {copied_count} copied as-is")
     print(f"gzip_assets: {raw / 1024:.0f} KB -> {staged / 1024:.0f} KB "
           f"(saved {saved / 1024:.0f} KB, {percent:.0f}%)")
+    listed = write_manifest(staged_dir)
+    print(f"gzip_assets: manifest lists {listed} files")
     env.Replace(PROJECT_DATA_DIR=staged_dir)  # noqa: F821
 else:
     print(f"gzip_assets: no data directory at {source_dir}, nothing to stage")

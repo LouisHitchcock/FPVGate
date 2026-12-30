@@ -22,6 +22,7 @@ static volatile bool* acknowledgment=nullptr;
 uint32_t millis(){return tick;}
 void vTaskDelay(int){++tick;++delays;if(acknowledgment && delays==acknowledgeAt)*acknowledgment=true;}
 struct Link {
+ uint32_t storageOwner_=0;
  void* port_=this; bool connected=true, update=false;
  volatile bool storagePauseReady_=false,storagePauseRequested_=false;
  bool online(uint32_t){return connected;}
@@ -33,6 +34,7 @@ struct Link {
 int main(){
  Link live;acknowledgment=&live.storagePauseReady_;acknowledgeAt=20;
  assert(live.pauseForStorage(50));assert(delays==20 && live.storagePauseRequested_);
+ assert(!live.pauseForStorage(50));assert(live.storagePauseRequested_);
  live.resumeAfterStorage();assert(!live.storagePauseRequested_);
  Link missing;delays=0;acknowledgment=nullptr;
  assert(!missing.pauseForStorage(30));assert(delays==30 && !missing.storagePauseRequested_);

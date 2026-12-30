@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<!--
+  FPVGate custom overlay starter.
+
+  Copy this file, change it, and upload it as index.html in
+  Configuration > Streaming & overlays > Custom overlays. Add any CSS,
+  scripts, images or fonts it needs to the same upload; link them with
+  relative paths (style.css, logo.png). Subfolders are not supported.
+
+  Data used here:
+    GET /api/v1/info   pilots: slots[].name, color, frequencyMhz, racing
+    GET /api/v1/race   state, elapsedMs, maxLaps, timeLimitS, groupName,
+                       slots[].laps (ms), bestLapMs, lastLapMs
+    /events            server-sent events; c5Lap, lap and raceState mean
+                       the race changed, configUpdated means the pilots did
+
+  The page is served by the gate, so these calls need no CORS setup. In OBS,
+  add a Browser Source at 1920 x 1080; the background stays transparent.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FPVGate overlay</title>
+<style>
+  html, body { margin: 0; background: transparent; font-family: "Segoe UI", Arial, sans-serif; color: #fff; }
+  .board { position: absolute; left: 32px; top: 32px; width: 420px; background: rgba(10, 14, 22, 0.88); border-radius: 10px; overflow: hidden; }
+  .head { display: flex; justify-content: space-between; padding: 12px 16px; background: rgba(255, 255, 255, 0.08); font-weight: 700; letter-spacing: 0.06em; }
+  .clock { font-variant-numeric: tabular-nums; color: #ffcc00; }
+  .row { display: grid; grid-template-columns: 28px 6px 1fr 48px 72px; gap: 10px; align-items: center; padding: 8px 16px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-variant-numeric: tabular-nums; }
+  .pos { font-weight: 800; text-align: center; }
+  .bar { height: 22px; border-radius: 3px; }
+  .name { font-weight: 700; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .laps, .best { text-align: right; color: rgba(255, 255, 255, 0.7); }
+  .best { color: #fff; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="head"><span id="group">READY</span><span class="clock" id="clock">0:00.0</span></div>
+  <div id="rows"></div>
+</div>
+<script>
+  "use strict";
+  let pilots = [];          // [{ slot, name, color }]
+  let race = null;          // the last GET /api/v1/race
+  let startedAt = 0;        // Date.now() when elapsedMs was 0
+
+  const fmt = (ms) => (ms > 0 ? (ms / 1000).toFixed(2) : "--");
+  const clock = (ms) => {
+    const m = Math.floor(ms / 60000), s = Math.floor((ms % 60000) / 1000), t = Math.floor((ms % 1000) / 100);
+    return m + ":" + String(s).padStart(2, "0") + "." + t;
+  };
+  const getJson = (url) => fetch(url, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+  async function loadPilots() {
+    const info = await getJson("/api/v1/info");
+    if (!info || !info.slots) return;
+    pilots = info.slots.filter((s) => s.enabled && s.racing).map((s) => ({ slot: s.slot, name: s.name || "Pilot " + (s.slot + 1),
+      color: /^#[0-9a-fA-F]{6}$/.test(s.color || "") ? s.color : "#888888" }));
+  }
+
+  async function loadRace() {
+    race = await getJson("/api/v1/race");
+    if (race && race.state === "running") startedAt = Date.now() - (race.elapsedMs || 0);
+    draw();
+  }
+
+  function draw() {
+    const slots = (race && race.slots) || [];
+    const lapsOf = (p) => ((slots.find((s) => s.slot === p.slot) || {}).laps || []);
+    const statOf = (p) => slots.find((s) => s.slot === p.slot) || {};
+    // Most laps first, then the lowest total time.
+    const total = (p) => lapsOf(p).reduce((a, b) => a + b, 0);
+    const order = pilots.slice().sort((a, b) => lapsOf(b).length - lapsOf(a).length || total(a) - total(b));
+    document.getElementById("group").textContent = (race && race.groupName) || (race ? race.state.toUpperCase() : "OFFLINE");
+    document.getElementById("rows").innerHTML = order.map((p, i) => `
+      <div class="row">
+        <div class="pos">${i + 1}</div>
+        <div class="bar" style="background:${p.color}"></div>
+        <div class="name"></div>
+        <div class="laps">L${lapsOf(p).length}</div>
+        <div class="best">${fmt(statOf(p).bestLapMs)}</div>
+      </div>`).join("");
+    // Names go in as text so a pilot name can never inject markup.
+    document.querySelectorAll("#rows .name").forEach((el, i) => { el.textContent = order[i].name; });
+  }
+
+  // The clock ticks locally between updates.
+  setInterval(() => {
+    if (!race) return;
+    const ms = race.state === "running" ? Date.now() - startedAt : race.elapsedMs || 0;
+    document.getElementById("clock").textContent = clock(Math.max(0, ms));
+  }, 100);
+
+  // Re-read the race shortly after anything changes; a burst of laps
+  // becomes one request.
+  let timer = 0;
+  const soon = () => { clearTimeout(timer); timer = setTimeout(loadRace, 150); };
+
+  const events = new EventSource("/events");
+  ["c5Lap", "lap", "raceState", "c5RaceSync"].forEach((type) => events.addEventListener(type, soon));
+  events.addEventListener("configUpdated", () => loadPilots().then(draw));
+  events.addEventListener("open", () => loadPilots().then(loadRace));
+
+  // A slow safety net in case an event is missed.
+  setInterval(loadRace, 5000);
+  loadPilots().then(loadRace);
+</script>
+</body>
+</html>

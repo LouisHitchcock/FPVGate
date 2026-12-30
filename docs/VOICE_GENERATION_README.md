@@ -60,7 +60,7 @@ Use each script's `--help` and inspect its defaults before starting a batch.
 Package already-generated language files without synthesis:
 
 ```sh
-python tools/generate_language_packs.py --voice-root SD_Card --output-root release/v1.9.0-alpha-5 --languages en fr es de
+python tools/generate_language_packs.py --voice-root SD_Card --output-root release/v1.9.1 --languages en fr es de
 ```
 
 The explicit output path matters: that packaging script still defaults to
@@ -69,7 +69,8 @@ firmware release. Pick a new output folder if preserving existing archives.
 
 ## Install and test
 
-Copy the generated voice directories to the FAT32 card root, not into a nested
+Copy the generated voice directories to the root of a FAT32 card (32 GB or
+less), not into a nested
 `SD_Card` directory. Select the corresponding voice in Settings, enable browser
 audio and test race/countdown, Gate 1, lap numbers, times and pilot pronunciation.
 See [voice mapping](MULTI_VOICE_SETUP.md) for exact IDs and fallback behavior.

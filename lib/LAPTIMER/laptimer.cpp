@@ -5,7 +5,7 @@
 
 #include "debug.h"
 
-#ifdef ESP32S3
+#ifdef HAS_RGB_LED
 #include "rgbled.h"
 extern RgbLed* g_rgbLed;
 #endif
@@ -73,7 +73,7 @@ void LapTimer::init(Config *config, RX5808 *rx5808, Buzzer *buzzer, Led *l, Webh
         DEBUG("Filter mode: RX5808 (full 5-stage chain)\n");
     }
 
-    selectedTrack = nullptr;
+    selectedTrack = SelectedTrack();
     totalDistanceTravelled = 0.0f;
     distanceRemaining = 0.0f;
 
@@ -100,6 +100,10 @@ void LapTimer::setRssiRecorder(RaceRssiRecorder *recorder) {
     rssiRecorder = recorder;
 }
 
+void LapTimer::discardRssiPending() {
+    if (rssiRecorder) rssiRecorder->discardPending();
+}
+
 void LapTimer::start() {
     DEBUG("\n=== RACE STARTED ===\n");
     DEBUG("Current Thresholds:\n");
@@ -113,6 +117,7 @@ void LapTimer::start() {
     // that can false-trigger the first lap. The step limiter rate-limits
     // output changes anyway, so a reset provides no benefit.
 
+    clearRaceLaps();
     raceStartTimeMs = millis();
     startTimeMs = raceStartTimeMs;
     state = RUNNING;
@@ -134,11 +139,11 @@ void LapTimer::start() {
     buz->playCue(BUZZER_CUE_RACE_START);
     led->on(500);
 
-#ifdef ESP32S3
+#ifdef HAS_RGB_LED
     if (g_rgbLed) g_rgbLed->flashGreen();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStart()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerRaceStart();
     }
 
@@ -177,11 +182,11 @@ void LapTimer::stop() {
     buz->playCue(BUZZER_CUE_RACE_STOP);
     led->on(500);
 
-#ifdef ESP32S3
+#ifdef HAS_RGB_LED
     if (g_rgbLed) g_rgbLed->flashReset();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookRaceStop()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerRaceStop();
     }
 }
@@ -325,6 +330,7 @@ void LapTimer::handleLapTimerUpdate(uint32_t currentTimeMs) {
 
     // Store final value used by lap logic
     rssi[rssiCount] = out;
+    if (sampleObserver_) sampleObserver_(out, micros());
 
     // Stream filtered RSSI to SD-backed marshal capture (batched; no large RAM buffer)
     if (state == RUNNING && rssiRecorder) {
@@ -453,7 +459,7 @@ void LapTimer::handleLapTimerUpdate(uint32_t currentTimeMs) {
                 (currentTimeMs - lastCalibrationSampleMs) >= 20) {
                 calibrationRssi[calibrationRssiCount] = rssi[rssiCount];
                 calibrationTimestamps[calibrationRssiCount] = currentTimeMs;
-                calibrationRssiCount++;
+                calibrationRssiCount = calibrationRssiCount + 1;
                 lastCalibrationSampleMs = currentTimeMs;
             }
             break;
@@ -610,12 +616,14 @@ void LapTimer::finishLap() {
     } else {
         lapTimes[lapCount] = rssiPeakTimeMs - startTimeMs;
     }
+    recordRaceLap(lapTimes[lapCount]);
     // Record race-elapsed time at this crossing for RotorHazard timestamp
     lastCrossingRaceTimeMs = rssiPeakTimeMs - raceStartTimeMs;
     DEBUG("Lap finished, lap time = %u\n", lapTimes[lapCount]);
 
-    if (selectedTrack && selectedTrack->distance > 0) {
-        totalDistanceTravelled += selectedTrack->distance;
+    const float trackDistance = selectedTrack.distance;
+    if (trackDistance > 0) {
+        totalDistanceTravelled += trackDistance;
 
         uint8_t maxLaps = conf->getMaxLaps();
         if (maxLaps > 0) {
@@ -624,7 +632,7 @@ void LapTimer::finishLap() {
                 lapsCompleted = LAPTIMER_LAP_HISTORY + (lapCount + 1);
             }
             int lapsRemaining = maxLaps - lapsCompleted;
-            distanceRemaining = (lapsRemaining > 0) ? (lapsRemaining * selectedTrack->distance) : 0.0f;
+            distanceRemaining = (lapsRemaining > 0) ? (lapsRemaining * trackDistance) : 0.0f;
         } else {
             distanceRemaining = 0.0f;
         }
@@ -641,17 +649,18 @@ void LapTimer::finishLap() {
     
     DEBUG(">>> finishLap() DONE - lapCount AFTER=%u, lapTime stored=%u\n", lapCount, lapTimes[lapCount == 0 ? LAPTIMER_LAP_HISTORY - 1 : lapCount - 1]);
 
-#ifdef ESP32S3
+#ifdef HAS_RGB_LED
     if (g_rgbLed) g_rgbLed->flashLap();
 #endif
 
-    if (webhooks && conf->getGateLEDsEnabled() && conf->getWebhookLap()) {
+    if (webhooks && conf->getGateLEDsEnabled()) {
         webhooks->triggerLap();
     }
 }
 
 uint8_t LapTimer::getRssi() {
-    return rssi[rssiCount];
+    // rssiCount is where the next sample goes, so it holds the oldest one.
+    return rssi[(rssiCount + LAPTIMER_RSSI_HISTORY - 1) % LAPTIMER_RSSI_HISTORY];
 }
 
 uint32_t LapTimer::getLapTime() {
@@ -688,10 +697,12 @@ void LapTimer::addManualLap(uint32_t lapTimeMs) {
     
     // Store the lap time in the circular buffer
     lapTimes[lapCount] = lapTimeMs;
+    recordRaceLap(lapTimeMs);
     
     // Update distance tracking if track is set
-    if (selectedTrack && selectedTrack->distance > 0) {
-        totalDistanceTravelled += selectedTrack->distance;
+    const float trackDistance = selectedTrack.distance;
+    if (trackDistance > 0) {
+        totalDistanceTravelled += trackDistance;
         
         uint8_t maxLaps = conf->getMaxLaps();
         if (maxLaps > 0) {
@@ -700,7 +711,7 @@ void LapTimer::addManualLap(uint32_t lapTimeMs) {
                 lapsCompleted = LAPTIMER_LAP_HISTORY + (lapCount + 1);
             }
             int lapsRemaining = maxLaps - lapsCompleted;
-            distanceRemaining = (lapsRemaining > 0) ? (lapsRemaining * selectedTrack->distance) : 0.0f;
+            distanceRemaining = (lapsRemaining > 0) ? (lapsRemaining * trackDistance) : 0.0f;
         } else {
             distanceRemaining = 0.0f;
         }
@@ -737,11 +748,24 @@ uint32_t LapTimer::getCurrentLapTimeMs() {
     return millis() - startTimeMs;
 }
 
+void LapTimer::recordRaceLap(uint32_t lapTimeMs) {
+    const uint32_t n = raceLapTotal;
+    if (n < LAPTIMER_RACE_LAPS) raceLaps[n] = lapTimeMs;
+    raceLapTotal = n + 1;   // last, so a reader never counts an unwritten lap
+}
+
+void LapTimer::clearRaceLaps() {
+    raceLapTotal = 0;
+    raceKey = raceKey ? raceKey + 1 : (esp_random() | 1u);
+}
+
+// Gate 1 is the run up to the first pass, not a lap, so it never counts here.
 uint32_t LapTimer::getFastestLapMs() {
     uint32_t fastest = UINT32_MAX;
-    for (uint8_t i = 0; i < LAPTIMER_LAP_HISTORY; i++) {
-        if (lapTimes[i] > 0 && lapTimes[i] < fastest) {
-            fastest = lapTimes[i];
+    const uint32_t kept = keptRaceLaps();
+    for (uint32_t i = 1; i < kept; i++) {
+        if (raceLaps[i] > 0 && raceLaps[i] < fastest) {
+            fastest = raceLaps[i];
         }
     }
     uint32_t result = (fastest == UINT32_MAX) ? 0 : fastest;
@@ -760,16 +784,16 @@ uint32_t LapTimer::getFastest3ConsecutiveMs() {
 
     if (doLog) DEBUG("getFastest3ConsecutiveMs: lapCount=%u, wraparound=%d\n", lapCount, lapCountWraparound);
 
-    if (lapCount < 3 && !lapCountWraparound) {
-        if (doLog) DEBUG("  Not enough laps yet (need 3)\n");
+    const uint32_t kept = keptRaceLaps();
+    if (kept < 4) {
+        if (doLog) DEBUG("  Not enough laps yet (need Gate 1 and 3 laps)\n");
         return 0;
     }
 
     uint32_t fastestSum = UINT32_MAX;
-    for (uint8_t i = 0; i < LAPTIMER_LAP_HISTORY - 2; i++) {
-        if (lapTimes[i] > 0 && lapTimes[i+1] > 0 && lapTimes[i+2] > 0) {
-            uint32_t sum = lapTimes[i] + lapTimes[i+1] + lapTimes[i+2];
-            if (doLog) DEBUG("  Window[%u]: %u + %u + %u = %u\n", i, lapTimes[i], lapTimes[i+1], lapTimes[i+2], sum);
+    for (uint32_t i = 1; i + 2 < kept; i++) {
+        if (raceLaps[i] > 0 && raceLaps[i+1] > 0 && raceLaps[i+2] > 0) {
+            uint32_t sum = raceLaps[i] + raceLaps[i+1] + raceLaps[i+2];
             if (sum < fastestSum) {
                 fastestSum = sum;
             }
@@ -789,34 +813,41 @@ uint8_t LapTimer::getLapCount() {
 
 void LapTimer::getLapTimesForSave(std::vector<uint32_t>& out) const {
     out.clear();
-    uint8_t n = lapCountWraparound ? LAPTIMER_LAP_HISTORY : lapCount;
-    for (uint8_t i = 0; i < n; i++) {
-        if (lapTimes[i] > 0) {
-            out.push_back(lapTimes[i]);
-        }
-    }
+    const uint32_t kept = keptRaceLaps();
+    out.assign(raceLaps, raceLaps + kept);
 }
 
-void LapTimer::startCalibrationWizard() {
+static void *allocCalibration(size_t bytes) {
+    void *memory = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return memory ? memory : malloc(bytes);
+}
+
+bool LapTimer::startCalibrationWizard() {
+    if (isRaceRunning()) return false;
+    if (!calibrationRssi) calibrationRssi = (uint8_t *)allocCalibration(LAPTIMER_CALIBRATION_HISTORY);
+    if (!calibrationTimestamps)
+        calibrationTimestamps = (uint32_t *)allocCalibration(LAPTIMER_CALIBRATION_HISTORY * sizeof(uint32_t));
+    if (!calibrationRssi || !calibrationTimestamps) return false;
     DEBUG("Calibration wizard started\n");
-    state = CALIBRATION_WIZARD;
     calibrationRssiCount = 0;
     lastCalibrationSampleMs = 0;  // Reset sample timing
-    memset(calibrationRssi, 0, sizeof(calibrationRssi));
-    memset(calibrationTimestamps, 0, sizeof(calibrationTimestamps));
+    state = CALIBRATION_WIZARD;   // last: the sampling loop records from here on
     buz->playCue(BUZZER_CUE_CALIB_START);
     led->on(300);
-#ifdef ESP32S3
+#ifdef HAS_RGB_LED
     if (g_rgbLed) g_rgbLed->flashGreen();
 #endif
+    return true;
 }
 
 void LapTimer::stopCalibrationWizard() {
+    // A page can close its wizard late. That must not end a race.
+    if (state != CALIBRATION_WIZARD) return;
     DEBUG("Calibration wizard stopped, recorded %u samples\n", calibrationRssiCount);
     state = STOPPED;
     buz->playCue(BUZZER_CUE_CALIB_STOP);
     led->on(300);
-#ifdef ESP32S3
+#ifdef HAS_RGB_LED
     if (g_rgbLed) g_rgbLed->flashReset();
 #endif
 }
@@ -839,8 +870,16 @@ uint32_t LapTimer::getCalibrationTimestamp(uint16_t index) {
     return 0;
 }
 
-void LapTimer::setTrack(Track* track) {
-    selectedTrack = track;
+void LapTimer::setTrack(const Track* track) {
+    SelectedTrack next;
+    if (track) {
+        next.trackId = track->trackId;
+        next.distance = track->distance;
+        strlcpy(next.name, track->name.c_str(), sizeof(next.name));
+    }
+    portENTER_CRITICAL(&trackMux);
+    selectedTrack = next;
+    portEXIT_CRITICAL(&trackMux);
     totalDistanceTravelled = 0.0f;
     distanceRemaining = 0.0f;
     if (track) {
@@ -875,8 +914,26 @@ float LapTimer::getDistanceRemaining() {
     return distanceRemaining;
 }
 
-Track* LapTimer::getSelectedTrack() {
-    return selectedTrack;
+void LapTimer::refreshTrack(const Track& track) {
+    portENTER_CRITICAL(&trackMux);
+    const bool selected = track.trackId && selectedTrack.trackId == track.trackId;
+    portEXIT_CRITICAL(&trackMux);
+    if (!selected) return;
+    const float travelled = totalDistanceTravelled, remaining = distanceRemaining;
+    setTrack(&track);
+    totalDistanceTravelled = travelled;
+    distanceRemaining = remaining;
+}
+
+Track LapTimer::getSelectedTrack() {
+    portENTER_CRITICAL(&trackMux);
+    const SelectedTrack copy = selectedTrack;
+    portEXIT_CRITICAL(&trackMux);
+    Track track{};
+    track.trackId = copy.trackId;
+    track.distance = copy.distance;
+    track.name = copy.name;
+    return track;
 }
 
 uint8_t LapTimer::getEffectiveEnterRssi() {

@@ -29,9 +29,9 @@ class TrackManager {
     bool updateTrack(uint32_t trackId, const Track& updatedTrack);
     bool clearAll();
     String toJsonString();
-    Track* getTrackById(uint32_t trackId);
-    const std::vector<Track>& getTracks() const { return tracks; }
-    size_t getTrackCount() const { return tracks.size(); }
+    // Copies the track: the list can be reloaded by the SD mount at any time.
+    bool getTrack(uint32_t trackId, Track& out) const;
+    size_t getTrackCount() const;
     
     // Image handling
     bool saveTrackImage(uint32_t trackId, const uint8_t* imageData, size_t imageSize);
@@ -42,6 +42,7 @@ class TrackManager {
     std::vector<Track> tracks;
     Storage* storage;
     String generateFilename(uint32_t trackId);
+    bool writeTrackFile(const Track& track);
 };
 
 #endif

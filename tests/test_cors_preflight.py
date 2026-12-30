@@ -99,7 +99,7 @@ class CorsPreflightTests(unittest.TestCase):
     def test_default_headers_include_cors_and_private_network_access(self):
         source = (ROOT / 'lib/WEBSERVER/webserver.cpp').read_text(encoding='utf-8')
         self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");', source)
-        self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "POST,GET,OPTIONS");', source)
+        self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");', source)
         self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "*");', source)
         self.assertIn('DefaultHeaders::Instance().addHeader("Access-Control-Allow-Private-Network", "true");', source)
         self.assertIn('if (request->method() == HTTP_OPTIONS) {', source)

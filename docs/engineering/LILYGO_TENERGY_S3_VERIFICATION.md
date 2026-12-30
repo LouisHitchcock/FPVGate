@@ -8,7 +8,7 @@ has been physically qualified on the alpha branch.
 - Identify the exact T-Energy-S3 board/module revision and its schematic.
 - Resolve SD GPIO35–37 reservation conflicts on a PSRAM-equipped module.
 - Check regulated supplies, common ground, signal voltage and battery polarity.
-- Compare each wire with [the alpha pin table](wiring/LilyGO-T-Energy-S3.md).
+- Compare each wire with [the alpha pin table](../wiring/LilyGO-T-Energy-S3.md).
 - Keep battery ADC GPIO3 separate from RSSI GPIO4.
 - Use buzzer GPIO5 and RGB GPIO48, not DevKitC's GPIO6/5.
 - Do not install the obsolete GPIO9 Wi-Fi/RotorHazard switch.
@@ -30,7 +30,7 @@ USB networking. It is not an Alpha 5 shipping package.
 1. Join the access point or configured Wi-Fi network and confirm `/version`.
 2. Run the self-test, inspect Pass/Fail/Skip and verify SD storage.
 3. Compare battery voltage on GPIO3 to a meter. Firmware offset is +0.2 V,
-   and the divider is a runtime setting; see [battery calibration](BATTERY_MONITORING.md).
+   and the divider is a runtime setting; see [battery calibration](../BATTERY_MONITORING.md).
 4. Tune the receiver, observe real RSSI and calibrate several passes.
 5. Check the actual active buzzer and RGB outputs.
 6. Start/stop a short race, reopen its history and test voice files.

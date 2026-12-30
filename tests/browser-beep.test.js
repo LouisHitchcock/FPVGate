@@ -48,3 +48,11 @@ test('preview and crossing tones wait for suspended browser audio to resume', as
   expect(context.resume).toHaveBeenCalledTimes(1);
   expect(tones).toHaveLength(2);
 });
+
+test('muted style silences crossing beeps and the race start tone', () => {
+  const { state, tones } = sandbox('muted');
+  state.beep(100, 330, 'square');
+  state.beep(500, 880, 'square');
+  state.beep(500, 800, 'sine');
+  expect(tones).toHaveLength(0);
+});

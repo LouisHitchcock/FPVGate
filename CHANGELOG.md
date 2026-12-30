@@ -1,5 +1,119 @@
 # Changelog
 
+## 1.9.1 (in development)
+
+- Pairs with C5MK 1.3.1, the receiver firmware for this release. Update the C5 to use the C5 serial in self-test, the C5 System Monitor and the link checks. The C5MK AIO uses the `c5mkaio` image; early AIOs and DIY XIAO C5 receivers use `xiaoc5`.
+- Add an FPVScores preview export on the Event tab and a local uploader that builds RotorHazard's FPVScores import. Uploads to FPVScores stay off until FPVScores approves the integration.
+- C5MK AIO self-test reports the C5 serial, firmware version, and board over the existing UART link. The same fields are available to production tools through `/api/selftest`.
+- Gate OTA lists stable releases through the versioned FPVGate firmware API and selects the matching firmware and filesystem for the detected board. The prerelease and local-file update options remain available.
+- Copy the C5 serial from Diagnostics. The OTA confirmation shows the detected board, installed version and selected release, flags downgrades, and checks both stable download sizes before writing.
+- Add a versioned, read-only [race-results API](docs/RACE_RESULTS_API.md) for future scoring integrations.
+- C5 auto-calibration suggests per-pilot thresholds from distinct practice passes and previews them before saving.
+- Visual Marshal can apply the selected pilot's Enter and Exit values to a matching pilot and channel in the current C5 setup.
+- Diagnostics can retry SD mounting while the gate is idle. Race History shows Marshal for races with an RSSI trace and Edit for other races.
+- Node Editor is a new Event Director Experience. It turns the Event tab into a node workspace: add pilots, form groups, wire formats and groups into rounds, and the heat preview updates as you rewire. Edits stay a draft until Apply, prepare heats and read results on the canvas, and switch to Club at any time on the same event. It replaces the heat-order prototype toggle.
+- Discard a false or short lap instead of deleting it, like RotorHazard. It stops counting and folds into the next lap but stays on record and can be restored, from the live race table, Visual Marshal and the race editor. Saved races keep discarded passes beside the counted laps. C5 receiver only.
+- Change pilots, seeding, groups and upcoming heats while a heat is running. Edits are held in the browser and saved once the race stops, so the C5 never loses samples to a flash write.
+- Click a pilot's name on the Race screen to open Visual Marshal: the live editor during the race, the saved race after it.
+- Set the number of WS2812 LEDs on the LED pin (1-64) under LEDs & gate control.
+- Add a Muted browser beep option.
+- Self-test and C5 receiver check results show in a full-width card with Copy results.
+- LED controllers (formerly webhooks) move to Connections, with **Find devices** to list devices on the gate's hotspot and mDNS devices such as WLED. Name each controller and test it with Flash; a status dot shows whether it answered.
+- Under LEDs & gate control, choose per controller which race events it lights up for (race start, race stop, every lap, leader colour), and send a manual colour or effect to one controller or all. One switch, Light gates on race events, replaces Enable Webhooks and Enable Gate LEDs.
+- Controller sends are queued one at a time and no longer block the web page. A controller that stops answering is skipped for race events for 30 seconds.
+- Settings: a page sends only the settings changed on it. A phone or tab left open no longer puts back old values over changes made on another device, the LCD or by an event. An edit made just before Settings opens or another client saves is kept, and a page that could not read the gate's settings no longer overwrites them with defaults.
+- Minimum lap time takes 0.1 s steps from 0.5 s, as the calibration wizard and the live C5 control already set. Values such as 4.1 s blocked Save Configuration.
+- Pilot, race, track and device names show as typed. Names containing HTML were run as part of the page.
+- Leader colour ignores the Gate 1 pass when it compares lap times, follows C5 pilots in every mode, and gives equal lap counts to whoever got there first.
+- Broadcast overlay: the first crossing of a single-pilot race is Gate 1, not lap 1.
+
+- RX5808 races (single receiver) no longer lose or mix laps:
+  - Each race starts with an empty lap table. Laps from the last race used to carry over, so max laps could end the next one on its first pass.
+  - If the gate does not answer Stop, the race stays running on the page with Stop still available. Lap and heat limits keep trying.
+  - A race the gate cannot save is reported, kept in the browser and retried. It is never dropped silently.
+  - A race stopped from ELRS, the LCD, the API or another page is saved, once. The gate keeps the finished race's laps until the next start or clear, and pages that slept or lost Wi-Fi fetch what they missed (`GET /timer/race`).
+  - Opening or reloading a page no longer clears the laps of a running race. It joins the race instead.
+  - The LCD's saved races hold every lap in order, not the last ten, and get a usable date without internet time. Gate 1 no longer counts as the best lap on the LCD or in `GET /api/v1/race`.
+  - Laps added by hand count on the gate too.
+  - Replaying a saved race to the overlays no longer adds its laps to the Race tab, and is refused while a race is running.
+  - The race clock follows real time in background tabs.
+- SD card and settings:
+  - A card that is pulled or works loose is noticed between races and mounted again when it returns. **Retry SD mount** now checks that a mounted card still answers. Until then saves fail visibly instead of being reported as stored.
+  - Settings are backed up to the SD card on every board with a card slot, not only the ESP32S3 dev boards.
+  - The backup is restored only when the gate has lost its own settings. It used to replace them at every start on the ESP32S3 dev boards, undoing changes made while the card was out.
+  - Restored settings get the same range checks as stored ones.
+  - The single-receiver race loop no longer reads the SD card every second for Event recovery.
+- RX5808 calibration:
+  - Starting, stopping or cancelling the wizard can no longer end a running race.
+  - Weak signals no longer set Enter and Exit to the same value. The wizard keeps them apart and warns when passes are too weak to detect.
+  - The suggested Min Lap Time is at most 5 seconds. Test passes flown far apart used to set up to 20 seconds, hiding real laps.
+  - A lost connection no longer freezes the sample counter or discards the recording, cancelling during the countdown stops it, and the wizard says when a save failed.
+  - The recording uses 25 KB of memory only once the wizard is opened.
+- The RSSI Debug window shows the gate's thresholds and connection state again.
+- The gate keeps its own copy of the selected track. Adding, deleting or reloading tracks could leave a race reading freed memory. Track files are written beside the old one and swapped in, so a power cut cannot lose a track.
+- RX5808: the gate checks that the module took a new channel and sends it again, up to twice. It used to notice the miss and carry on timing on the old channel.
+- Editing the laps of a saved single-pilot race no longer counts the Gate 1 time as a lap in the fastest, median and best 3.
+- Old single-pilot RSSI traces are read from the card in pieces. A 15-minute trace needed one 45 KB block of memory, and the gate restarted when there was none.
+- LED flashes for race start, laps and race stop work on every board with RGB LEDs, not only the DevKitC.
+- Choosing the C5 receiver without a restart now pauses it for settings saves, as at power-on.
+- The gate refuses out-of-range frequencies and lap limits, keeps Exit below Enter, and refuses Wi-Fi names and passwords over 32 characters instead of cutting them short.
+
+### Unreleased
+
+- Linked gates (built-in receiver): messages between gates are sent in the background. A gate that is off or unreachable no longer pauses lap detection on the others, or delays Start and Stop on the main gate.
+- Firmware updates are refused during a race. An upload that lost its connection no longer corrupts the next one.
+- Tracks: adding, editing or deleting a track can no longer leave the timer using the wrong one. Track changes are refused during a race.
+- Remove a bench-only option on `/api/c5/update` that could disconnect the C5 receiver.
+
+### Unreleased
+
+- ELRS: stop enabling Wi-Fi Long Range on the gate, which hid the hotspot with ELRS on. Confirmed on a C5MK AIO.
+- **Restore UART** in Diagnostics resets the link to the C5 receiver and sends its gain and channels again, without a power cycle. Refused during a race or C5 update.
+- USB networking: the gate reads DHCP requests with padding, split packets or client IDs correctly, no longer offers itself as a gateway, and answers at once when a computer asks for its previous address after a gate restart. `/api/usbnet/status` shows DHCP progress. Linux and NetworkManager help is in [USB networking](docs/USB_NETWORKING.md).
+- ELRS: the hotspot now comes first. If it cannot run with ELRS on, or the gate keeps crashing, the gate starts it without ELRS and says why.
+- ELRS: a goggle OSD fault no longer stops the radio switch mid-race, a link that failed to start is retried, and lost OSD packets are sent again.
+- ELRS: experimental multi-pilot goggle OSD with the C5 receiver. Each racing pilot sees their own laps; binding phrases are stored per pilot name, so goggles follow the pilot between heats. The gate keeps its own address, so the hotspot and radio link are not reconfigured. Off by default and not yet tested on hardware.
+- Stop during a start countdown from the radio switch now works after the first race too. It was ignored until the gate restarted or the laps were cleared.
+- ELRS status shows when a backpack was last heard and when a repeated switch position was ignored. See the [ELRS audit](docs/ELRS_AUDIT_20261224.md).
+- LEDs: the race stop flashes red three times and the race start flash ends after 0.3 s. Both used to freeze for 3 seconds. Breathing and pulse fade down as well as up.
+- A voice clip that stalls no longer silences every later announcement.
+- Deleting or clearing race history, and importing a configuration, report a failure instead of passing silently.
+- Pilot import: a pilot with Enter but no Exit gets Exit 4 below Enter instead of 0.
+- Self-test checks the C5 pilots' settings when the C5 is selected and counts the stored tracks.
+- Node Editor: a race ending or a save finishing no longer moves a card being dragged to the corner or clears text being typed, and seeding says when pilots have no seat.
+- Waveshare LCD board: pin the ESP32 platform and find the ROM miniz header on Arduino 3, so the code compiles again. The firmware is still too large for its slot.
+- Live Race Marshal keeps your lap edits when the trace is refreshed or a refresh fails. Two passes can no longer sit on the same instant, which swapped their discarded marks or added a 1 ms lap.
+- Repair garbled letters in the German, French and Spanish voice pack messages and in a few English ones.
+- The live single-pilot RSSI reading is the newest sample instead of the oldest of 100.
+
+### rc.2
+
+- Scored C5 heats stop at the 64-crossing recording limit and say why, instead of counting laps that could not be saved.
+- Heat time limits and finish lap grace are timed from receiver samples. Finish lap grace (default 30 s, 0-120) lets each pilot's next lap count after time runs out.
+- Live automatic lap recalculation is removed; recalculate in Visual Marshal on a saved race. A live Visual Marshal save is refused if a new lap arrived while it was open.
+- Race history is paged and read in the background at power-on, so 1,000 races use no extra memory. History and config saves are staged, size-checked and replaced atomically.
+- The filesystem carries an asset manifest; after an interrupted update the gate serves a recovery page.
+- Wi-Fi Region setting (Worldwide 16 dBm, UK / EU 18 dBm, US and AU / NZ 20 dBm). Higher power applies to the C5MK AIO only.
+- In-gate SD card voice pack setup (`/api/storage/sd-setup`), Event export/import and SD-card Event templates (`/api/event-templates`), and optional ntfy.sh Wi-Fi IP notifications (`/api/ntfy`).
+- The Race tab keeps the finished heat until Next Heat or Confirm & Next Heat. New events skip result review by default.
+- Experimental ELRS goggle OSD lap times, with automatic backpack link restart between races.
+- The C5 Gain control is removed from the screens. Config backup covers every 1.9 setting. Vertical OSD is 1080 x 1440.
+- Timing API v1 race control returns 200 / 202 / 409 with a reason; skipped self-test checks report `"status":"skip"` and `"passed":null`.
+
+The C5 identity check passed on the physical C5MK AIO. An OTA flash with the Cloudflare flow was also confirmed on the bench.
+
+### rc.3
+
+- Event Director: Club pages reorganised (presets, pilots, race rules, groups, ready check), heat order Quick fill (take turns, back to back, snake, reverse) and running order, mid-event plan changes that keep finished heats, a shared Event menu (re-run from here, restart), and results with podium badges, pilot pages, race flow and a consistency view.
+- Node Editor gains Plan, Run and Results tabs, the Event menu, Re-run from here and Clear nodes; presets and templates clear the plan before loading.
+- The Guided style is removed; Club with the Tips and Timing checklist extras covers it.
+- New gates and event formats default to the Less than 5 countdown; results rank by best lap.
+- Click a pilot's name on the Race tab to open the Marshal on them. The Marshal chart marks where the heat time ran out and where the finish grace ends; races save `heatMs` and `graceMs`.
+- Marshal RSSI traces load about ten times faster (block reads from the SD card and the two-segment send budget).
+- Race History restyled to match the Event pages, with Event Director charts.
+- Multi-pilot broadcast overlay (`/broadcast.html`) with sponsor logos (`/api/sponsors`), and custom overlays on the SD card (`/api/overlays`, served at `/custom/<name>/`).
+- The nav highlight follows the visible page.
+
 ## 1.9.0
 
 - Race up to eight pilots with one ESP32-C5. Run and save C5 heats on the gate with Event Director.

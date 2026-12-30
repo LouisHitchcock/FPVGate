@@ -2,6 +2,7 @@
 #define RACE_RSSI_RECORDER_H
 
 #include <Arduino.h>
+#include <functional>
 #include <vector>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -39,7 +40,9 @@ struct RaceRssiMeta {
 // once the whole document has been written, because ESPAsyncWebServer treats
 // a zero-length chunk as end of response.
 struct MarshalRssiStream {
-    std::vector<uint8_t> samples;
+    // Copies samples from an index onwards and returns how many it could.
+    std::function<size_t(size_t, uint8_t*, size_t)> read;
+    uint32_t sampleCount = 0;
     String head;
 
     size_t fill(uint8_t* buffer, size_t maxLen) {
@@ -49,8 +52,10 @@ struct MarshalRssiStream {
                 buffer[written++] = (uint8_t)pending[pendingPos++];
             } else if (headPos < (size_t)head.length()) {
                 buffer[written++] = (uint8_t)head[headPos++];
-            } else if (sampleIdx < samples.size()) {
-                queueSample();
+            } else if (sampleIdx < sampleCount) {
+                // A card that stops answering ends the array early, so the
+                // reply is still complete JSON.
+                if (!queueSample()) sampleCount = sampleIdx;
             } else if (!tailQueued) {
                 tailQueued = true;
                 pending[0] = ']';
@@ -72,13 +77,24 @@ struct MarshalRssiStream {
     uint8_t pendingPos = 0;
     bool tailQueued = false;
 
-    void queueSample() {
+    uint8_t block[64];
+    uint8_t blockPos = 0;
+    uint8_t blockLen = 0;
+
+    bool queueSample() {
+        if (blockPos == blockLen) {
+            blockPos = 0;
+            const size_t want = sampleCount - sampleIdx < sizeof(block) ? sampleCount - sampleIdx : sizeof(block);
+            blockLen = read ? (uint8_t)read(sampleIdx, block, want) : 0;
+            if (!blockLen) return false;
+        }
         pendingLen = 0;
         pendingPos = 0;
         if (sampleIdx) {
             pending[pendingLen++] = ',';
         }
-        uint8_t v = samples[sampleIdx++];
+        const uint8_t v = block[blockPos++];
+        ++sampleIdx;
         if (v >= 100) {
             pending[pendingLen++] = (char)('0' + (v / 100));
         }
@@ -86,6 +102,7 @@ struct MarshalRssiStream {
             pending[pendingLen++] = (char)('0' + ((v / 10) % 10));
         }
         pending[pendingLen++] = (char)('0' + (v % 10));
+        return true;
     }
 };
 
@@ -102,21 +119,26 @@ class RaceRssiRecorder {
     uint32_t pendingSampleCount() const { return sampleCount; }
     uint16_t pendingIntervalMs() const { return intervalMs; }
     bool pendingTruncated() const { return truncated; }
+    bool isRecording() const { return recording; }
+    uint8_t getChannels() const { return channels; }
+    uint16_t getIntervalMs() const { return intervalMs; }
     // Rename pending capture to permanent sidecar for race timestamp; fills meta.
     bool attachToRace(uint32_t timestamp, RaceRssiMeta& outMeta);
     static String sidecarPathForTimestamp(uint32_t timestamp);
     static String sidecarBasenameForTimestamp(uint32_t timestamp);
-    static bool loadSamples(Storage* storage, const String& basename, RaceRssiMeta& meta, std::vector<uint8_t>& samples);
     static bool readMetaFromFile(Storage* storage, const String& path, RaceRssiMeta& meta);
     void cleanupOrphans();
 
     uint32_t droppedSamples() const { return dropped; }
+    bool timedOutOnEnd() const { return endTimedOut; }
+    bool flushActive(TickType_t timeout = pdMS_TO_TICKS(1500));
 
    private:
-    // One filled staging buffer handed to the writer task.
+    enum class WriteCmd : uint8_t { Data = 0, Flush = 1, Close = 2 };
     struct WriteJob {
         uint8_t index;
         uint16_t length;
+        WriteCmd cmd;
     };
 
     Storage* storage;
@@ -138,7 +160,9 @@ class RaceRssiRecorder {
     QueueHandle_t writeQueue;
     QueueHandle_t freeBuffers;
     TaskHandle_t writerTask;
+    SemaphoreHandle_t syncDone = nullptr;
     volatile bool writeFailed;
+    volatile bool endTimedOut = false;
 
     static void writerTaskEntry(void* arg);
     void runWriter();

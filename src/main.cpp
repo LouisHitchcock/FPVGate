@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <atomic>
 #include "freertos/task.h"
 #include "debug.h"
 #include "led.h"
@@ -33,6 +34,7 @@
 #endif
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
 #include "../lib/LCD_UI/fpv_lcd_ui.h"
+#include "../lib/LCD_UI/lcd_bands.h"
 #include "qmi8658.h"
 #endif
 #ifdef ENABLE_POWER_SWITCH
@@ -110,139 +112,71 @@ static uint16_t g_lastKnownFreq = 0;  // Track config frequency for web->LCD syn
 static uint8_t g_lastKnownEnter = 0;  // Track enter RSSI for web->LCD sync
 static uint8_t g_lastKnownExit = 0;   // Track exit RSSI for web->LCD sync
 static uint8_t g_currentSystem = 0;   // 0=Analog, 1=DJI, 2=HDZero, 3=WalkSnail
+static LcdBands::SeatMemory g_lcdSeatBands;  // Band last picked on the LCD for each C5 seat
 
 // Deferred race save: avoid holding SPI mutex during stop transition (SD + LCD share bus)
 static RaceSession s_pendingLcdRaceSave;
 static bool s_pendingLcdRaceSaveFlag = false;
+static uint32_t s_pendingLcdRaceKey = 0;
 
-// System definitions: { firstBandIdx, bandCount }
-static const struct { uint8_t first; uint8_t count; } g_systemBands[] = {
-    { 0, 6 },   // Analog: bands 0-5
-    { 6, 8 },   // DJI: bands 6-13
-    { 14, 4 },  // HDZero: bands 14-17
-    { 18, 4 },  // WalkSnail: bands 18-21
-};
-static const uint8_t LCD_NUM_SYSTEMS = 4;
-
-// Derive system index from band index
-static uint8_t systemFromBand(uint8_t bandIdx) {
-    if (bandIdx < 6) return 0;
-    if (bandIdx < 14) return 1;
-    if (bandIdx < 18) return 2;
-    if (bandIdx < 22) return 3;
-    return 0;
-}
-
-// Count available (non-zero freq) channels for a band
-static uint8_t countAvailableChannels(uint8_t bandIdx) {
-    uint8_t count = 0;
-    for (uint8_t i = 0; i < 8; i++) {
-        if (Config::getFrequencyForBandChannel(bandIdx, i) > 0) count++;
-    }
-    return count;
-}
-
-// Get next available channel index (skipping 0-freq entries)
-static uint8_t nextAvailableChannel(uint8_t bandIdx, uint8_t currentCh, int8_t delta) {
-    for (uint8_t i = 0; i < 8; i++) {
-        currentCh = (currentCh + 8 + delta) % 8;
-        if (Config::getFrequencyForBandChannel(bandIdx, currentCh) > 0) return currentCh;
-    }
-    return 0;
-}
-
-// C5 seats only tune C5_MIN_MHZ..C5_MAX_MHZ; RX5808 has no such limit.
-static bool lcdFreqUsable(uint16_t freq, bool c5Mode) {
-    if (freq == 0) return false;
-    if (c5Mode) return freq >= C5_MIN_MHZ && freq <= C5_MAX_MHZ;
-    return true;
-}
-
-// First usable channel in a band, or 8 when the band has none.
-static uint8_t firstLCDChannel(uint8_t bandIdx, bool c5Mode) {
-    for (uint8_t i = 0; i < 8; i++) {
-        if (lcdFreqUsable(Config::getFrequencyForBandChannel(bandIdx, i), c5Mode)) return i;
-    }
-    return 8;
-}
-
-// Next usable channel in a band stepping by delta (wrapping), or 0 when none.
-// RX5808 keeps the exact original nextAvailableChannel() behaviour.
-static uint8_t nextLCDChannel(uint8_t bandIdx, uint8_t currentCh, int8_t delta, bool c5Mode) {
-    if (!c5Mode) return nextAvailableChannel(bandIdx, currentCh, delta);
-    for (uint8_t i = 0; i < 8; i++) {
-        currentCh = (uint8_t)((currentCh + 8 + delta) % 8);
-        if (lcdFreqUsable(Config::getFrequencyForBandChannel(bandIdx, currentCh), c5Mode)) return currentCh;
-    }
-    return 0;
-}
-
-// First usable band of a system, or 0xFF when the system has none.
-static uint8_t firstLCDBand(uint8_t sys, bool c5Mode) {
-    uint8_t first = g_systemBands[sys].first;
-    uint8_t count = g_systemBands[sys].count;
-    for (uint8_t i = 0; i < count; i++) {
-        uint8_t b = (uint8_t)(first + i);
-        if (firstLCDChannel(b, c5Mode) < 8) return b;
-    }
-    return 0xFF;
-}
-
-// Next usable band within a system (wrapping, stepping by delta), or 0xFF when
-// the whole system has no usable band.
-static uint8_t nextLCDBand(uint8_t sys, uint8_t bandIdx, int8_t delta, bool c5Mode) {
-    uint8_t first = g_systemBands[sys].first;
-    uint8_t count = g_systemBands[sys].count;
-    int16_t local = (int16_t)(bandIdx - first) + delta;
-    local %= (int16_t)count;
-    if (local < 0) local += count;
-    int16_t step = (delta < 0) ? -1 : 1;
-    for (uint8_t i = 0; i < count; i++) {
-        uint8_t b = (uint8_t)(first + local);
-        if (firstLCDChannel(b, c5Mode) < 8) return b;
-        local = (int16_t)((local + step + count) % count);
-    }
-    return 0xFF;
-}
-
-// First system at/after startSys (stepping by delta, wrapping) with a usable band.
-static uint8_t findSystemWithLCDBand(uint8_t startSys, int8_t delta, bool c5Mode) {
-    int16_t step = (delta < 0) ? -1 : 1;
-    uint8_t sys = startSys;
-    for (uint8_t i = 0; i < LCD_NUM_SYSTEMS; i++) {
-        if (firstLCDBand(sys, c5Mode) != 0xFF) return sys;
-        sys = (uint8_t)((sys + LCD_NUM_SYSTEMS + step) % LCD_NUM_SYSTEMS);
-    }
-    return 0xFF;
-}
-
-// Map a frequency to the first matching (system, band, channel) in the 22x8
-// band table. First match wins (analog bands first), matching config's lookup.
-static bool lcdLookupBandChannel(uint16_t freq, bool c5Mode, uint8_t& sys, uint8_t& bandIdx, uint8_t& channelIdx) {
-    if (!lcdFreqUsable(freq, c5Mode)) return false;
-    for (uint8_t b = 0; b < 22; b++) {
-        for (uint8_t c = 0; c < 8; c++) {
-            if (Config::getFrequencyForBandChannel(b, c) == freq) {
-                sys = systemFromBand(b);
-                bandIdx = b;
-                channelIdx = c;
-                return true;
-            }
-        }
-    }
-    return false;
-}
+using LcdBands::firstLCDChannel;
+using LcdBands::systemFromBand;
 
 // Fallback for a seat with no usable frequency: config's band/channel, nudged to
 // the band's first usable channel when the stored channel is out of range (C5).
 static void lcdConfigBandChannel(bool c5Mode, uint8_t& sys, uint8_t& bandIdx, uint8_t& channelIdx) {
     bandIdx = config.getBandIndex();
     channelIdx = config.getChannelIndex();
-    if (c5Mode && !lcdFreqUsable(Config::getFrequencyForBandChannel(bandIdx, channelIdx), c5Mode)) {
+    if (c5Mode && !LcdBands::usable(bandIdx, channelIdx, c5Mode)) {
         uint8_t firstCh = firstLCDChannel(bandIdx, c5Mode);
         if (firstCh < 8) channelIdx = firstCh;
     }
     sys = systemFromBand(bandIdx);
+}
+
+// Laps on the LCD's Racing tab for a C5 race. LapTimer only sees passes when one
+// pilot races, so read the detector's own record: the selected seat's laps, or
+// the only racer's.
+struct LcdC5Laps {
+    uint32_t total = 0, fastest = 0, best3 = 0;   // ms; total runs to the last pass
+
+    void update(uint8_t selected) {
+        const int8_t only = c5MultiPilot.racePilot();
+        const uint8_t seat = only >= 0 ? (uint8_t)only : selected;
+        const uint32_t revision = c5MultiPilot.lapRevision();
+        if (known_ && seat == seat_ && revision == revision_) return;
+        known_ = true;
+        seat_ = seat;
+        revision_ = revision;
+        static uint32_t laps[C5MultiPilot::MAX_RACE_LAPS];
+        const uint8_t count = c5MultiPilot.copyLaps(seat, laps, C5MultiPilot::MAX_RACE_LAPS);
+        total = fastest = best3 = 0;
+        g_lcdUi->clearLaps();
+        for (uint8_t i = 0; i < count; i++) {
+            g_lcdUi->addLap(laps[i]);
+            total += laps[i];
+            // [0] is Gate 1, not a lap.
+            if (i >= 1 && (!fastest || laps[i] < fastest)) fastest = laps[i];
+            if (i >= 3) {
+                const uint32_t sum = laps[i] + laps[i - 1] + laps[i - 2];
+                if (!best3 || sum < best3) best3 = sum;
+            }
+        }
+    }
+
+private:
+    bool known_ = false;
+    uint8_t seat_ = 0;
+    uint32_t revision_ = 0;
+};
+static LcdC5Laps g_lcdC5Laps;
+
+// Bring the LCD's race buttons back in step after it asked for something the
+// gate did not do. A queued start or another countdown reports its own result.
+static void resyncLcdRaceState() {
+    const C5RaceControl::Status status = c5RaceControl.status();
+    if (config.getReceiverRadio() == 2 ? status.running : timer.isRaceRunning()) g_lcdUi->notifyRaceStarted();
+    else if (!status.busy) g_lcdUi->notifyRaceCleared();
 }
 #endif
 #ifdef HAS_BATTERY_MONITOR
@@ -278,6 +212,74 @@ static void parallelTask(void *pvArgs) {
     }
 }
 
+
+// ---- Bench-only experiment switches for the C5 link (none set in normal builds).
+#ifdef BENCH_C5_UART2
+#define C5_BENCH_SERIAL Serial2
+#else
+#define C5_BENCH_SERIAL Serial1
+#endif
+#ifdef BENCH_TX_DRV0
+#include "driver/gpio.h"
+#define BENCH_AFTER_C5_BEGIN() gpio_set_drive_capability((gpio_num_t)C5_UART_TX_PIN, GPIO_DRIVE_CAP_0)
+#else
+#define BENCH_AFTER_C5_BEGIN() ((void)0)
+#endif
+
+#ifdef BENCH_TX_HIZ
+#include "driver/gpio.h"
+#include "soc/gpio_reg.h"
+
+static void benchToggleC5Tx(uint32_t nowMs) {
+    static uint32_t startedAt = nowMs;
+    static bool released = false;
+    static uint32_t savedRoute;
+    const uint32_t elapsed = nowMs - startedAt;
+    const bool release = (elapsed >= 15000 && elapsed < 23000) ||
+                         (elapsed >= 38000 && elapsed < 46000);
+    if (release == released) return;
+
+    constexpr auto pin = static_cast<gpio_num_t>(C5_UART_TX_PIN);
+    constexpr uint32_t route = GPIO_FUNC0_OUT_SEL_CFG_REG + 4 * C5_UART_TX_PIN;
+    if (release) {
+        savedRoute = REG_READ(route);
+        gpio_set_direction(pin, GPIO_MODE_DISABLE);
+        // Select the GPIO enable bit so the UART cannot keep driving the pad.
+        REG_SET_BIT(route, GPIO_FUNC0_OEN_SEL);
+    } else {
+        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+        REG_WRITE(route, savedRoute);
+    }
+    released = release;
+    DEBUG("[TXHIZ] t=%lu released=%d route=%08lx rx=%lu records=%lu\n",
+          (unsigned long)nowMs, (int)released, (unsigned long)REG_READ(route),
+          (unsigned long)c5Link.rxBytes(), (unsigned long)c5Link.scanRecords());
+}
+#endif
+
+#ifdef BENCH_TX_DRIVE_SWEEP
+#include "driver/gpio.h"
+static void benchSweepC5Tx(uint32_t nowMs) {
+    static uint32_t startedAt = nowMs;
+    static size_t currentPhase = 0;
+    static constexpr gpio_drive_cap_t settings[] = {
+        GPIO_DRIVE_CAP_2, GPIO_DRIVE_CAP_0, GPIO_DRIVE_CAP_1,
+        GPIO_DRIVE_CAP_3, GPIO_DRIVE_CAP_0, GPIO_DRIVE_CAP_2,
+    };
+    const size_t phase = min(static_cast<size_t>((nowMs - startedAt) / 14000),
+                             sizeof(settings) / sizeof(settings[0]) - 1);
+    if (phase == currentPhase) return;
+    const auto pin = static_cast<gpio_num_t>(C5_UART_TX_PIN);
+    const esp_err_t result = gpio_set_drive_capability(pin, settings[phase]);
+    currentPhase = phase;
+    gpio_drive_cap_t readback = GPIO_DRIVE_CAP_2;
+    gpio_get_drive_capability(pin, &readback);
+    DEBUG("[TXDRIVE] t=%lu phase=%u requested=%d current=%d result=%d\n",
+          (unsigned long)nowMs, (unsigned)phase, (int)settings[phase],
+          (int)readback, (int)result);
+}
+#endif
+
 static void initParallelTask() {
     disableCore0WDT();
     xTaskCreatePinnedToCore(parallelTask, "parallelTask", 8192, NULL, 0, &xTimerTask, 0);
@@ -293,7 +295,8 @@ static void c5Task(void *) {
         if (config.getReceiverRadio() == 2) {
             const uint32_t nowMs = millis();
             if (!c5Link.started()) {
-                c5Link.begin(&config, &Serial1, C5_UART_RX_PIN, C5_UART_TX_PIN);
+                c5Link.begin(&config, &C5_BENCH_SERIAL, C5_UART_RX_PIN, C5_UART_TX_PIN);
+        BENCH_AFTER_C5_BEGIN();
                 c5MultiPilot.begin(&config, &c5Link);
             }
             // A backlog after a stall is read a piece at a time, with lap
@@ -303,6 +306,25 @@ static void c5Task(void *) {
                 more = c5Link.poll(nowMs);
                 c5MultiPilot.update(nowMs);
             } while (more);
+#ifdef BENCH_UART_RECOVERY
+            c5Link.recoverUartIfStalled(nowMs, C5_UART_RX_PIN, C5_UART_TX_PIN, timer.isRaceRunning());
+#endif
+#ifdef BENCH_TX_HIZ
+            benchToggleC5Tx(nowMs);
+#endif
+#ifdef BENCH_TX_DRIVE_SWEEP
+            benchSweepC5Tx(nowMs);
+#endif
+#ifdef BENCH_LINK_LOG
+            static uint32_t lastLinkLog = 0;
+            if (nowMs - lastLinkLog >= 1000) {
+                lastLinkLog = nowMs;
+                DEBUG("[LINK] t=%lu rx=%lu tx=%lu echo=%lu heard=%lu online=%d records=%lu\n", (unsigned long)nowMs,
+                      (unsigned long)c5Link.rxBytes(), (unsigned long)c5Link.commandBytesWritten(),
+                      (unsigned long)c5Link.echoLines(), (unsigned long)c5Link.c5Heard(), (int)c5Link.online(nowMs),
+                      (unsigned long)c5Link.scanRecords());
+            }
+#endif
         }
         vTaskDelay(1);
     }
@@ -323,22 +345,55 @@ static void startC5Task() {
     xTaskCreatePinnedToCore(c5Task, "c5Task", 6144, NULL, C5_TASK_PRIORITY, &c5TaskHandle, 1);
 }
 
+static TaskHandle_t historyIndexTask = nullptr;
+static std::atomic<bool> historyIndexAgain{false};
+
+static void historyIndexLoop(void*) {
+    // Let the web server finish starting first: its asset check runs on
+    // parallelTask, which this task would slow down. Capped, as the server
+    // waits for a network that may never come up.
+    for (uint32_t waited = 0; !ws.isServicesStarted() && waited < 30000; waited += 100) vTaskDelay(pdMS_TO_TICKS(100));
+    do {
+        historyIndexAgain = false;
+        if (raceHistory.loadRaces()) {
+            DEBUG("Race history reloaded from SD card, %d races available\n", raceHistory.getRaceCount());
+        } else {
+            DEBUG("Race history reload from SD card incomplete\n");
+        }
+    } while (historyIndexAgain);
+    historyIndexTask = nullptr;
+    vTaskDelete(nullptr);
+}
+
+static void startHistoryIndexTask() {
+    // A remount while indexing restarts the scan once the current one ends.
+    if (historyIndexTask) { historyIndexAgain = true; return; }
+    // Above parallelTask (priority 0, same core), which spins without
+    // blocking: at equal priority the indexer barely ran. loadRaces() sleeps
+    // as long as each file took, leaving parallelTask (web start-up, LEDs,
+    // buzzer, EEPROM saves) half the core.
+    if (xTaskCreatePinnedToCore(historyIndexLoop, "history_idx", 6144, nullptr, 1,
+                                &historyIndexTask, 0) != pdPASS) {
+        historyIndexTask = nullptr;
+        raceHistory.loadRaces();   // no memory for a task: index inline
+    }
+}
+
 static void onSdCardReady() {
     // Ensure SD has required directories (they were created on LittleFS at boot, before SD mounted)
     DEBUG("Creating SD folders: /races, /tracks, /tracks/images\n");
+    eventDirector.recheck();
     storage.mkdir("/races");
     storage.mkdir("/tracks");
     storage.mkdir("/tracks/images");
     DEBUG("SD folders ready\n");
 
     raceRssiRecorder.cleanupOrphans();
-    // Reload races from SD now that backend is available
-    raceHistory.loadRaces();
-    DEBUG("Race history reloaded after SD mount (%u races)\n", (unsigned)raceHistory.getRaceCount());
-
 #ifdef HAS_I2S_AUDIO
     // Initialize speaker audio (requires SD card)
-    audioAnnouncer.init(&config, &storage);
+    static bool audioReady = false;   // also runs when a card is put back
+    if (!audioReady) audioAnnouncer.init(&config, &storage);
+    audioReady = audioReady || storage.isSDAvailable();
 #endif
     
     // Try to restore config from SD backup if EEPROM was invalid
@@ -348,6 +403,9 @@ static void onSdCardReady() {
         DEBUG("Config restored from SD backup after SD mount\n");
         // Re-check WiFi mode - if SSID was restored, switch to STA
         ws.recheckWifiMode();
+        ws.triggerConfigUpdated();
+    } else {
+        config.backupToSD();
     }
     
     // Migrate sounds from LittleFS to SD card
@@ -356,12 +414,11 @@ static void onSdCardReady() {
         DEBUG("Recommend: delete /sounds from LittleFS to reclaim space\n");
     }
     
-    // Reload race history from SD card
-    if (raceHistory.loadRaces()) {
-        DEBUG("Race history reloaded from SD card, %d races available\n", raceHistory.getRaceCount());
-    } else {
-        DEBUG("Race history reload from SD card failed\n");
-    }
+    // Reload race history from SD card. Indexing costs one directory scan
+    // per race file (seconds per hundred races), so it runs in its own
+    // low-priority task: the main loop keeps timing, and history requests
+    // report busy until the index is ready.
+    startHistoryIndexTask();
     
     // Reload tracks from SD card
     if (trackManager.loadTracks()) {
@@ -369,10 +426,10 @@ static void onSdCardReady() {
         
         // Reload selected track if tracks are enabled
         if (config.getTracksEnabled() && config.getSelectedTrackId() != 0) {
-            Track* selectedTrack = trackManager.getTrackById(config.getSelectedTrackId());
-            if (selectedTrack) {
-                timer.setTrack(selectedTrack);
-                DEBUG("Selected track reloaded: %s\n", selectedTrack->name.c_str());
+            Track selectedTrack;
+            if (trackManager.getTrack(config.getSelectedTrackId(), selectedTrack)) {
+                timer.setTrack(&selectedTrack);
+                DEBUG("Selected track reloaded: %s\n", selectedTrack.name.c_str());
             }
         }
     } else {
@@ -475,7 +532,7 @@ void setup() {
     if (g_lcdUi) {
         if (g_lcdUi->begin()) {
             if (!g_qmi8658.begin()) {
-                DEBUG("QMI8658 IMU not found — continuing without it\n");
+                DEBUG("QMI8658 IMU not found â€” continuing without it\n");
             }
             g_lcdUi->setImu(&g_qmi8658);
             BaseType_t result = xTaskCreatePinnedToCore(
@@ -520,6 +577,7 @@ void setup() {
     led.init(PIN_LED, false);
 #ifdef HAS_RGB_LED
     rgbLed.init();
+    rgbLed.setLedCount(config.getLedCount());
     // Apply saved LED configuration from config
     rgbLed.setBrightness(config.getLedBrightness());
     rgbLed.setEffectSpeed(config.getLedSpeed());
@@ -556,6 +614,7 @@ void setup() {
     // Marshal RSSI capture (SD-backed staging; no large RAM buffer)
     raceRssiRecorder.init(&storage);
     raceHistory.setRssiRecorder(&raceRssiRecorder);
+    raceHistory.setReloadHandler(startHistoryIndexTask);
     timer.setRssiRecorder(&raceRssiRecorder);
     
     // Initialize track manager
@@ -567,25 +626,26 @@ void setup() {
     
     // Load selected track if tracks are enabled
     if (config.getTracksEnabled() && config.getSelectedTrackId() != 0) {
-        Track* selectedTrack = trackManager.getTrackById(config.getSelectedTrackId());
-        if (selectedTrack) {
-            timer.setTrack(selectedTrack);
-            DEBUG("Selected track loaded: %s\n", selectedTrack->name.c_str());
+        Track selectedTrack;
+        if (trackManager.getTrack(config.getSelectedTrackId(), selectedTrack)) {
+            timer.setTrack(&selectedTrack);
+            DEBUG("Selected track loaded: %s\n", selectedTrack.name.c_str());
         }
     }
     
     // Initialize webhook manager and load webhooks from config
+    webhookManager.begin();
     webhookManager.setEnabled(config.getWebhooksEnabled());
     for (uint8_t i = 0; i < config.getWebhookCount(); i++) {
         const char* ip = config.getWebhookIP(i);
         if (ip) {
-            webhookManager.addWebhook(ip);
+            webhookManager.addWebhook(ip, config.getWebhookName(i), config.getWebhookEvents(i));
             DEBUG("Loaded webhook: %s\n", ip);
         }
     }
 
     // Before the web server: its Wi-Fi setup depends on the backpack settings.
-    elrsBackpack.begin(&config, &timer, &c5RaceControl);
+    elrsBackpack.begin(&config, &timer, &c5Link, &c5MultiPilot, &c5RaceControl);
 #ifdef HAS_BATTERY_MONITOR
     ws.init(&config, &timer, &monitor, &buzzer, &led, &raceHistory, &storage, &selfTest, &rx, &trackManager, &webhookManager);
 #else
@@ -602,12 +662,22 @@ void setup() {
 #ifdef FPVGATE_USB_NET
     usbnet_boot_mark(USBNET_BOOT_TRANSPORT_READY);
     usbnet_boot_mark(USBNET_BOOT_USBNET_CALLING);
+#ifdef BENCH_NO_USBNET
+    esp_err_t usbNetResult = ESP_ERR_NOT_SUPPORTED;   // bench only: no USB network
+#else
     esp_err_t usbNetResult = usbnet_begin();
+#endif
     usbnet_boot_mark(USBNET_BOOT_USBNET_RETURNED);
     DEBUG("USB networking: %s (http://192.168.7.1/)\n", esp_err_to_name(usbNetResult));
 #endif
 #ifdef FPVGATE_ETH_W5500
-    DEBUG("Ethernet: %s (DHCP, else http://192.168.8.1/)\n", esp_err_to_name(ethnet_begin()));
+    {
+        uint8_t eIp[4], eSub[4], eGw[4], eDns[4];
+        config.getEthIp(eIp); config.getEthSubnet(eSub); config.getEthGateway(eGw); config.getEthDns(eDns);
+        ethnet_configure(config.getEthStaticEnabled() != 0, eIp, eSub, eGw, eDns, config.getEthDhcpTimeoutSec());
+    }
+    DEBUG("Ethernet: %s (%s)\n", esp_err_to_name(ethnet_begin()),
+          config.getEthStaticEnabled() ? "Static IP" : "DHCP with fallback");
 #ifdef FPVGATE_USB_NET
     // Held off until loop() knows whether Ethernet is connected, so the host
     // doesn't take a USB address it is about to lose.
@@ -664,24 +734,39 @@ void setup() {
     // Start the C5 UART last so no later peripheral initialization can reclaim
     // its pins. XIAO D3/D4 are also the legacy RX5808 clock/data pins.
     if (config.getReceiverRadio() == 2) {
-        c5Link.begin(&config, &Serial1, C5_UART_RX_PIN, C5_UART_TX_PIN);
+        c5Link.begin(&config, &C5_BENCH_SERIAL, C5_UART_RX_PIN, C5_UART_TX_PIN);
+        BENCH_AFTER_C5_BEGIN();
         c5MultiPilot.begin(&config, &c5Link);
         startC5Task();
-        config.setWriteHooks([]() -> bool {
-            if (c5RaceControl.status().running) return false;
-            return c5Link.pauseForStorage();
-        }, []() { c5Link.resumeAfterStorage(); });
     }
+    // Set on every boot: the C5 can be selected later without a restart, and
+    // its samples must not be lost to a flash write either. Without a running
+    // link there is nothing to pause.
+    config.setWriteHooks([]() -> bool {
+        if (c5RaceControl.status().running) return false;
+        return c5Link.pauseForStorage();
+    }, []() { c5Link.resumeAfterStorage(); });
 }
+
+#if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
+static void flushLcdRaceSave() {
+    if (!s_pendingLcdRaceSaveFlag) return;
+    s_pendingLcdRaceSaveFlag = false;
+    // Without internet time the clock counts from power-on, so keep the race
+    // newer than, and distinct from, everything already saved.
+    s_pendingLcdRaceSave.timestamp = std::max((uint32_t)time(nullptr), raceHistory.latestTimestamp() + 1);
+    // Claimed before the slow write, so a page saving the same race meanwhile
+    // updates this record rather than adding another.
+    ws.soloRaceSaved(s_pendingLcdRaceKey, s_pendingLcdRaceSave.timestamp, true);
+    if (!raceHistory.saveRace(s_pendingLcdRaceSave)) ws.soloRaceSaveFailed(s_pendingLcdRaceKey);
+}
+#endif
 
 #ifdef ENABLE_POWER_SWITCH
 #if defined(WAVESHARE_ESP32S3_LCD2) && defined(LCD_BACKLIGHT)
 static void shutdownForDeepSleep() {
 #if ENABLE_LCD_UI
-    if (s_pendingLcdRaceSaveFlag) {
-        s_pendingLcdRaceSaveFlag = false;
-        raceHistory.saveRace(s_pendingLcdRaceSave);
-    }
+    flushLcdRaceSave();
 #endif
     timer.handleLapTimerUpdate(millis());
     config.write();
@@ -703,7 +788,7 @@ static void shutdownForDeepSleep() {
     }
     if (config.getReceiverRadio() != 2) rx.setFrequency(POWER_DOWN_FREQ_MHZ);
 #if defined(PIN_RX5808_POWER_CTRL)
-    // PNP high-side: HIGH turns transistor off — remove VCC from RX5808 (lower deep-sleep drain).
+    // PNP high-side: HIGH turns transistor off â€” remove VCC from RX5808 (lower deep-sleep drain).
     if (config.getReceiverRadio() != 2) {
         pinMode(PIN_RX5808_POWER_CTRL, OUTPUT);
         digitalWrite(PIN_RX5808_POWER_CTRL, HIGH);
@@ -729,7 +814,8 @@ void loop() {
     uint32_t currentTimeMs = nowMs;
     if (config.getReceiverRadio() == 2) startC5Task();
     c5RaceControl.update();
-    if (sdInitAttempted) eventDirector.update();
+    // Reads the card on this core, which also times RX5808 passes.
+    if (sdInitAttempted && !timer.isRaceRunning()) eventDirector.update();
     if (eventDirector.takeChanged()) ws.triggerConfigUpdated();
     if (const char* state = c5RaceControl.takeStateEvent()) {
         ws.notifyGateRaceState(state);
@@ -750,6 +836,7 @@ void loop() {
         }
 #endif
     }
+    if (c5RaceControl.consumeSyncNotice()) ws.broadcastC5RaceSync();
     elrsBackpack.service(currentTimeMs);
 
     // Debug: Periodic "alive" message every 5 seconds with detailed memory stats
@@ -804,14 +891,21 @@ void loop() {
         }
     }
     
+    // Laps added on the web page count on the gate too: they belong in the
+    // saved race, and the next lap is timed from them.
+    uint32_t webLap;
+    if (ws.consumePendingLap(webLap)) {
+        if (config.getReceiverRadio() != 2 && timer.isRaceRunning()) timer.addManualLap(webLap);
+#if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
+        if (g_lcdUi) g_lcdUi->addLap(webLap);
+#endif
+    }
+
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
     // Feed live RSSI and timing data to LCD UI
     if (g_lcdUi) {
         // Deferred race save from previous LCD Stop (runs one loop later to avoid holding SPI during stop)
-        if (s_pendingLcdRaceSaveFlag) {
-            s_pendingLcdRaceSaveFlag = false;
-            raceHistory.saveRace(s_pendingLcdRaceSave);
-        }
+        flushLcdRaceSave();
         const bool c5Mode = (config.getReceiverRadio() == 2);
         uint8_t lcdSel = 0;
         if (c5Mode) {
@@ -821,6 +915,7 @@ void loop() {
             uint16_t scaled = c5MultiPilot.rssi(lcdSel) / 4;
             if (scaled > 255) scaled = 255;
             g_lcdUi->updateRSSI((uint8_t)scaled);
+            g_lcdC5Laps.update(lcdSel);
         } else {
             g_lcdUi->updateRSSI(timer.getRssi());
         }
@@ -879,7 +974,7 @@ void loop() {
                 selFreq = config.getC5Frequency(lcdSel);
                 selEnter = config.getC5EnterRssi(lcdSel);
                 selExit = config.getC5ExitRssi(lcdSel);
-                if (!lcdLookupBandChannel(selFreq, c5Mode, selSys, selBand, selCh)) {
+                if (!g_lcdSeatBands.lookup(lcdSel, selFreq, selSys, selBand, selCh)) {
                     lcdConfigBandChannel(c5Mode, selSys, selBand, selCh);
                 }
             } else {
@@ -910,9 +1005,16 @@ void loop() {
         if (isRunning) {
             // Race active - update all timers continuously
             g_lcdUi->updateRaceTime(timer.getRaceTimeMs());
-            g_lcdUi->updateCurrentLapTime(timer.getCurrentLapTimeMs());
-            g_lcdUi->updateFastestLap(timer.getFastestLapMs());
-            g_lcdUi->updateFastest3Laps(timer.getFastest3ConsecutiveMs());
+            if (c5Mode) {
+                const uint32_t elapsed = timer.getRaceTimeMs();
+                g_lcdUi->updateCurrentLapTime(elapsed > g_lcdC5Laps.total ? elapsed - g_lcdC5Laps.total : 0);
+                g_lcdUi->updateFastestLap(g_lcdC5Laps.fastest);
+                g_lcdUi->updateFastest3Laps(g_lcdC5Laps.best3);
+            } else {
+                g_lcdUi->updateCurrentLapTime(timer.getCurrentLapTimeMs());
+                g_lcdUi->updateFastestLap(timer.getFastestLapMs());
+                g_lcdUi->updateFastest3Laps(timer.getFastest3ConsecutiveMs());
+            }
         } else if (wasRunning && !isRunning) {
             // Just stopped - reset all timer displays
             g_lcdUi->updateRaceTime(0);
@@ -938,13 +1040,18 @@ void loop() {
             // C5 gate-managed race: arm the gate countdown so the web receives
             // "starting" and the LCD's GO below starts the race through
             // completeCountdownStart().
-            if (c5Mode) c5RaceControl.requestLcdCountdownStart(0);
+            if (c5Mode && !c5RaceControl.requestLcdCountdownStart(0)) resyncLcdRaceState();
         }
         if (g_lcdUi->consumeCountdownCancelRequest()) {
-            if (c5Mode) c5RaceControl.cancelLcdCountdown();
+            // The overlay may belong to an ELRS countdown armed on the gate, or
+            // to one a browser is running, which stops itself on "cancelled".
+            if (!c5RaceControl.cancelCountdown()) {
+                if (!timer.isRaceRunning() && !c5RaceControl.status().busy) ws.notifyGateRaceState("cancelled");
+                resyncLcdRaceState();
+            }
         }
         if (g_lcdUi->consumeStartRequest()) {
-            if (!ws.triggerStart()) g_lcdUi->notifyRaceCleared();
+            if (!ws.triggerStart()) resyncLcdRaceState();
         }
         if (g_lcdUi->consumeStopRequest()) {
             // Build race from timer (before stop() clears lap data); save deferred to next loop
@@ -953,7 +1060,7 @@ void loop() {
             timer.getLapTimesForSave(laps);
             if (config.getReceiverRadio() != 2 && !laps.empty()) {
                 s_pendingLcdRaceSave = {};
-                s_pendingLcdRaceSave.timestamp = (uint32_t)time(nullptr);
+                s_pendingLcdRaceKey = timer.getRaceKey();
                 s_pendingLcdRaceSave.lapTimes = laps;
                 s_pendingLcdRaceSave.fastestLap = timer.getFastestLapMs();
                 s_pendingLcdRaceSave.best3LapsTotal = timer.getFastest3ConsecutiveMs();
@@ -972,9 +1079,9 @@ void loop() {
                 s_pendingLcdRaceSave.frequency = config.getFrequency();
                 s_pendingLcdRaceSave.band = "";
                 s_pendingLcdRaceSave.channel = config.getChannelIndex();
-                Track* tr = timer.getSelectedTrack();
-                s_pendingLcdRaceSave.trackId = tr ? tr->trackId : 0;
-                s_pendingLcdRaceSave.trackName = tr ? tr->name : "";
+                const Track track = timer.getSelectedTrack();
+                s_pendingLcdRaceSave.trackId = track.trackId;
+                s_pendingLcdRaceSave.trackName = track.name;
                 s_pendingLcdRaceSave.totalDistance = timer.getTotalDistance();
                 s_pendingLcdRaceSave.syncMode = 0;
                 s_pendingLcdRaceSaveFlag = true;
@@ -1007,7 +1114,7 @@ void loop() {
             if (c5Mode) {
                 // C5: deltas start from the selected seat's tuned frequency.
                 uint8_t selBand, selCh, selSys;
-                if (lcdLookupBandChannel(config.getC5Frequency(lcdSel), c5Mode, selSys, selBand, selCh)) {
+                if (g_lcdSeatBands.lookup(lcdSel, config.getC5Frequency(lcdSel), selSys, selBand, selCh)) {
                     bandIdx = selBand;
                     channelIdx = selCh;
                     sys = selSys;
@@ -1018,50 +1125,12 @@ void loop() {
                 }
             }
             
-            if (systemDelta != 0) {
-                // Change system, reset to first usable band and first usable channel
-                sys = (sys + LCD_NUM_SYSTEMS + systemDelta) % LCD_NUM_SYSTEMS;
-                if (c5Mode) {
-                    // C5: skip systems that have no usable band at all.
-                    uint8_t validSys = findSystemWithLCDBand(sys, systemDelta, c5Mode);
-                    if (validSys != 0xFF) sys = validSys;
-                }
-                g_currentSystem = sys;
-                uint8_t firstBand = firstLCDBand(sys, c5Mode);
-                bandIdx = (firstBand != 0xFF) ? firstBand : g_systemBands[sys].first;
-                channelIdx = 0;
-                uint8_t firstCh = firstLCDChannel(bandIdx, c5Mode);
-                if (firstCh < 8) channelIdx = firstCh;
-            }
-            
-            if (bandDelta != 0) {
-                uint8_t nextBand = nextLCDBand(sys, bandIdx, bandDelta, c5Mode);
-                if (nextBand == 0xFF) {
-                    // No usable band in this system: move to the next system.
-                    int8_t step = (bandDelta < 0) ? -1 : 1;
-                    uint8_t nextSys = findSystemWithLCDBand((uint8_t)((sys + LCD_NUM_SYSTEMS + step) % LCD_NUM_SYSTEMS), step, c5Mode);
-                    if (nextSys != 0xFF) {
-                        sys = nextSys;
-                        uint8_t firstBand = firstLCDBand(sys, c5Mode);
-                        nextBand = (firstBand != 0xFF) ? firstBand : g_systemBands[sys].first;
-                    } else {
-                        nextBand = bandIdx;
-                    }
-                }
-                bandIdx = nextBand;
-                // Reset to first usable channel when band changes
-                channelIdx = 0;
-                uint8_t firstCh = firstLCDChannel(bandIdx, c5Mode);
-                if (firstCh < 8) channelIdx = firstCh;
-            }
-            
-            if (channelDelta != 0) {
-                channelIdx = nextLCDChannel(bandIdx, channelIdx, channelDelta, c5Mode);
-            }
-            
+            LcdBands::step(systemDelta, bandDelta, channelDelta, c5Mode, sys, bandIdx, channelIdx);
+
             uint16_t newFreq = Config::getFrequencyForBandChannel(bandIdx, channelIdx);
             if (newFreq > 0) {
                 if (c5Mode) {
+                    g_lcdSeatBands.remember(lcdSel, newFreq, bandIdx, channelIdx);
                     config.setC5Profile(lcdSel, newFreq, config.getC5EnterRssi(lcdSel), config.getC5ExitRssi(lcdSel));
                 } else {
                     config.setBandIndex(bandIdx);
@@ -1124,7 +1193,7 @@ void loop() {
             uint8_t channelIdx;
             uint8_t sys;
             if (c5Mode) {
-                if (!lcdLookupBandChannel(currentFreq, c5Mode, sys, bandIdx, channelIdx)) {
+                if (!g_lcdSeatBands.lookup(lcdSel, currentFreq, sys, bandIdx, channelIdx)) {
                     lcdConfigBandChannel(c5Mode, sys, bandIdx, channelIdx);
                 }
             } else {
@@ -1153,12 +1222,6 @@ void loop() {
             DEBUG("[LCD] Web threshold sync: enter=%d exit=%d\n", curEnter, curExit);
         }
         
-        // Forward web-originated laps and clears to LCD
-        uint32_t webLap;
-        if (ws.consumePendingLap(webLap)) {
-            timer.addManualLap(webLap);  // Update LapTimer state
-            g_lcdUi->addLap(webLap);     // Update LCD display
-        }
         if (ws.consumePendingClear()) {
             g_lcdUi->clearLaps();
         }
@@ -1177,16 +1240,18 @@ void loop() {
     if (timer.isLapAvailable()) {
         uint32_t lapTime = timer.getLapTime();
         transportManager.broadcastLapEvent(lapTime);
+        // C5 laps reach the goggle OSD from the detector's own lap record.
+        if (config.getReceiverRadio() != 2) elrsBackpack.onSoloLap(timer.getRaceStartMs(), lapTime);
 
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
-        if (g_lcdUi) {
-            g_lcdUi->addLap(lapTime);
+        if (g_lcdUi && config.getReceiverRadio() != 2) {
+            g_lcdUi->addLap(lapTime);   // C5 laps come from g_lcdC5Laps
         }
 #endif
 
-        // Report the crossing to a linked RotorHazard plugin as an event (the
-        // C5's passes go straight from C5MultiPilot).
-        if (ws.rhLinked(millis()) && config.getReceiverRadio() != 2)
+        // Keep single-receiver passes available to RotorHazard after a reconnect.
+        // C5 passes come directly from C5MultiPilot.
+        if (config.getReceiverRadio() != 2)
             ws.queueRhPass(0, timer.getLastCrossingAbsoluteMs(), 0);
         
 #ifdef HAS_I2S_AUDIO
@@ -1203,9 +1268,6 @@ void loop() {
     audioAnnouncer.handleAudio();
 #endif
     
-    // Process queued webhooks (non-blocking)
-    webhookManager.process();
-
 #ifdef FPVGATE_ETH_W5500
     ethnet_update(currentTimeMs);
 #ifdef FPVGATE_USB_NET
@@ -1224,14 +1286,17 @@ void loop() {
     bool shouldAttemptInitialSdInit = !sdInitAttempted && currentTimeMs > 2000;
     bool shouldAttemptSdRetry =
         sdInitAttempted &&
-        !storage.isSDAvailable() &&
+        !storage.usesSD() &&
         sdInitAttempts < SD_INIT_MAX_ATTEMPTS &&
         (currentTimeMs - sdLastInitAttemptMs) >= SD_INIT_RETRY_INTERVAL_MS;
 
-    if (shouldAttemptInitialSdInit || shouldAttemptSdRetry) {
+    const bool manualSdRetry = ws.takeSdMountRetry();
+    const bool sdRetryBusy = timer.isRaceRunning() || c5RaceControl.status().running || c5Link.updating();
+    if (manualSdRetry && sdRetryBusy) ws.finishSdMountRetry(false, true);
+    if (!sdRetryBusy && (shouldAttemptInitialSdInit || shouldAttemptSdRetry || manualSdRetry)) {
         sdInitAttempted = true;
         sdLastInitAttemptMs = currentTimeMs;
-        sdInitAttempts++;
+        if (sdInitAttempts < SD_INIT_MAX_ATTEMPTS) ++sdInitAttempts;
 
         if (sdInitAttempts == 1) {
             DEBUG("\n=== Deferred SD card initialization ===\n");
@@ -1239,17 +1304,23 @@ void loop() {
             DEBUG("\n=== Deferred SD card re-initialization (attempt %u/%u) ===\n", sdInitAttempts, SD_INIT_MAX_ATTEMPTS);
         }
         
-        if (storage.initSDDeferred()) {
+        const bool previouslyMounted = storage.isSDAvailable();
+        const bool mounted = storage.initSDDeferred();
+        if (mounted) {
             DEBUG("SD card ready!\n");
-            onSdCardReady();
+            if (!previouslyMounted) onSdCardReady();
         } else {
             DEBUG("SD card not available - using LittleFS only\n");
             if (sdInitAttempts < SD_INIT_MAX_ATTEMPTS) {
                 DEBUG("Will retry SD card initialization in %u seconds\n", SD_INIT_RETRY_INTERVAL_MS / 1000);
             } else {
                 DEBUG("SD card init retries exhausted - staying on LittleFS\n");
+                if (!storage.usesSD()) startHistoryIndexTask();   // list the races kept on LittleFS
             }
         }
+        if (manualSdRetry) ws.finishSdMountRetry(mounted);
+    } else if (!sdRetryBusy && !ws.sdSetupActive() && storage.serviceSD(currentTimeMs)) {
+        onSdCardReady();
     }
 #if ENABLE_LCD_UI && defined(WAVESHARE_ESP32S3_LCD2)
     // Boot overlay runs *after* the SD block in the loop, so we only reach this once the SD init has run (or is blocking).

@@ -71,15 +71,22 @@ void RX5808::init() {
 }
 
 void RX5808::handleFrequencyChange(uint32_t currentTimeMs, uint16_t potentiallyNewFreq) {
+    if (!potentiallyNewFreq) potentiallyNewFreq = POWER_DOWN_FREQ_MHZ;
     if ((currentFrequency != potentiallyNewFreq) && ((currentTimeMs - lastSetFreqTimeMs) > RX5808_MIN_BUSTIME)) {
         lastSetFreqTimeMs = currentTimeMs;
+        tuneRetries = 0;
         setFrequency(potentiallyNewFreq);
     }
 
     if (recentSetFreqFlag && (currentTimeMs - lastSetFreqTimeMs) > RX5808_MIN_TUNETIME) {
         lastSetFreqTimeMs = currentTimeMs;
         DEBUG("RX5808 Tune done\n");
-        verifyFrequency();
+        // A module that missed the command would time laps on the old channel.
+        if (!verifyFrequency() && tuneRetries < RX5808_TUNE_RETRIES) {
+            ++tuneRetries;
+            setFrequency(currentFrequency);
+            return;
+        }
         recentSetFreqFlag = false;  // don't need to check again until next freq change
     }
 }

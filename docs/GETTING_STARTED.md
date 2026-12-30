@@ -1,155 +1,157 @@
-# Getting started with FPVGate alpha
+# Getting started with FPVGate v1.9.1
 
-These instructions are for `V1.9.0`, currently reporting
-`1.9.0-alpha-5`. Alpha firmware is for evaluation; physical eight-pilot
-qualification and storage-failure testing are still incomplete.
-For day-to-day operation see the [user guide](USER_GUIDE.md).
+From unboxing (or a bag of parts) to your first timed lap. For day-to-day use
+see the [user guide](USER_GUIDE.md); for every control see the
+[settings reference](SETTINGS_REFERENCE.md).
 
-## Choose hardware
+## 1. Choose hardware
 
-A ready-made FPVGate needs power and an appropriate SD voice pack. A DIY build
-needs an ESP32-S3 timer and either an RX5808 for one pilot or an ESP32-C5
-receiver for up to eight pilots. C5MK AIO uses its integrated C5 and fixes the
-receiver selection to C5.
+**Prebuilt (no wiring):** [FPVGate C5MK AIO](HARDWARE_GUIDE.md#fpvgate-c5mk-aio-gold-standard)
+(up to 8 pilots, receiver fixed to the built-in ESP32-C5),
+[FPVGate Novacore AIO](HARDWARE_GUIDE.md#fpvgate-novacore-aio) (single pilot). Website quick
+starts: [AIO](https://fpvgate.xyz/quickstart.html) ·
+[C5MK AIO](https://fpvgate.xyz/c5mk-quickstart.html).
 
-The six Alpha 5 packages are `ESP32S3` (8 MB DevKitC-1),
-`SeeedXIAOESP32S3`, `FPVGateAIO`, `FPVGateSolo`, `FPVGateC5MKAIO` and
-`WaveshareS3ETH`. Pick firmware by the exact board identity, not just
-"ESP32-S3". [Hardware and wiring](HARDWARE_GUIDE.md) lists retained custom
-targets separately.
+**DIY:** an ESP32-S3 timer plus either an SPI-modded RX5808 (one pilot) or an
+ESP32-C5 receiver running FPVGate C5MK 1.3.1 (up to eight pilots). Prebuilt FPVGate boards are `FPVGateC5MKAIO` and `FPVGateAIO` (Novacore AIO), alongside community DIY targets
+`SeeedXIAOESP32S3`, `ESP32S3` (DevKitC-1, 8 MB) and `WaveshareS3ETH`. Pick
+firmware by the **exact** board, not just "ESP32-S3". Community targets (Super
+Mini, LilyGO, LCD-2, XIAO S3 Plus) are listed separately in the
+[hardware guide](HARDWARE_GUIDE.md#shipping-boards-vs-community-targets).
 
-Disconnect power before assembly. Check the selected board's GPIO mapping,
-receiver supply, common ground and 3.3 V logic. A C5 uses UART TX-to-RX;
-an RX5808 uses three tuning lines plus RSSI. Follow the module-specific
-[SPI modification guide](https://sheaivey.github.io/rx5808-pro-diversity/docs/rx5808-spi-mod.html)
-when needed. Do not connect an unscaled flight battery to an ADC.
+Wire it using the [diagram for your board](HARDWARE_GUIDE.md#diy-wiring-diagrams),
+and print a case from [fpvgate.xyz/print-files.html](https://fpvgate.xyz/print-files.html).
+Disconnect power while wiring; use 3.3 V logic and a common ground; never
+connect an unscaled flight battery to an ADC pin.
 
-## Prepare the SD card
+## 2. Prepare the microSD card
 
-1. Format a suitable card as FAT32.
-2. Copy generated/downloaded `voice_*` folders to its root. A typical path is
-   `voice_default_en/arm_your_quad.mp3`.
+1. Use a **microSD card up to 32 GB** and format it **FAT32**. 64 GB and
+   larger SDXC cards often stall the ESP32's FatFs driver; avoid them.
+2. Easiest: once the gate is running, insert the card and use **Settings >
+   Firmware & backup > SD card setup**. Your browser downloads the voice packs
+   and the gate installs them ([details](SD_CARD_MIGRATION_GUIDE.md#prepare-a-card)).
+   The **SD Card Setup** tool on the [flasher page](https://fpvgate.xyz/flasher.html)
+   writes the same folders from a computer. Or download
+   `SD_Card.zip` from the [release](https://github.com/LouisHitchcock/FPVGate/releases/latest)
+   and copy the **contents** of its `SD_Card/` folder to the card root (for
+   example `voice_default_en/arm_your_quad.mp3`).
 3. Insert the card with the gate powered off.
-4. Keep existing race files backed up when replacing firmware.
 
-Old `sounds_*` folders are compatibility paths, not the new install layout.
-See [SD setup](SD_CARD_MIGRATION_GUIDE.md) and
-[voice packs](MULTI_VOICE_SETUP.md).
+Old `sounds_*` folders are a compatibility path, not the current layout. See
+[SD setup](SD_CARD_MIGRATION_GUIDE.md) and [voice packs](MULTI_VOICE_SETUP.md).
 
-## Flashing firmware
+## 3. Flash the firmware
 
-### Method 1: Web flasher
+### Web flasher (recommended)
 
-Open the [FPVGate flasher](https://fpvgate.xyz/flasher.html) in a browser with
-Web Serial support, normally desktop Chrome or Edge. Select the alpha/pre-release
-version explicitly and the exact board. Connect its USB data port, choose the
-COM/serial device and follow the flasher prompts. The flasher's listed versions
-depend on website publication; this branch alone does not publish a build.
+Open the [FPVGate web flasher](https://fpvgate.xyz/flasher.html) in desktop
+Chrome or Edge (Web Serial), choose your **exact board** and the latest
+**stable v1.9.1** release, connect the board's native USB data port and flash
+(2-3 minutes). Firmware is served from the automated Cloudflare R2 release
+store.
 
-A separate C5 must also run the correct
-[C5MK firmware](https://github.com/LouisHitchcock/FPVGateC5MK) for its own board.
-Use the C5 flasher or the gate's supported C5 update flow; an S3 image cannot
-be used on a C5.
+A separate ESP32-C5 needs its own firmware: use the
+[C5 flasher](https://fpvgate.xyz/c5.html#flasher), or update it later through
+the gate (**Configuration > Firmware & backup**). The C5MK AIO's C5 uses the
+`c5mkaio` image; a DIY XIAO C5 uses `xiaoc5`. An S3 image cannot run on a C5.
 
-### Method 2: Downloaded files
+### Downloaded files
 
-Download the matching board's bootloader, partition table, firmware,
-LittleFS image and shared `boot_app0.bin` from the same release.
-Follow its `<BOARD>-FLASH_INSTRUCTIONS.txt`. For the `ESP32S3` 8 MB package,
-this one-line command works in PowerShell and POSIX shells:
+Download your board's bootloader, partition table, firmware, LittleFS image
+and the shared `boot_app0.bin` from the same release and follow its
+`<BOARD>-FLASH_INSTRUCTIONS.txt`. For an 8 MB board (here `ESP32S3`):
 
 ```sh
 esptool.py --chip esp32s3 --port COM3 --baud 460800 write_flash -z 0x0 ESP32S3-bootloader.bin 0x8000 ESP32S3-partitions.bin 0xe000 boot_app0.bin 0x10000 ESP32S3-firmware.bin 0x410000 ESP32S3-littlefs.bin
 ```
 
-Replace `COM3` with the actual port. The command uses the esptool v4 command
-spelling; use the equivalent commands for your installed esptool version.
+Filesystem offsets: 8 MB boards `0x410000`; 16 MB boards (S3-ETH, XIAO S3
+Plus) `0x610000`; Super Mini `0x290000`. `boot_app0.bin` at `0xe000` makes the
+board boot the freshly flashed app instead of an older OTA slot.
 
-`boot_app0.bin` selects app0 after a wired flash; omitting it can leave a
-previously OTA-updated device booting its old app1. The S3-ETH filesystem is
-at `0x610000`, not `0x410000`. A Super Mini custom build uses `0x290000`.
-Never mix these layouts.
-
-### Method 3: Build from source
+### Build from source
 
 ```sh
-git clone --branch V1.9.0 https://github.com/LouisHitchcock/FPVGate.git
+git clone --branch v1.9.1 https://github.com/LouisHitchcock/FPVGate.git
 cd FPVGate
 python -m pip install platformio
-pio run -e SeeedXIAOESP32S3
-pio run -e SeeedXIAOESP32S3 -t buildfs
 pio run -e SeeedXIAOESP32S3 -t upload
 pio run -e SeeedXIAOESP32S3 -t uploadfs
 ```
 
 Use your board's environment from [Development](DEVELOPMENT.md#build-targets).
-On Windows run builds in PowerShell. Uploading a filesystem replaces that
-partition: export saved races and traces first. Config lives in EEPROM; it
-is not a `config.json` inside the web image.
+On Windows run builds in PowerShell. A filesystem upload replaces the web app
+partition (configuration lives in EEPROM and survives). Export saved races
+first if they are stored on LittleFS.
 
-### Upgrades and recovery
+### Upgrading
 
-From 1.7.x, use a full wired flash for the changed partition layout.
-For later compatible layouts, use Settings' OTA flow with a matching board
-image and update both app and filesystem when the release requires it.
-OTA cannot change the partition table. Back up before any full erase.
+From 1.7.x, do one full wired flash (the partition table changed in 1.8).
+From 1.8 or later, use **Configuration > Firmware & backup > Install Update**,
+which installs the matching firmware **and** filesystem. **Download Config**
+first.
 
-After flashing, power-cycle if normal USB operation does not return.
-If the firmware will not boot, hold BOOT while connecting/resetting as
-appropriate to the board, then retry flashing. A reset button alone does not
-always clear a persistent bootloader state.
+## 4. Connect
 
-## Initial configuration
+| Method | How |
+| --- | --- |
+| Wi-Fi hotspot | Join `FPVGate_XXXX`, password `fpvgate1`, open `http://192.168.4.1` |
+| USB-C (Windows/Linux, shipping boards) | Plug into the S3's native USB port, open `http://192.168.7.1` |
+| Ethernet (S3-ETH) | DHCP address from your router; with a direct laptop cable `http://192.168.8.1` after 45 s (laptop `192.168.8.2` / `255.255.255.0`) |
+| Your Wi-Fi | **Configuration > Connections > Wi-Fi network**, then `http://fpvgate.local` |
 
-1. Power the gate, join `FPVGate_XXXX` using `fpvgate1`, and open
-   `http://192.168.4.1`. `http://fpvgate.local` also works where mDNS is supported.
-   Stay on the network if the phone warns that it has no Internet.
-2. On a shipping USB-network build, Windows/Linux can instead open
-   `http://192.168.7.1` over native USB-C. A COM port is for flashing/debugging,
-   not for connecting the current web app. macOS users should use Wi-Fi.
-3. S3-ETH users can connect Ethernet and find the DHCP address in the router
-   or the System page. See [Ethernet setup](WAVESHARE_S3_ETH.md).
-4. Open Settings/Configuration. For RX5808 set the band/channel to the actual
-   transmitter frequency. For a C5 select **ESP32-C5 Multi-Pilot** unless the
-   C5MK AIO has already fixed that setting.
-5. Set pilot identity, minimum lap time, desired lap/heat limits and announcer.
-   In C5 mode configure pilot slots in Calibration and tick Race for entrants.
-6. Enable browser audio with a tap/click and test it. Voice packs play through
-   the browser device; stock alpha builds do not provide an I2S speaker.
-7. Wait for settings to save. Run Diagnostics' self-test and inspect failures;
-   unsupported capabilities can legitimately report Skip.
+Details for every method: [Networking](NETWORKING.md).
 
-## Calibration and first race
+## 5. First configuration
 
-For RX5808, record a quiet baseline and several real passes in Calibration;
-calculate thresholds, review them and save. Enter should be above background
-but below a real peak, with Exit lower. Minimum lap time must be shorter than
-your fastest real lap and long enough to reject duplicate detections.
+Open **Configuration** from the top bar:
 
-For C5, start with gain 30 and follow
-[per-pilot calibration](C5_MULTI_PILOT.md#setting-enter-and-exit). Do not retune,
-change gain or edit thresholds during a race. Wait for the saved confirmation.
+1. **Receiver & battery > Receiver Module**: RX5808, Novacore or ESP32-C5
+   Multi-Pilot (fixed on the C5MK AIO). Save.
+2. **Pilot & channel**: your band/channel and name (single pilot), or the
+   8-pilot board (C5): preset, names, phonetics, colours, Race ticks.
+3. **Race & timing**: Number of Laps, Maximum Heat Time, **Minimum Lap Time**
+   (start around 70 % of your fastest lap), Race Countdown, and
+   and enable **Practice Mode** or **Event Mode** under **User Interface > Race workflow**.
+4. **Audio & announcer**: Announcer Type, **Prefix Before Time** (None /
+   Pilot Name / Channel / Pilot Number), **Time Detail**, then **Test
+   Callout**. Turn on **Voice playback** in each browser that should speak.
+5. **Save Configuration**, then **Diagnostics > Run System Self-Test**. Skips
+   for hardware your board doesn't have are normal. With a C5, also **Run C5
+   Checks**.
 
-Start a short test race. The first pass is **Gate 1**; real laps run between
-subsequent passes. Check each pilot and save/reopen the result. In C5 mode the
-gate stops/saves at its limits even without a browser. Unreleased alpha source
-adds [gate-side Event progression](GATE_EVENT_PROGRESSION.md); published Alpha 5
-still needs a page for Event results/next heat. Speech always needs a page.
-Conventional receiver
-completion and automatic history saving retain their browser dependency.
+## 6. Calibrate
+
+Fly or carry the quad at race power through the gate:
+
+- **RX5808 / Novacore:** Calibration tab > **Wizard** (5 s empty-gate
+  measurement, then 3+ passes), review, **Apply All**, **Save Thresholds**.
+- **ESP32-C5:** Calibration tab > **Auto-calibrate** (5 s empty gate, then
+  3+ passes per pilot) > **Calculate thresholds** > review the preview >
+  **Apply suggestions**.
+
+Full guide with the Enter/Exit diagram: [Calibration](CALIBRATION_GUIDE.md).
+
+## 7. First race
+
+Press **Start** on the Race tab. The first pass is **Gate 1** (not a lap);
+laps then run pass to pass. On a C5 the gate stops and saves at the limits
+even with no browser open; you can fix thresholds or delete a false lap
+mid-race. Open **Race History** afterwards to review it, and **Marshal** to
+check the RSSI trace.
 
 ## Troubleshooting
 
 | Problem | Check |
 | --- | --- |
-| Flasher cannot see board | Data cable, correct USB connector, another app holding the port, BOOT recovery |
+| Flasher cannot see the board | Data cable, native USB port, another app holding the port, BOOT recovery |
 | Old version after flashing | Matching files and `boot_app0.bin` at `0xe000` |
-| Web page missing after app update | Matching LittleFS image and the installed partition layout |
-| Only a COM port over USB | Custom target without USB networking, USB-to-UART connector, or bootloader mode |
-| C5 offline | Its board firmware, crossed TX/RX, common ground and independent power budget |
-| No voice | Audio permission, selected voice directory, browser/phone volume |
-| C5 save failure | Keep power on, fix storage and retry Stop; do not Clear or reboot an unsaved race |
+| Web page missing after an update | App and filesystem must match: reinstall both |
+| Only a COM port over USB | Community target without USB networking, UART-bridge port, or bootloader mode (replug) |
+| C5 offline | C5 image matches the board (`c5mkaio` / `xiaoc5` / `c5zero`), TX/RX crossed, 5 V and ground |
+| No voice | **Voice playback** on, browser/phone volume, `voice_*` folders on a ≤ 32 GB FAT32 card |
+| C5 race could not be saved | Keep power on, **Retry Save**, or **Discard & Reset** |
 
-Next: [User guide](USER_GUIDE.md), [multi-pilot guide](C5_MULTI_PILOT.md),
-[RotorHazard](ROTORHAZARD_INTEGRATION.md) and [feature reference](FEATURES.md).
-
+More: [Troubleshooting](TROUBLESHOOTING.md) · [User guide](USER_GUIDE.md) ·
+[Multi-pilot guide](C5_MULTI_PILOT.md) · [RotorHazard](ROTORHAZARD_INTEGRATION.md).

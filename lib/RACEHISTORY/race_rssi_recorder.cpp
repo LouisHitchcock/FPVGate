@@ -23,10 +23,11 @@ RaceRssiRecorder::RaceRssiRecorder()
 void RaceRssiRecorder::init(Storage* storageBackend) {
     storage = storageBackend;
     if (!captureMutex) captureMutex = xSemaphoreCreateMutex();
+    if (!syncDone) syncDone = xSemaphoreCreateBinary();
     if (writerTask) {
         return;
     }
-    writeQueue = xQueueCreate(RACE_RSSI_BUFFER_COUNT, sizeof(WriteJob));
+    writeQueue = xQueueCreate(RACE_RSSI_BUFFER_COUNT + 2, sizeof(WriteJob));
     freeBuffers = xQueueCreate(RACE_RSSI_BUFFER_COUNT, sizeof(uint8_t));
     if (!writeQueue || !freeBuffers) {
         DEBUG("[RssiRec] Queue allocation failed - capture disabled\n");
@@ -50,18 +51,42 @@ void RaceRssiRecorder::writerTaskEntry(void* arg) {
 // Owns every SD append for the capture. The sampling path only ever posts a
 // buffer index here, so a slow card cannot stall lap detection.
 void RaceRssiRecorder::runWriter() {
+    File activeFile;
+    uint8_t writesSinceFlush = 0;
     for (;;) {
         WriteJob job;
         if (xQueueReceive(writeQueue, &job, portMAX_DELAY) != pdTRUE) {
             continue;
         }
-        if (storage && job.length > 0) {
-            if (!storage->appendBinaryFile(RACE_RSSI_ACTIVE_PATH, buffers[job.index], job.length)) {
-                writeFailed = true;
-                DEBUG("[RssiRec] SD append failed\n");
+        if (job.cmd == WriteCmd::Data) {
+            if (storage && job.length > 0) {
+                if (!activeFile && !storage->streamAppendOpen(activeFile, RACE_RSSI_ACTIVE_PATH)) {
+                    writeFailed = true;
+                    DEBUG("[RssiRec] SD open active failed\n");
+                } else {
+                    const bool flushNow = (++writesSinceFlush >= 4);
+                    if (flushNow) writesSinceFlush = 0;
+                    if (!storage->streamAppendWrite(activeFile, buffers[job.index], job.length, flushNow)) {
+                        writeFailed = true;
+                        DEBUG("[RssiRec] SD stream append failed\n");
+                        storage->streamAppendClose(activeFile);
+                    }
+                }
             }
+            xQueueSend(freeBuffers, &job.index, 0);
+        } else if (job.cmd == WriteCmd::Flush) {
+            if (storage && activeFile) {
+                storage->streamAppendFlush(activeFile);
+                writesSinceFlush = 0;
+            }
+            if (syncDone) xSemaphoreGive(syncDone);
+        } else if (job.cmd == WriteCmd::Close) {
+            if (storage && activeFile) {
+                storage->streamAppendClose(activeFile);
+                writesSinceFlush = 0;
+            }
+            if (syncDone) xSemaphoreGive(syncDone);
         }
-        xQueueSend(freeBuffers, &job.index, 0);
     }
 }
 
@@ -82,7 +107,7 @@ bool RaceRssiRecorder::postActiveBuffer() {
     if (activeBuffer < 0 || !writeQueue) {
         return false;
     }
-    WriteJob job = {(uint8_t)activeBuffer, stagingCount};
+    WriteJob job = {(uint8_t)activeBuffer, stagingCount, WriteCmd::Data};
     activeBuffer = -1;
     stagingCount = 0;
     if (xQueueSend(writeQueue, &job, 0) != pdTRUE) {
@@ -250,7 +275,15 @@ void RaceRssiRecorder::beginRace(uint8_t channelCount, uint32_t startMs) {
     // Drain the previous race's writes BEFORE deleting its files, otherwise a
     // queued append would recreate the active sidecar after discardPending.
     recording = false;
+    endTimedOut = false;
     releaseActiveBuffer();
+    if (writeQueue && syncDone) {
+        xSemaphoreTake(syncDone, 0);
+        WriteJob closeJob = {0, 0, WriteCmd::Close};
+        if (xQueueSend(writeQueue, &closeJob, pdMS_TO_TICKS(200)) == pdTRUE) {
+            xSemaphoreTake(syncDone, pdMS_TO_TICKS(2000));
+        }
+    }
     if (!waitForWriterIdle(pdMS_TO_TICKS(2000))) return;
     discardPending();
     channels = channelCount == 8 ? 8 : 1;
@@ -349,10 +382,18 @@ void RaceRssiRecorder::endRace() {
     } else {
         releaseActiveBuffer();
     }
-    // Off the sampling path, so waiting here is safe and keeps the sidecar
-    // complete before the header is finalized.
-    if (!waitForWriterIdle(pdMS_TO_TICKS(5000))) {
+    bool closedOk = true;
+    if (writeQueue && syncDone) {
+        xSemaphoreTake(syncDone, 0);
+        WriteJob closeJob = {0, 0, WriteCmd::Close};
+        if (xQueueSend(writeQueue, &closeJob, pdMS_TO_TICKS(500)) != pdTRUE ||
+            xSemaphoreTake(syncDone, pdMS_TO_TICKS(5000)) != pdTRUE) {
+            closedOk = false;
+        }
+    }
+    if (!closedOk || !waitForWriterIdle(pdMS_TO_TICKS(5000))) {
         DEBUG("[RssiRec] Writer did not drain in time\n");
+        endTimedOut = true;
         truncated = true;
         pendingReady = false;
         return;
@@ -426,37 +467,16 @@ bool RaceRssiRecorder::readMetaFromFile(Storage* storage, const String& path, Ra
     return true;
 }
 
-bool RaceRssiRecorder::loadSamples(Storage* storage, const String& basename, RaceRssiMeta& meta, std::vector<uint8_t>& samples) {
-    samples.clear();
-    meta = RaceRssiMeta();
-    if (!storage || basename.length() == 0) {
-        return false;
+bool RaceRssiRecorder::flushActive(TickType_t timeout) {
+    if (!captureMutex || !storage || !writeQueue || !syncDone) return false;
+    if (xSemaphoreTake(captureMutex, timeout) != pdTRUE) return false;
+    struct Unlock { SemaphoreHandle_t m; ~Unlock() { xSemaphoreGive(m); } } unlock{captureMutex};
+    if (recording && stagingCount > 0) {
+        postActiveBuffer();
+        acquireBuffer(0);
     }
-    String path = basename.startsWith("/") ? basename : (String("/races/") + basename);
-    if (!readMetaFromFile(storage, path, meta) || meta.version != 1) return false;
-    std::vector<uint8_t> data;
-    if (!storage->readBinaryFile(path, data) || data.size() < RACE_RSSI_HEADER_SIZE) {
-        return false;
-    }
-    if (data[0] != 'F' || data[1] != 'G' || data[2] != 'R' || data[3] != 'H') {
-        return false;
-    }
-    if (data[4] != 1) return false; // v2 is streamed as binary, never expanded in device RAM
-    meta.intervalMs = (uint16_t)data[5] | ((uint16_t)data[6] << 8);
-    meta.sampleCount = (uint32_t)data[7] | ((uint32_t)data[8] << 8) | ((uint32_t)data[9] << 16) | ((uint32_t)data[10] << 24);
-    meta.truncated = data[11] != 0;
-    meta.file = basename;
-    size_t avail = data.size() - RACE_RSSI_HEADER_SIZE;
-    uint32_t count = meta.sampleCount;
-    if (count > avail) {
-        count = (uint32_t)avail;
-    }
-    // Reuse the buffer we already read rather than allocating a second one of
-    // the same size. At the 45000-sample cap the copy would double peak heap.
-    data.resize(RACE_RSSI_HEADER_SIZE + count);
-    data.erase(data.begin(), data.begin() + RACE_RSSI_HEADER_SIZE);
-    samples.swap(data);
-    meta.sampleCount = count;
-    meta.hasHistory = count > 0;
-    return meta.hasHistory;
+    xSemaphoreTake(syncDone, 0);
+    WriteJob flushJob = {0, 0, WriteCmd::Flush};
+    if (xQueueSend(writeQueue, &flushJob, pdMS_TO_TICKS(200)) != pdTRUE) return false;
+    return xSemaphoreTake(syncDone, timeout) == pdTRUE;
 }

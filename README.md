@@ -30,7 +30,7 @@ across mixed video systems including **Analog 5.8 GHz, DJI O3 / O4 / O4 Pro,
 Walksnail Avatar, and HDZero**. Open the timer in any phone or laptop browser
 and fly; no Raspberry Pi or app install required.
 
-**FPVGate v1.9.1** (available in pre-releases) with **FPVGate C5MK 1.3.1** adds Practice Mode,
+**FPVGate v1.9.1 (stable)** with **FPVGate C5MK 1.3.1** adds Practice Mode,
 live mid-race calibration and lap editing, a reworked announcer, Ethernet
 Static IP and SD stop-save resilience. See [What's new](#whats-new-in-191), the
 [release notes and downloads](https://github.com/LouisHitchcock/FPVGate/releases/latest)
@@ -42,13 +42,13 @@ and the [documentation index](docs/README.md).
 |---|---|
 | Buy a ready-made gate | **[Shop FPVGate C5MK AIO (£39.99, 8-pilot)](https://fpvgate.xyz/shop)** · [DinDrones (US)](https://dindrones.com/products/fpvgate-c5mk-aio-8-pilot-lap-timer) · [Prebuilt specs](docs/HARDWARE_GUIDE.md#prebuilt-gates) |
 | Compare FPV lap timers | **[8-Pilot FPV Lap Timer Comparison](https://fpvgate.xyz/compare)** (vs FPVPaceMate, SlapRF, FPVSIM Multi, RotorHazard & LapRF) |
-| Build my own | [DIY wiring diagrams](docs/HARDWARE_GUIDE.md#diy-wiring-diagrams) · [3D print files](https://fpvgate.xyz/print-files) ([part list](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/3D_PRINTS.md)) |
-| Flash and connect | [Getting started](docs/GETTING_STARTED.md) · [Web flasher](https://fpvgate.xyz/flasher) · [Networking (Wi-Fi, USB, Ethernet)](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/NETWORKING.md) |
-| Find a setting | [Settings reference: every control, default and range](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/SETTINGS_REFERENCE.md) |
-| Get reliable laps | [Calibration guide](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/CALIBRATION_GUIDE.md) · [ESP32-C5 multi-pilot](docs/C5_MULTI_PILOT.md) |
+| Build my own | [DIY wiring diagrams](docs/HARDWARE_GUIDE.md#diy-wiring-diagrams) · [3D print files](https://fpvgate.xyz/print-files) ([part list](docs/3D_PRINTS.md)) |
+| Flash and connect | [Getting started](docs/GETTING_STARTED.md) · [Web flasher](https://fpvgate.xyz/flasher) · [Networking (Wi-Fi, USB, Ethernet)](docs/NETWORKING.md) |
+| Find a setting | [Settings reference: every control, default and range](docs/SETTINGS_REFERENCE.md) |
+| Get reliable laps | [Calibration guide](docs/CALIBRATION_GUIDE.md) · [ESP32-C5 multi-pilot](docs/C5_MULTI_PILOT.md) |
 | Run a club event | [Event Director & Node Editor](docs/EVENT_DIRECTOR_UI.md) · [Gate-managed progression](docs/GATE_EVENT_PROGRESSION.md) |
-| Connect other timing software | [RotorHazard](docs/ROTORHAZARD_INTEGRATION.md) · [API v1 / SlapRF / Lapstream](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/FPVGATE_API_V1.md) · [Race results API](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/RACE_RESULTS_API.md) · [ELRS race control](docs/ELRS_RACE_CONTROL.md) |
-| Fix a problem | [Troubleshooting](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/TROUBLESHOOTING.md) |
+| Connect other timing software | [RotorHazard](docs/ROTORHAZARD_INTEGRATION.md) · [API v1 / SlapRF / Lapstream](docs/FPVGATE_API_V1.md) · [Race results API](docs/RACE_RESULTS_API.md) · [ELRS race control](docs/ELRS_RACE_CONTROL.md) |
+| Fix a problem | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 
 ## Why FPVGate
 
@@ -137,7 +137,7 @@ To build your own:
 
 Wiring diagrams: [XIAO ESP32S3](docs/wiring/Seeed-XIAO-ESP32S3.md) ·
 [ESP32-S3-DevKitC-1](docs/wiring/ESP32-S3-DevKitC-1.md) ·
-[Waveshare ESP32-S3-ETH](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/wiring/Waveshare-ESP32-S3-ETH.md) ·
+[Waveshare ESP32-S3-ETH](docs/wiring/Waveshare-ESP32-S3-ETH.md) ·
 [ESP32-C5 receiver](docs/C5_MULTI_PILOT.md#wiring).
 Free enclosures: **[3D print files](https://fpvgate.xyz/print-files)**.
 The [hardware guide](docs/HARDWARE_GUIDE.md) covers components, every board and
@@ -203,7 +203,7 @@ The [development guide](docs/DEVELOPMENT.md) lists every board target.
    Module** to ESP32-C5 Multi-Pilot (fixed on the C5MK AIO) and add your
    pilots under **Pilot & channel**.
 4. Set each pilot's channel and calibrate the thresholds in **Calibration**
-   ([calibration guide](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/CALIBRATION_GUIDE.md)).
+   ([calibration guide](docs/CALIBRATION_GUIDE.md)).
 5. Start racing, or switch on **Practice Mode** for instant, unlimited laps.
 
 The [getting started guide](docs/GETTING_STARTED.md),
@@ -353,23 +353,23 @@ networking, over-the-air updates, Timing API v1, and RotorHazard integration.
 |---|---|
 | [Getting started](docs/GETTING_STARTED.md) | Choosing hardware, SD card, flashing and first race |
 | [Hardware guide](docs/HARDWARE_GUIDE.md) | Prebuilt quick-cards, shipping vs community boards, wiring diagrams |
-| [3D print files](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/3D_PRINTS.md) | Enclosures per board, print settings ([fpvgate.xyz/print-files](https://fpvgate.xyz/print-files)) |
-| [Networking](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/NETWORKING.md) | Wi-Fi AP/station, USB `192.168.7.1`, Ethernet DHCP / Static IP / `192.168.8.1` |
-| [Settings reference](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/SETTINGS_REFERENCE.md) | Every Configuration page, control, default and range |
-| [Calibration guide](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/CALIBRATION_GUIDE.md) | Enter/Exit, peak timing, wizard, C5 auto-calibrate, Visual Marshal |
+| [3D print files](docs/3D_PRINTS.md) | Enclosures per board, print settings ([fpvgate.xyz/print-files](https://fpvgate.xyz/print-files)) |
+| [Networking](docs/NETWORKING.md) | Wi-Fi AP/station, USB `192.168.7.1`, Ethernet DHCP / Static IP / `192.168.8.1` |
+| [Settings reference](docs/SETTINGS_REFERENCE.md) | Every Configuration page, control, default and range |
+| [Calibration guide](docs/CALIBRATION_GUIDE.md) | Enter/Exit, peak timing, wizard, C5 auto-calibrate, Visual Marshal |
 | [User guide](docs/USER_GUIDE.md) | Racing, history, analysis, LEDs, overlays and updates |
 | [Multi-pilot with an ESP32-C5](docs/C5_MULTI_PILOT.md) | C5MK 1.3.1 wiring (c5mkaio vs xiaoc5), setup and racing for up to eight pilots |
 | [Event Director](docs/EVENT_DIRECTOR_UI.md) | Club events, Node Editor, gate-managed heats |
 | [RotorHazard integration](docs/ROTORHAZARD_INTEGRATION.md) | Connecting FPVGate to RotorHazard |
-| [Timing API v1](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/FPVGATE_API_V1.md) | WebSocket/SSE API for SlapRF, Lapstream and custom clients |
-| [Troubleshooting](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/TROUBLESHOOTING.md) | SD cards, networking, C5 link, OTA recovery, calibration |
+| [Timing API v1](docs/FPVGATE_API_V1.md) | WebSocket/SSE API for SlapRF, Lapstream and custom clients |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | SD cards, networking, C5 link, OTA recovery, calibration |
 | [Features](docs/FEATURES.md) | In-depth feature documentation |
 | [Development](docs/DEVELOPMENT.md) · [Release process](docs/RELEASE_PROCESS.md) | Building from source, contributing and publishing |
 | [Changelog](CHANGELOG.md) | Every release |
 
 C5 race completion, history saving and Event progression run on the gate, even
 with no browser open. Spoken announcements need an open browser page.
-Engineering and test reports live in [docs/engineering](https://github.com/LouisHitchcock/FPVGate/tree/v1.9.1/docs/engineering/).
+Engineering and test reports live in [docs/engineering](docs/engineering/).
 
 ## What's new in 1.9.1
 
@@ -402,9 +402,9 @@ The [changelog](CHANGELOG.md) covers every release.
 
 ## Contribute
 
-External pull requests are welcome. Help improve the embedded web UI, add tests, clarify the guides or test a firmware change on your board. Start with the [contribution guide](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/CONTRIBUTING.md), [development setup](docs/DEVELOPMENT.md) and [architecture](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/docs/ARCHITECTURE.md).
+External pull requests are welcome. Help improve the embedded web UI, add tests, clarify the guides or test a firmware change on your board. Start with the [contribution guide](CONTRIBUTING.md), [development setup](docs/DEVELOPMENT.md) and [architecture](docs/ARCHITECTURE.md).
 
-Browse [good first issues](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), [help wanted](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and the [development roadmap](https://github.com/LouisHitchcock/FPVGate/blob/v1.9.1/ROADMAP.md). Use [Discord](https://discord.gg/XwammuWCCj) for informal help or tester coordination. The [C5MK firmware repository](https://github.com/LouisHitchcock/FPVGateC5MK) handles receiver development.
+Browse [good first issues](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), [help wanted](https://github.com/LouisHitchcock/FPVGate/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and the [development roadmap](ROADMAP.md). Use [Discord](https://discord.gg/XwammuWCCj) for informal help or tester coordination. The [C5MK firmware repository](https://github.com/LouisHitchcock/FPVGateC5MK) handles receiver development.
 
 ## Community
 

@@ -1,7 +1,7 @@
 /* Race-day presentation over the existing history, editor and playback APIs. */
 const HistoryUI = (() => {
   const A=HistoryAnalysis, $=id=>document.getElementById(id);
-  const messages={refresh:'Refresh',lapCount:'Laps',race:'Race {n}',session:'Session {n}',downloadDay:'Download day',races:'{n} races',pilots:'{n} pilots',laps:'{n} laps',fastest:'Fastest lap',winner:'Winner',pilot:'Pilot',noLaps:'No completed laps',bestThree:'Best 3 consecutive',median:'Median lap',results:'Results',lapTable:'Laps',flow:'Race flow',consistency:'Consistency',lapTimes:'Lap times',againstBest:'Against own best',gap:'Gap',best:'Best',average:'Average',spread:'Spread',time:'Time',previous:'vs previous best',first:'first race',newBest:'new best',gate:'Gate 1',lap:'Lap',lapNumber:'lap {lap}',racesOne:'{n} race',pilotsOne:'{n} pilot',lapsOne:'{n} lap',review:'{n} laps to review',reviewOne:'{n} lap to review',lapsIn:'{laps} in {time}',threeNeeded:'needs 3 laps',allPilots:'all pilots',bestLapNumber:'{pilot}, lap {lap}',threeRange:'{pilot}, laps {from}–{to}',threeRangeSolo:'laps {from}–{to}',wonBy:'{pilot} won by {gap} from {second}.',wonByLaps:'{pilot} won by {laps}; {second} was second.',tied:'{pilot} and {second} finished level on laps and time.',gateFirstLed:'{pilot} reached Gate 1 first ({time}) and led from the start.',gateFirst:'{pilot} reached Gate 1 first ({time}).',steady:'Most consistent: {pilot}, laps within ±{sd} of a {average} average.',soloHalves:'Second half averaged {second} against {first} in the first half.',personalBest:'Personal bests: {list}.',personalBestOne:'Personal best: {list}.',checkLaps:'{n} laps worth checking for a missed pass: {list}.',checkLapsOne:'{n} lap worth checking for a missed pass: {list}.',checkItem:'{pilot} lap {lap} ({time}, {ratio}× their median)',moreChecks:'{n} more',openMarshal:'Open in Marshal',play:'Play race',stop:'Stop',marshal:'Marshal',edit:'Edit',download:'Download',delete:'Delete',close:'Close',notes:'Notes',resultsLegend:'Spread is the standard deviation of a pilot’s laps: smaller is more consistent. Gate 1 time is included in Time.',previousNote:'Earlier bests match pilot name/callsign and recorded track.',fastestLegend:'Outlined: fastest lap of the race. Bold: each pilot’s best. Dashed amber: review this lap.',shadeLegend:'In comparison view, darker cells are slower relative to that pilot’s own best.',flowTitle:'Gap to the leader',flowNote:'Time behind the fastest recorded elapsed time at the same lap number. Gate 1 is included. Each lap compares only pilots who reached it; this is not live race position.',flowTable:'Show gap values',consistencyTitle:'Every lap, per pilot',consistencyNote:'Each dot is a completed lap. The larger outlined dot marks a best lap; the vertical tick marks the median. Dashed amber circles mark laps for review. Spread is sample standard deviation, not a guaranteed range.',consistencyTable:'Show lap statistics',empty:'No lap data available.',needsData:'Not enough lap data.'};
+  const messages={refresh:'Refresh',lapCount:'Laps',race:'Race {n}',session:'Session {n}',downloadDay:'Download day',races:'{n} races',pilots:'{n} pilots',laps:'{n} laps',fastest:'Fastest lap',winner:'Winner',pilot:'Pilot',noLaps:'No completed laps',bestThree:'Best 3 consecutive',median:'Median lap',results:'Results',lapTable:'Laps',flow:'Race flow',consistency:'Consistency',lapTimes:'Lap times',againstBest:'Against own best',gap:'Gap',best:'Best',average:'Average',spread:'Spread',time:'Time',previous:'vs previous best',leader:'Leader',first:'first race',newBest:'new best',gate:'Gate 1',lap:'Lap',lapNumber:'lap {lap}',racesOne:'{n} race',pilotsOne:'{n} pilot',lapsOne:'{n} lap',review:'{n} laps to review',reviewOne:'{n} lap to review',lapsIn:'{laps} in {time}',threeNeeded:'needs 3 laps',allPilots:'all pilots',bestLapNumber:'{pilot}, lap {lap}',threeRange:'{pilot}, laps {from}–{to}',threeRangeSolo:'laps {from}–{to}',wonBy:'{pilot} won by {gap} from {second}.',wonByLaps:'{pilot} won by {laps}; {second} was second.',tied:'{pilot} and {second} finished level on laps and time.',gateFirstLed:'{pilot} reached Gate 1 first ({time}) and led from the start.',gateFirst:'{pilot} reached Gate 1 first ({time}).',steady:'Most consistent: {pilot}, laps within ±{sd} of a {average} average.',soloHalves:'Second half averaged {second} against {first} in the first half.',personalBest:'Personal bests: {list}.',personalBestOne:'Personal best: {list}.',checkLaps:'{n} laps worth checking for a missed pass: {list}.',checkLapsOne:'{n} lap worth checking for a missed pass: {list}.',checkItem:'{pilot} lap {lap} ({time}, {ratio}× their median)',moreChecks:'{n} more',openMarshal:'Open in Marshal',play:'Play race',stop:'Stop',marshal:'Marshal',edit:'Edit',download:'Download',delete:'Delete',close:'Close',notes:'Notes',resultsLegend:'Spread is the standard deviation of a pilot’s laps: smaller is more consistent. Gate 1 time is included in Time.',previousNote:'Earlier bests match pilot name/callsign and recorded track.',fastestLegend:'Teal: fastest lap of the race. Bold: each pilot’s best. Amber: review this lap.',shadeLegend:'In comparison view, darker cells are slower relative to that pilot’s own best.',flowTitle:'Gap to the leader',flowNote:'Time behind the fastest recorded elapsed time at the same lap number. Gate 1 is included. Each lap compares only pilots who reached it; this is not live race position.',flowTable:'Show gap values',consistencyTitle:'Every lap, per pilot',consistencyNote:'Each dot is a completed lap. The white dot marks a pilot’s best and the tick their median. Amber rings mark laps for review. Spread is sample standard deviation, not a guaranteed range.',consistencyTable:'Show lap statistics',empty:'No lap data available.',needsData:'Not enough lap data.'};
   function t(key,values={}){
     // Singular forms are optional per language; languages without them use the general string.
     if(values.n===1&&!key.endsWith('One')){const one=t(key+'One',values);if(one!==key+'One')return one;}
@@ -16,6 +16,7 @@ const HistoryUI = (() => {
   const date=timestamp=>new Date(timestamp*1000);
   const dayName=timestamp=>date(timestamp).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   const clock=timestamp=>date(timestamp).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+  const pct=value=>Math.max(0,Math.min(100,value)).toFixed(2)+'%';
   const swatch=pilot=>`<span class="rh-swatch" style="background:${pilot.color}" aria-hidden="true"></span>`;
   let page,list,details,detailHost,tabs,panel,legacy,meta=new Map(),selected='results',lapView='time',lastTrigger=null;
   function button(label,action,attributes='') {return `<button type="button" data-rh-action="${action}" ${attributes}>${esc(label)}</button>`;}
@@ -71,7 +72,9 @@ const HistoryUI = (() => {
   function playing() {const stop=$('stopPlaybackBtn');return !!stop&&!!stop.style.display&&stop.style.display!=='none';}
   function actions() {
     const play=playing();
-    return button(t(play?'stop':'play'),'play',`aria-pressed="${play}"`)+button(t('marshal'),'marshal')+button(t('edit'),'edit')+button(t('download'),'download');
+    const hasTrace=!!(currentDetailRace?.hasRssiHistory || currentDetailRace?.rssiHistory?.sampleCount);
+    const editor=hasTrace?'marshal':'edit';
+    return button(t(play?'stop':'play'),'play',`aria-pressed="${play}"`)+button(t(editor),editor)+button(t('download'),'download');
   }
   function paint() {
     const race=currentDetailRace;if(!race)return;
@@ -124,7 +127,8 @@ const HistoryUI = (() => {
       const previous=A.previousBest(p,race,raceHistoryData);
       const gap=p.position===1?'':p.valid.length<lead.valid.length?'+'+t('laps',{n:lead.valid.length-p.valid.length}):delta(p.total-lead.total);
       const versus=previous===null||p.best===null?`<span class="rh-sub">${esc(t('first'))}</span>`:p.best<previous?`<span class="rh-better">${esc(delta(p.best-previous)+' '+t('newBest'))}</span>`:`<span class="rh-sub">${esc(delta(p.best-previous))}</span>`;
-      return `<tr class="${p.position===1?'rh-first':''}"><td class="rh-pos">${p.position}</td><th scope="row" class="rh-name" title="${esc(p.name)}">${swatch(p)}${esc(p.name)}</th><td class="rh-num">${p.valid.length}</td><td class="rh-num">${fmt(p.total)}</td><td class="rh-num rh-sub">${esc(gap)}</td><td class="rh-num${fastest&&p.index===fastest.index?' rh-cell-best':''}">${fmt(p.best)}</td><td class="rh-num rh-hide-phone">${fmt(p.average)}</td><td class="rh-num rh-hide-phone rh-sub">${p.sd===null?'–':'±'+fmt(p.sd)}</td><td class="rh-num">${versus}</td></tr>`;
+      const place=p.position<=3&&p.valid.length?`<span class="ev-place ev-place-${p.position}">${p.position}</span>`:p.position;
+      return `<tr class="${p.position===1?'rh-first':''}"><td class="rh-pos">${place}</td><th scope="row" class="rh-name" title="${esc(p.name)}">${swatch(p)}${esc(p.name)}</th><td class="rh-num">${p.valid.length}</td><td class="rh-num">${fmt(p.total)}</td><td class="rh-num rh-sub">${esc(gap)}</td><td class="rh-num${fastest&&p.index===fastest.index?' rh-cell-best':''}">${fmt(p.best)}</td><td class="rh-num rh-hide-phone">${fmt(p.average)}</td><td class="rh-num rh-hide-phone rh-sub">${p.sd===null?'–':'±'+fmt(p.sd)}</td><td class="rh-num">${versus}</td></tr>`;
     }).join('');
     const headings=head.map(([k,c])=>`<th scope="col" class="${c}"${k==='previous'?` title="${esc(t('previousNote'))}"`:''}>${k?esc(t(k)):'<span class="rh-visually-hidden">#</span>'}</th>`).join('');
     return scrollTable(`<table class="rh-results"><caption>${esc(t('results'))}</caption><thead><tr>${headings}</tr></thead><tbody>${rows}</tbody></table>`,t('results'))+`<p class="rh-help">${esc(t('resultsLegend'))}</p>`;
@@ -142,38 +146,52 @@ const HistoryUI = (() => {
     rows+=`<tr><th scope="row">${esc(t('average'))}</th>${st.map(p=>`<td>${fmt(p.average)}</td>`).join('')}</tr>`;
     return `<div class="rh-segment" role="group" aria-label="${esc(t('lapTable'))}">${['time','delta'].map(mode=>`<button type="button" data-rh-lapview="${mode}" aria-pressed="${lapView===mode}">${esc(t(mode==='time'?'lapTimes':'againstBest'))}</button>`).join('')}</div>`+scrollTable(`<table><caption>${esc(t('lapTable'))}</caption><thead><tr><th scope="col">${esc(t('lap'))}</th>${st.map(p=>`<th scope="col">${swatch(p)}${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`,t('lapTable'))+`<p class="rh-help">${esc(t('fastestLegend'))} ${lapView==='delta'?esc(t('shadeLegend')):''}</p>`;
   }
+  // Charts use the Event Director's plot and consistency components: lines in a
+  // stretched SVG, text and dots in HTML, so labels keep the page font size.
   function flow(st) {
     const data=A.flow(st),n=data.leader.length-1;
     if(n<1)return '<p>'+esc(t('needsData'))+'</p>';
-    const max=Math.max(1000,...data.gaps.flat().filter(Number.isFinite))*1.08,W=820,H=280,L=65,R=25,T=18,B=44;
-    const x=i=>L+i/n*(W-L-R),y=value=>T+value/max*(H-T-B);
-    let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="rh-flow-title rh-flow-desc"><title id="rh-flow-title">${esc(t('flowTitle'))}</title><desc id="rh-flow-desc">${esc(t('flowNote'))}</desc>`;
-    for(let i=0;i<=4;i++){const value=max*i/4;svg+=`<line x1="${L}" x2="${W-R}" y1="${y(value)}" y2="${y(value)}" class="rh-grid"/><text x="${L-8}" y="${y(value)+4}" text-anchor="end">${i?delta(value):'0s'}</text>`;}
-    const step=Math.max(1,Math.ceil(n/12));
-    for(let i=0;i<=n;i++)if(i===0||i===n||i%step===0)svg+=`<text x="${x(i)}" y="${H-12}" text-anchor="middle">${esc(i?t('lap')+' '+i:t('gate'))}</text>`;
+    const max=Math.max(1000,...data.gaps.flat().filter(Number.isFinite))*1.08;
+    const x=i=>3+i/n*94,y=gap=>4+gap/max*92,at=i=>i?t('lap')+' '+i:t('gate');
+    let lines='',marks='';const ends=[];
     st.forEach((p,k)=>{
-      // Keep absent/invalid laps out of the path; no extrapolated positions.
-      const valid=data.gaps[k].map((gap,i)=>gap===null?null:[i,gap]);let points=[];
-      for(const point of [...valid,null]){if(point)points.push(`${x(point[0])},${y(point[1])}`);else if(points.length){svg+=`<polyline points="${points.join(' ')}" fill="none" stroke="${p.color}" stroke-width="2.5" stroke-dasharray="${k%3===1?'7 3':k%3===2?'2 3':'none'}"/>`;points=[];}}
-      valid.filter(Boolean).forEach(([i,gap])=>{svg+=`<circle cx="${x(i)}" cy="${y(gap)}" r="3" fill="${p.color}"><title>${esc(p.name+', '+(i?t('lap')+' '+i:t('gate'))+': '+delta(gap))}</title></circle>`;});
-    });svg+='</svg>';
-    const rows=Array.from({length:n+1},(_,i)=>`<tr><th scope="row">${esc(i?t('lap')+' '+i:t('gate'))}</th>${st.map((p,k)=>`<td>${data.gaps[k][i]===undefined||data.gaps[k][i]===null?'—':delta(data.gaps[k][i])}</td>`).join('')}</tr>`).join('');
-    return `<h4>${esc(t('flowTitle'))}</h4><div class="rh-chart">${svg}</div>${legend(st)}<p class="rh-help">${esc(t('flowNote'))}</p><details><summary>${esc(t('flowTable'))}</summary>${scrollTable(`<table><thead><tr><th>${esc(t('lap'))}</th>${st.map(p=>`<th scope="col">${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`,t('flowTable'))}</details>`;
+      // Absent laps break the line; positions are never extrapolated.
+      const points=data.gaps[k].map((gap,i)=>gap===null||gap===undefined?null:{x:x(i),y:y(gap),i,gap});let run=[];
+      for(const point of [...points,null]){if(point)run.push(point);else{if(run.length>1)lines+=`<polyline class="ev-plot-line" style="stroke:${esc(p.color)}" vector-effect="non-scaling-stroke" points="${run.map(q=>q.x.toFixed(2)+','+q.y.toFixed(2)).join(' ')}"/>`;run=[];}}
+      points.filter(Boolean).forEach(q=>{marks+=`<span class="ev-plot-dot is-small" style="left:${pct(q.x)};top:${pct(q.y)};background:${esc(p.color)}" title="${esc(p.name+', '+at(q.i)+': '+(q.gap<5?t('leader'):delta(q.gap)))}"></span>`;});
+      const last=points.filter(Boolean).at(-1);if(last)ends.push({name:p.name,x:last.x,y:last.y});
+    });
+    // End labels, nudged apart so close finishes stay readable.
+    ends.sort((a,b)=>a.y-b.y).forEach((e,i)=>{if(i&&e.y-ends[i-1].y<11)e.y=ends[i-1].y+11;});
+    marks+=ends.map(e=>`<span class="ev-plot-end" style="left:${pct(e.x)};top:${pct(e.y)}">${esc(e.name)}</span>`).join('');
+    const ticks=[0,max/2/1.08,max/1.08],step=Math.max(1,Math.ceil(n/12));
+    const xLabels=Array.from({length:n+1},(_,i)=>i).filter(i=>i===0||i===n||i%step===0).map(i=>`<span style="left:${pct(x(i))}">${esc(at(i))}</span>`).join('');
+    const plot=`<div class="ev-plot is-tall" role="img" aria-label="${esc(t('flowTitle'))}"><div class="ev-plot-y">${ticks.map(v=>`<span style="top:${pct(y(v))}">${v<5?esc(t('leader')):'+'+(v/1000).toFixed(1)+'s'}</span>`).join('')}</div>
+      <div class="ev-plot-area"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><g class="ev-plot-grid">${ticks.map(v=>`<line x1="0" x2="100" y1="${y(v).toFixed(2)}" y2="${y(v).toFixed(2)}"/>`).join('')}</g>${lines}</svg>${marks}</div><div class="ev-plot-x">${xLabels}</div></div>`;
+    const key=`<span class="ev-plot-key">${st.map(p=>`<span class="ev-key-pilot" style="--c:${esc(p.color)}">${esc(p.name)}</span>`).join('')}</span>`;
+    const rows=Array.from({length:n+1},(_,i)=>`<tr><th scope="row">${esc(at(i))}</th>${st.map((p,k)=>`<td>${data.gaps[k][i]===undefined||data.gaps[k][i]===null?'—':delta(data.gaps[k][i])}</td>`).join('')}</tr>`).join('');
+    return `<section class="rh-chart-card"><div class="ev-card-head"><h4>${esc(t('flowTitle'))}</h4>${key}</div>${plot}<p class="rh-help">${esc(t('flowNote'))}</p><details><summary>${esc(t('flowTable'))}</summary>${scrollTable(`<table><thead><tr><th>${esc(t('lap'))}</th>${st.map(p=>`<th scope="col">${esc(p.name)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`,t('flowTable'))}</details></section>`;
   }
-  function legend(st){return '<ul class="rh-legend">'+st.map((p,k)=>`<li>${swatch(p)}${esc(p.name)} <span aria-hidden="true">${k%3===1?'┄':k%3===2?'···':'—'}</span></li>`).join('')+'</ul>';}
   function consistency(st) {
-    const all=st.flatMap(p=>p.valid);if(!all.length)return '<p>'+esc(t('needsData'))+'</p>';
-    const lo=Math.min(...all),hi=Math.max(...all),W=820,L=180,R=32,T=22,H=T+st.length*42+36;
-    const x=value=>L+(value-lo)/(hi-lo||1)*(W-L-R);
-    let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="rh-consistency-title rh-consistency-desc"><title id="rh-consistency-title">${esc(t('consistencyTitle'))}</title><desc id="rh-consistency-desc">${esc(t('consistencyNote'))}</desc>`;
-    for(let i=0;i<=5;i++){const value=lo+(hi-lo)*i/5;svg+=`<line x1="${x(value)}" x2="${x(value)}" y1="${T-8}" y2="${H-28}" class="rh-grid"/><text x="${x(value)}" y="${H-8}" text-anchor="middle">${fmt(value)}</text>`;}
-    st.forEach((p,k)=>{const y=T+k*42+15;svg+=`<text x="${L-12}" y="${y+4}" text-anchor="end">${esc(p.name.length>22?p.name.slice(0,21)+'…':p.name)}</text>`;if(!p.valid.length)return;
-      svg+=`<line x1="${x(Math.min(...p.valid))}" x2="${x(Math.max(...p.valid))}" y1="${y}" y2="${y}" stroke="${p.color}"/>`;
-      p.laps.forEach((value,i)=>{if(value===null||value<=0)return;const flag=A.checks(p).some(c=>c.lap===i+1);svg+=`<circle cx="${x(value)}" cy="${y}" r="${value===p.best?5:3.5}" fill="${flag?'none':p.color}" stroke="${flag?'var(--rh-warning)':value===p.best?'var(--rh-strong)':p.color}" ${flag?'stroke-dasharray="2 2"':''}><title>${esc(p.name+', '+t('lap')+' '+(i+1)+': '+fmt(value))}</title></circle>`;});
-      svg+=`<line x1="${x(p.median)}" x2="${x(p.median)}" y1="${y-10}" y2="${y+10}" stroke="var(--rh-strong)" stroke-width="2"/>`;
-    });svg+='</svg>';
+    const all=st.flatMap(p=>p.valid).sort((a,b)=>a-b);if(!all.length)return '<p>'+esc(t('needsData'))+'</p>';
+    // With plenty of laps, the slowest 5% sit at the right edge as rings so
+    // one crash does not squash everyone else's laps.
+    const lo=all[0],hi=Math.max(lo+1000,all.length>=20?all[Math.floor((all.length-1)*.95)]:all.at(-1));
+    const x=value=>2+Math.min(1,(value-lo)/(hi-lo))*96,ticks=[0,.25,.5,.75,1].map(f=>lo+(hi-lo)*f);
+    const grid=ticks.map(v=>`<i class="ev-cons-grid" style="left:${pct(x(v))}"></i>`).join('');
+    const rowsHtml=st.map(p=>{
+      if(!p.valid.length)return `<div class="ev-cons-row"><span class="ev-cons-name" title="${esc(p.name)}">${swatch(p)}${esc(p.name)}</span><span class="ev-cons-track">${grid}</span><span class="ev-cons-sd">–</span></div>`;
+      const flags=new Set(A.checks(p).map(c=>c.lap)),top=Math.min(hi,Math.max(...p.valid));
+      const dots=p.laps.map((value,i)=>{if(value===null||value===undefined||value<=0)return '';
+        const best=value===p.best,cls=(best?' is-best':'')+(value>hi?' is-out':'')+(flags.has(i+1)?' is-flag':'');
+        return `<span class="ev-plot-dot is-small${cls}" style="left:${pct(x(value))};top:50%${best||cls.includes('is-')?'':';background:'+esc(p.color)}" title="${esc(p.name+', '+t('lap')+' '+(i+1)+': '+fmt(value))}"></span>`;}).join('');
+      return `<div class="ev-cons-row"><span class="ev-cons-name" title="${esc(p.name)}">${swatch(p)}${esc(p.name)}</span><span class="ev-cons-track">${grid}
+        <i class="ev-cons-range" style="left:${pct(x(p.best))};width:${pct(x(top)-x(p.best))};background:color-mix(in srgb,${esc(p.color)} 45%,transparent)"></i>${dots}
+        <i class="ev-cons-median" style="left:${pct(x(p.median))}" title="${esc(t('median')+' '+fmt(p.median))}"></i></span><span class="ev-cons-sd">${p.sd===null?'–':'±'+fmt(p.sd)}</span></div>`;
+    }).join('');
+    const axis=`<div class="ev-cons-row ev-cons-axis"><span></span><span class="ev-cons-track">${ticks.map(v=>`<span style="left:${pct(x(v))}">${fmt(v)}</span>`).join('')}</span><span>${esc(t('spread'))}</span></div>`;
     const rows=st.map(p=>`<tr><th scope="row">${swatch(p)}${esc(p.name)}</th><td>${p.valid.length}</td><td>${fmt(p.best)}</td><td>${fmt(p.average)}</td><td>${fmt(p.median)}</td><td>${fmt(p.sd)}</td></tr>`).join('');
-    return `<h4>${esc(t('consistencyTitle'))}</h4><div class="rh-chart">${svg}</div><p class="rh-help">${esc(t('consistencyNote'))}</p><details><summary>${esc(t('consistencyTable'))}</summary>${scrollTable(`<table><thead><tr>${['pilot','laps','best','average','median','spread'].map(key=>'<th scope="col">'+esc(t(key))+'</th>').join('')}</tr></thead><tbody>${rows}</tbody></table>`,t('consistencyTable'))}</details>`;
+    return `<section class="rh-chart-card"><div class="ev-card-head"><h4>${esc(t('consistencyTitle'))}</h4></div><div class="ev-cons" role="img" aria-label="${esc(t('consistencyTitle'))}">${rowsHtml}${axis}</div><p class="rh-help">${esc(t('consistencyNote'))}</p><details><summary>${esc(t('consistencyTable'))}</summary>${scrollTable(`<table><thead><tr>${['pilot','laps','best','average','median','spread'].map(key=>'<th scope="col">'+esc(t(key))+'</th>').join('')}</tr></thead><tbody>${rows}</tbody></table>`,t('consistencyTable'))}</details></section>`;
   }
   function theme() {
     if(!page)return;
@@ -189,6 +207,8 @@ const HistoryUI = (() => {
     const surface='rgb('+rgb.map(v=>Math.round(v*.92+target*.08)).join(',')+')';
     const accessible=(fg,bg,min=4.5)=>typeof SettingsUI!=='undefined'?SettingsUI.accessible(fg,bg,min):fg;
     const values={background,surface,strong:accessible(accessible(get('--text-color','#eceff1'),surface),background),muted:accessible(accessible(get('--secondary-color','#90a4ae'),surface),background),accent:accessible(accent,background),'accent-fill':accent,warning:accessible('#e6a33d',background),danger:accessible('#dc4545',background)};
+    // Text on accent fills (selected tabs, pressed buttons), as the Event pages use.
+    values['on-accent']=accessible(background,accent);
     // Dividers are quiet, as in the approved design: text colour at 13% (lines) or 5% (soft lines) over the page.
     values.line=`color-mix(in srgb,${values.strong} 13%,${background})`;values['line-soft']=`color-mix(in srgb,${values.strong} 5%,${background})`;
     Object.entries(values).forEach(([key,value])=>page.style.setProperty('--rh-'+key,value));

@@ -9,5 +9,6 @@ public:
     void start() { ++starts; running = true; startMs = millis(); }
     void stop() { ++stops; running = false; }
     uint32_t getRaceStartMs() { return startMs; }
-    Track* getSelectedTrack() { return &track; }
+    Track getSelectedTrack() { return track; }
+    void discardRssiPending() {}
 };

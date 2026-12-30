@@ -54,23 +54,9 @@ Project creator and lead developer
 
 ---
 
-## How to Contribute
+## How to contribute
 
-We welcome contributions from the FPV community! Here's how you can help:
-
-1. **Report Bugs** - Open an issue on GitHub with detailed reproduction steps
-2. **Suggest Features** - Share your ideas for new features or improvements  
-3. **Submit Code** - Fork the repo, make changes, and submit a pull request
-4. **Test Hardware** - Help test FPVGate on different ESP32 boards and configurations
-5. **Write Documentation** - Improve guides, add examples, or clarify existing docs
-
-### Pull Request Guidelines
-
-- Follow existing code style and conventions
-- Test your changes thoroughly
-- Include clear commit messages describing what and why
-- Update documentation if adding new features
-- Add yourself to this CONTRIBUTORS file!
+See the [contribution guide](CONTRIBUTING.md) for ways to help. Contributors and testers can be acknowledged in the PR, release notes or this file.
 
 ---
 

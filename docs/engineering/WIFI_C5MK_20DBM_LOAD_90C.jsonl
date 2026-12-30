@@ -1,0 +1,733 @@
+{"t": 0.374, "health": {"up": 38, "rx": 1588870, "temp": 83.6, "free": 76588, "low": 64768, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 0.761, "setpoint": 11}
+{"t": 1.124, "health": {"up": 38, "rx": 1621750, "temp": 83.6, "free": 74896, "low": 64768, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 1.147, "sample": 0, "q": 11, "lat": 22.043}
+{"t": 1.162, "sample": 0, "q": 11, "lat": 15.289}
+{"t": 1.24, "sample": 0, "q": 11, "lat": 78.425}
+{"t": 1.273, "sample": 0, "q": 11, "lat": 32.744}
+{"t": 1.607, "sample": 0, "q": 11, "rate": 2.7391}
+{"t": 1.962, "health": {"up": 39, "rx": 1658601, "temp": 84.6, "free": 76132, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 2.0, "sample": 0, "q": 11, "lat": 37.15}
+{"t": 2.038, "sample": 0, "q": 11, "lat": 38.205}
+{"t": 2.082, "sample": 0, "q": 11, "lat": 43.697}
+{"t": 2.104, "sample": 0, "q": 11, "lat": 22.31}
+{"t": 2.447, "sample": 0, "q": 11, "rate": 2.6647}
+{"t": 2.819, "health": {"up": 40, "rx": 1696034, "temp": 83.6, "free": 75248, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 2.856, "sample": 0, "q": 11, "lat": 37.291}
+{"t": 2.888, "sample": 0, "q": 11, "lat": 31.268}
+{"t": 2.915, "sample": 0, "q": 11, "lat": 27.655}
+{"t": 2.947, "sample": 0, "q": 11, "lat": 31.889}
+{"t": 3.256, "sample": 0, "q": 11, "rate": 2.957}
+{"t": 3.595, "health": {"up": 41, "rx": 1729603, "temp": 84.6, "free": 74788, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 3.633, "sample": 0, "q": 11, "lat": 38.366}
+{"t": 3.648, "sample": 0, "q": 11, "lat": 15.374}
+{"t": 3.668, "sample": 0, "q": 11, "lat": 18.931}
+{"t": 3.71, "sample": 0, "q": 11, "lat": 42.854}
+{"t": 4.046, "sample": 0, "q": 11, "rate": 2.7208}
+{"t": 4.407, "health": {"up": 42, "rx": 1766196, "temp": 84.6, "free": 74348, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 4.437, "sample": 0, "q": 11, "lat": 30.542}
+{"t": 4.467, "sample": 0, "q": 11, "lat": 29.752}
+{"t": 4.498, "sample": 0, "q": 11, "lat": 30.817}
+{"t": 4.531, "sample": 0, "q": 11, "lat": 32.604}
+{"t": 4.846, "sample": 0, "q": 11, "rate": 2.8964}
+{"t": 5.21, "health": {"up": 42, "rx": 1800899, "temp": 84.6, "free": 73904, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 5.227, "sample": 0, "q": 11, "lat": 16.263}
+{"t": 5.263, "sample": 0, "q": 11, "lat": 36.909}
+{"t": 5.296, "sample": 0, "q": 11, "lat": 32.295}
+{"t": 5.325, "sample": 0, "q": 11, "lat": 28.95}
+{"t": 5.678, "sample": 0, "q": 11, "rate": 2.5881}
+{"t": 6.035, "health": {"up": 43, "rx": 1836725, "temp": 84.6, "free": 73448, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 6.073, "sample": 0, "q": 11, "lat": 37.333}
+{"t": 6.103, "sample": 0, "q": 11, "lat": 30.226}
+{"t": 6.135, "sample": 0, "q": 11, "lat": 31.421}
+{"t": 6.167, "sample": 0, "q": 11, "lat": 31.762}
+{"t": 6.485, "sample": 0, "q": 11, "rate": 2.8692}
+{"t": 6.858, "health": {"up": 44, "rx": 1872730, "temp": 84.6, "free": 73232, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 6.874, "sample": 0, "q": 11, "lat": 15.99}
+{"t": 6.898, "sample": 0, "q": 11, "lat": 23.929}
+{"t": 6.918, "sample": 0, "q": 11, "lat": 19.85}
+{"t": 6.934, "sample": 0, "q": 11, "lat": 15.113}
+{"t": 7.275, "sample": 0, "q": 11, "rate": 2.6755}
+{"t": 7.654, "health": {"up": 45, "rx": 1907643, "temp": 84.6, "free": 73008, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 7.69, "sample": 0, "q": 11, "lat": 36.633}
+{"t": 7.709, "sample": 0, "q": 11, "lat": 18.521}
+{"t": 7.727, "sample": 0, "q": 11, "lat": 18.139}
+{"t": 7.742, "sample": 0, "q": 11, "lat": 14.891}
+{"t": 8.083, "sample": 0, "q": 11, "rate": 2.677}
+{"t": 8.431, "health": {"up": 46, "rx": 1942094, "temp": 84.6, "free": 72996, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 8.455, "sample": 0, "q": 11, "lat": 23.44}
+{"t": 8.492, "sample": 0, "q": 11, "lat": 37.559}
+{"t": 8.517, "sample": 0, "q": 11, "lat": 24.885}
+{"t": 8.532, "sample": 0, "q": 11, "lat": 14.759}
+{"t": 8.838, "sample": 0, "q": 11, "rate": 2.9846}
+{"t": 9.192, "health": {"up": 46, "rx": 1975243, "temp": 84.6, "free": 72996, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 9.209, "sample": 0, "q": 11, "lat": 16.923}
+{"t": 9.228, "sample": 0, "q": 11, "lat": 18.223}
+{"t": 9.247, "sample": 0, "q": 11, "lat": 19.449}
+{"t": 9.268, "sample": 0, "q": 11, "lat": 20.484}
+{"t": 9.652, "sample": 0, "q": 11, "rate": 2.3775}
+{"t": 9.997, "health": {"up": 47, "rx": 2010565, "temp": 84.6, "free": 72988, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 10.014, "sample": 0, "q": 11, "lat": 16.962}
+{"t": 10.036, "sample": 0, "q": 11, "lat": 22.093}
+{"t": 10.064, "sample": 0, "q": 11, "lat": 27.29}
+{"t": 10.079, "sample": 0, "q": 11, "lat": 15.544}
+{"t": 10.404, "sample": 0, "q": 11, "rate": 2.8184}
+{"t": 10.748, "health": {"up": 48, "rx": 2043546, "temp": 84.6, "free": 71828, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 10.772, "sample": 0, "q": 11, "lat": 23.784}
+{"t": 10.795, "sample": 0, "q": 11, "lat": 23.307}
+{"t": 10.812, "sample": 0, "q": 11, "lat": 16.565}
+{"t": 10.844, "sample": 0, "q": 11, "lat": 31.664}
+{"t": 11.186, "sample": 0, "q": 11, "rate": 2.6707}
+{"t": 11.533, "health": {"up": 49, "rx": 2077955, "temp": 84.6, "free": 72788, "low": 61292, "gap": 3116, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 15.687, "health": {"up": 53, "rx": 2259901, "temp": 83.6, "free": 73012, "low": 61292, "gap": 3116, "raw": 44, "client": [-42], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 15.688, "block": 0, "q": 11, "lat": [22.043, 15.289, 78.425, 32.744, 37.15, 38.205, 43.697, 22.31, 37.291, 31.268, 27.655, 31.889, 38.366, 15.374, 18.931, 42.854, 30.542, 29.752, 30.817, 32.604, 16.263, 36.909, 32.295, 28.95, 37.333, 30.226, 31.421, 31.762, 15.99, 23.929, 19.85, 15.113, 36.633, 18.521, 18.139, 14.891, 23.44, 37.559, 24.885, 14.759, 16.923, 18.223, 19.449, 20.484, 16.962, 22.093, 27.29, 15.544, 23.784, 23.307, 16.565, 31.664], "rates": [2.7391, 2.6647, 2.957, 2.7208, 2.8964, 2.5881, 2.8692, 2.6755, 2.677, 2.9846, 2.3775, 2.8184, 2.6707], "signal": -41}
+{"t": 16.069, "setpoint": 20}
+{"t": 16.434, "health": {"up": 54, "rx": 2292798, "temp": 83.6, "free": 72868, "low": 61292, "gap": 3116, "raw": 80, "client": [-42], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 16.45, "sample": 1, "q": 20, "lat": 15.294}
+{"t": 16.466, "sample": 1, "q": 20, "lat": 16.372}
+{"t": 16.505, "sample": 1, "q": 20, "lat": 38.508}
+{"t": 16.524, "sample": 1, "q": 20, "lat": 19.099}
+{"t": 16.958, "sample": 1, "q": 20, "rate": 2.1066}
+{"t": 17.32, "health": {"up": 54, "rx": 2331701, "temp": 84.6, "free": 71528, "low": 61292, "gap": 3116, "raw": 80, "client": [-42], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 17.336, "sample": 1, "q": 20, "lat": 15.459}
+{"t": 17.364, "sample": 1, "q": 20, "lat": 27.961}
+{"t": 17.395, "sample": 1, "q": 20, "lat": 30.724}
+{"t": 17.418, "sample": 1, "q": 20, "lat": 23.409}
+{"t": 17.828, "sample": 1, "q": 20, "rate": 2.2288}
+{"t": 18.191, "health": {"up": 55, "rx": 2369302, "temp": 85.6, "free": 73000, "low": 61292, "gap": 3116, "raw": 80, "client": [-42], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 18.217, "sample": 1, "q": 20, "lat": 26.404}
+{"t": 18.235, "sample": 1, "q": 20, "lat": 17.608}
+{"t": 18.259, "sample": 1, "q": 20, "lat": 24.004}
+{"t": 18.277, "sample": 1, "q": 20, "lat": 18.424}
+{"t": 18.692, "sample": 1, "q": 20, "rate": 2.2059}
+{"t": 19.03, "health": {"up": 56, "rx": 2406634, "temp": 85.6, "free": 73016, "low": 61292, "gap": 3116, "raw": 80, "client": [-42], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 19.052, "sample": 1, "q": 20, "lat": 21.554}
+{"t": 19.081, "sample": 1, "q": 20, "lat": 28.976}
+{"t": 19.112, "sample": 1, "q": 20, "lat": 31.725}
+{"t": 19.144, "sample": 1, "q": 20, "lat": 31.669}
+{"t": 19.53, "sample": 1, "q": 20, "rate": 2.3707}
+{"t": 19.888, "health": {"up": 57, "rx": 2444577, "temp": 85.6, "free": 72992, "low": 61292, "gap": 3116, "raw": 80, "client": [-42], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 19.919, "sample": 1, "q": 20, "lat": 30.729}
+{"t": 19.957, "sample": 1, "q": 20, "lat": 38.421}
+{"t": 19.981, "sample": 1, "q": 20, "lat": 23.679}
+{"t": 20.013, "sample": 1, "q": 20, "lat": 31.694}
+{"t": 20.448, "sample": 1, "q": 20, "rate": 2.0996}
+{"t": 20.816, "health": {"up": 58, "rx": 2484824, "temp": 85.6, "free": 72952, "low": 61292, "gap": 3116, "raw": 80, "client": [-42], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 20.852, "sample": 1, "q": 20, "lat": 36.378}
+{"t": 20.883, "sample": 1, "q": 20, "lat": 30.929}
+{"t": 20.922, "sample": 1, "q": 20, "lat": 38.341}
+{"t": 20.963, "sample": 1, "q": 20, "lat": 40.737}
+{"t": 21.362, "sample": 1, "q": 20, "rate": 2.2901}
+{"t": 21.705, "health": {"up": 59, "rx": 2523223, "temp": 85.6, "free": 73008, "low": 61292, "gap": 3147, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 21.727, "sample": 1, "q": 20, "lat": 22.403}
+{"t": 21.757, "sample": 1, "q": 20, "lat": 29.754}
+{"t": 21.794, "sample": 1, "q": 20, "lat": 36.985}
+{"t": 21.826, "sample": 1, "q": 20, "lat": 31.446}
+{"t": 22.202, "sample": 1, "q": 20, "rate": 2.4288}
+{"t": 22.576, "health": {"up": 60, "rx": 2562000, "temp": 85.6, "free": 72836, "low": 61292, "gap": 3147, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 22.623, "sample": 1, "q": 20, "lat": 46.997}
+{"t": 22.649, "sample": 1, "q": 20, "lat": 25.827}
+{"t": 22.676, "sample": 1, "q": 20, "lat": 26.504}
+{"t": 22.692, "sample": 1, "q": 20, "lat": 15.661}
+{"t": 23.053, "sample": 1, "q": 20, "rate": 2.5315}
+{"t": 23.436, "health": {"up": 61, "rx": 2599559, "temp": 85.6, "free": 72992, "low": 61292, "gap": 3147, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 23.469, "sample": 1, "q": 20, "lat": 32.965}
+{"t": 23.5, "sample": 1, "q": 20, "lat": 31.186}
+{"t": 23.532, "sample": 1, "q": 20, "lat": 32.041}
+{"t": 23.55, "sample": 1, "q": 20, "lat": 17.657}
+{"t": 23.924, "sample": 1, "q": 20, "rate": 2.4426}
+{"t": 24.275, "health": {"up": 61, "rx": 2636572, "temp": 85.6, "free": 73008, "low": 61292, "gap": 3147, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 24.291, "sample": 1, "q": 20, "lat": 15.654}
+{"t": 24.316, "sample": 1, "q": 20, "lat": 24.923}
+{"t": 24.334, "sample": 1, "q": 20, "lat": 18.084}
+{"t": 24.351, "sample": 1, "q": 20, "lat": 16.842}
+{"t": 24.722, "sample": 1, "q": 20, "rate": 2.4613}
+{"t": 25.063, "health": {"up": 62, "rx": 2671006, "temp": 86.6, "free": 72992, "low": 61292, "gap": 3147, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 25.107, "sample": 1, "q": 20, "lat": 43.943}
+{"t": 25.133, "sample": 1, "q": 20, "lat": 26.023}
+{"t": 25.164, "sample": 1, "q": 20, "lat": 30.303}
+{"t": 25.181, "sample": 1, "q": 20, "lat": 16.799}
+{"t": 25.643, "sample": 1, "q": 20, "rate": 1.9781}
+{"t": 26.026, "health": {"up": 63, "rx": 2713107, "temp": 86.6, "free": 72988, "low": 61292, "gap": 3147, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 26.061, "sample": 1, "q": 20, "lat": 34.716}
+{"t": 26.103, "sample": 1, "q": 20, "lat": 42.247}
+{"t": 26.128, "sample": 1, "q": 20, "lat": 24.232}
+{"t": 26.143, "sample": 1, "q": 20, "lat": 15.339}
+{"t": 26.588, "sample": 1, "q": 20, "rate": 2.0543}
+{"t": 26.945, "health": {"up": 64, "rx": 2753354, "temp": 85.6, "free": 71528, "low": 61292, "gap": 3147, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 31.119, "health": {"up": 68, "rx": 2936302, "temp": 84.6, "free": 72452, "low": 61292, "gap": 3147, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 31.119, "block": 1, "q": 20, "lat": [15.294, 16.372, 38.508, 19.099, 15.459, 27.961, 30.724, 23.409, 26.404, 17.608, 24.004, 18.424, 21.554, 28.976, 31.725, 31.669, 30.729, 38.421, 23.679, 31.694, 36.378, 30.929, 38.341, 40.737, 22.403, 29.754, 36.985, 31.446, 46.997, 25.827, 26.504, 15.661, 32.965, 31.186, 32.041, 17.657, 15.654, 24.923, 18.084, 16.842, 43.943, 26.023, 30.303, 16.799, 34.716, 42.247, 24.232, 15.339], "rates": [2.1066, 2.2288, 2.2059, 2.3707, 2.0996, 2.2901, 2.4288, 2.5315, 2.4426, 2.4613, 1.9781, 2.0543], "signal": -34}
+{"t": 31.837, "health": {"up": 69, "rx": 2967693, "temp": 84.6, "free": 72996, "low": 61292, "gap": 3147, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 32.571, "health": {"up": 70, "rx": 2999876, "temp": 84.6, "free": 67776, "low": 61292, "gap": 3147, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 33.275, "health": {"up": 70, "rx": 3031177, "temp": 84.6, "free": 73228, "low": 61292, "gap": 3147, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 33.999, "health": {"up": 71, "rx": 3062467, "temp": 84.6, "free": 71528, "low": 61292, "gap": 3147, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 34.713, "health": {"up": 72, "rx": 3093810, "temp": 84.6, "free": 72992, "low": 61292, "gap": 3147, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 35.443, "health": {"up": 73, "rx": 3125783, "temp": 84.6, "free": 73012, "low": 61292, "gap": 3147, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 36.131, "health": {"up": 73, "rx": 3156538, "temp": 84.6, "free": 73016, "low": 61292, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 36.132, "rollback": [19.755, 20.444]}
+{"t": 36.507, "setpoint": 11}
+{"t": 36.855, "health": {"up": 74, "rx": 3187324, "temp": 84.6, "free": 72420, "low": 61292, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 36.871, "sample": 2, "q": 11, "lat": 15.747}
+{"t": 36.909, "sample": 2, "q": 11, "lat": 37.959}
+{"t": 36.939, "sample": 2, "q": 11, "lat": 29.994}
+{"t": 36.96, "sample": 2, "q": 11, "lat": 21.727}
+{"t": 37.348, "sample": 2, "q": 11, "rate": 2.3558}
+{"t": 37.697, "health": {"up": 75, "rx": 3224505, "temp": 84.6, "free": 73220, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 37.712, "sample": 2, "q": 11, "lat": 14.263}
+{"t": 37.728, "sample": 2, "q": 11, "lat": 16.595}
+{"t": 37.744, "sample": 2, "q": 11, "lat": 15.702}
+{"t": 37.759, "sample": 2, "q": 11, "lat": 15.189}
+{"t": 38.117, "sample": 2, "q": 11, "rate": 2.5533}
+{"t": 38.463, "health": {"up": 76, "rx": 3257780, "temp": 84.6, "free": 72860, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 38.5, "sample": 2, "q": 11, "lat": 37.294}
+{"t": 38.521, "sample": 2, "q": 11, "lat": 20.92}
+{"t": 38.546, "sample": 2, "q": 11, "lat": 24.635}
+{"t": 38.561, "sample": 2, "q": 11, "lat": 15.345}
+{"t": 38.971, "sample": 2, "q": 11, "rate": 2.2287}
+{"t": 39.311, "health": {"up": 77, "rx": 3295675, "temp": 86.6, "free": 72508, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 39.332, "sample": 2, "q": 11, "lat": 20.755}
+{"t": 39.359, "sample": 2, "q": 11, "lat": 26.853}
+{"t": 39.383, "sample": 2, "q": 11, "lat": 24.299}
+{"t": 39.403, "sample": 2, "q": 11, "lat": 20.048}
+{"t": 39.835, "sample": 2, "q": 11, "rate": 2.1165}
+{"t": 40.195, "health": {"up": 77, "rx": 3333360, "temp": 84.6, "free": 71388, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 40.233, "sample": 2, "q": 11, "lat": 37.828}
+{"t": 40.26, "sample": 2, "q": 11, "lat": 27.409}
+{"t": 40.292, "sample": 2, "q": 11, "lat": 31.4}
+{"t": 40.322, "sample": 2, "q": 11, "lat": 30.381}
+{"t": 40.661, "sample": 2, "q": 11, "rate": 2.6943}
+{"t": 41.032, "health": {"up": 78, "rx": 3370656, "temp": 84.6, "free": 73060, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 41.048, "sample": 2, "q": 11, "lat": 15.841}
+{"t": 41.109, "sample": 2, "q": 11, "lat": 61.429}
+{"t": 41.146, "sample": 2, "q": 11, "lat": 36.891}
+{"t": 41.194, "sample": 2, "q": 11, "lat": 47.651}
+{"t": 41.671, "sample": 2, "q": 11, "rate": 1.9145}
+{"t": 42.011, "health": {"up": 79, "rx": 3413549, "temp": 85.6, "free": 72996, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 42.048, "sample": 2, "q": 11, "lat": 37.059}
+{"t": 42.079, "sample": 2, "q": 11, "lat": 31.319}
+{"t": 42.111, "sample": 2, "q": 11, "lat": 31.899}
+{"t": 42.143, "sample": 2, "q": 11, "lat": 31.3}
+{"t": 42.501, "sample": 2, "q": 11, "rate": 2.5514}
+{"t": 42.856, "health": {"up": 80, "rx": 3450394, "temp": 84.6, "free": 73012, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 42.888, "sample": 2, "q": 11, "lat": 32.321}
+{"t": 42.908, "sample": 2, "q": 11, "lat": 19.948}
+{"t": 42.936, "sample": 2, "q": 11, "lat": 27.315}
+{"t": 42.954, "sample": 2, "q": 11, "lat": 18.701}
+{"t": 43.41, "sample": 2, "q": 11, "rate": 2.006}
+{"t": 43.787, "health": {"up": 81, "rx": 3491397, "temp": 84.6, "free": 72996, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 43.824, "sample": 2, "q": 11, "lat": 36.336}
+{"t": 43.841, "sample": 2, "q": 11, "lat": 17.088}
+{"t": 43.858, "sample": 2, "q": 11, "lat": 16.816}
+{"t": 43.878, "sample": 2, "q": 11, "lat": 19.72}
+{"t": 44.192, "sample": 2, "q": 11, "rate": 2.9023}
+{"t": 44.566, "health": {"up": 82, "rx": 3525134, "temp": 84.6, "free": 72852, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 44.581, "sample": 2, "q": 11, "lat": 15.077}
+{"t": 44.599, "sample": 2, "q": 11, "lat": 18.078}
+{"t": 44.618, "sample": 2, "q": 11, "lat": 19.072}
+{"t": 44.636, "sample": 2, "q": 11, "lat": 17.352}
+{"t": 44.966, "sample": 2, "q": 11, "rate": 2.7685}
+{"t": 45.327, "health": {"up": 83, "rx": 3558451, "temp": 84.6, "free": 73008, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 45.365, "sample": 2, "q": 11, "lat": 37.692}
+{"t": 45.379, "sample": 2, "q": 11, "lat": 14.746}
+{"t": 45.409, "sample": 2, "q": 11, "lat": 29.64}
+{"t": 45.426, "sample": 2, "q": 11, "lat": 16.751}
+{"t": 45.733, "sample": 2, "q": 11, "rate": 2.9784}
+{"t": 46.084, "health": {"up": 83, "rx": 3591835, "temp": 84.6, "free": 72988, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 46.099, "sample": 2, "q": 11, "lat": 14.591}
+{"t": 46.135, "sample": 2, "q": 11, "lat": 35.722}
+{"t": 46.172, "sample": 2, "q": 11, "lat": 37.067}
+{"t": 46.19, "sample": 2, "q": 11, "lat": 18.135}
+{"t": 46.49, "sample": 2, "q": 11, "rate": 3.0473}
+{"t": 46.852, "health": {"up": 84, "rx": 3625662, "temp": 84.6, "free": 72992, "low": 61268, "gap": 3147, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 51.033, "health": {"up": 88, "rx": 3808490, "temp": 84.6, "free": 73000, "low": 61268, "gap": 3147, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 51.033, "block": 2, "q": 11, "lat": [15.747, 37.959, 29.994, 21.727, 14.263, 16.595, 15.702, 15.189, 37.294, 20.92, 24.635, 15.345, 20.755, 26.853, 24.299, 20.048, 37.828, 27.409, 31.4, 30.381, 15.841, 61.429, 36.891, 47.651, 37.059, 31.319, 31.899, 31.3, 32.321, 19.948, 27.315, 18.701, 36.336, 17.088, 16.816, 19.72, 15.077, 18.078, 19.072, 17.352, 37.692, 14.746, 29.64, 16.751, 14.591, 35.722, 37.067, 18.135], "rates": [2.3558, 2.5533, 2.2287, 2.1165, 2.6943, 1.9145, 2.5514, 2.006, 2.9023, 2.7685, 2.9784, 3.0473], "signal": -45}
+{"t": 51.409, "setpoint": 20}
+{"t": 51.779, "health": {"up": 89, "rx": 3841303, "temp": 86.6, "free": 73216, "low": 61268, "gap": 3147, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 51.819, "sample": 3, "q": 20, "lat": 39.274}
+{"t": 51.849, "sample": 3, "q": 20, "lat": 29.843}
+{"t": 51.866, "sample": 3, "q": 20, "lat": 16.848}
+{"t": 51.895, "sample": 3, "q": 20, "lat": 29.203}
+{"t": 52.266, "sample": 3, "q": 20, "rate": 2.4602}
+{"t": 52.635, "health": {"up": 90, "rx": 3879240, "temp": 85.6, "free": 71508, "low": 61268, "gap": 3147, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 52.671, "sample": 3, "q": 20, "lat": 36.0}
+{"t": 52.703, "sample": 3, "q": 20, "lat": 31.063}
+{"t": 52.741, "sample": 3, "q": 20, "lat": 38.032}
+{"t": 52.765, "sample": 3, "q": 20, "lat": 24.362}
+{"t": 53.128, "sample": 3, "q": 20, "rate": 2.5196}
+{"t": 53.506, "health": {"up": 91, "rx": 3917429, "temp": 85.6, "free": 72992, "low": 61268, "gap": 3147, "raw": 80, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 53.544, "sample": 3, "q": 20, "lat": 37.898}
+{"t": 53.576, "sample": 3, "q": 20, "lat": 31.497}
+{"t": 53.608, "sample": 3, "q": 20, "lat": 31.887}
+{"t": 53.63, "sample": 3, "q": 20, "lat": 22.527}
+{"t": 54.034, "sample": 3, "q": 20, "rate": 2.2641}
+{"t": 54.399, "health": {"up": 92, "rx": 3956542, "temp": 85.6, "free": 72980, "low": 61268, "gap": 3147, "raw": 80, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 54.435, "sample": 3, "q": 20, "lat": 36.614}
+{"t": 54.466, "sample": 3, "q": 20, "lat": 30.783}
+{"t": 54.497, "sample": 3, "q": 20, "lat": 30.715}
+{"t": 54.513, "sample": 3, "q": 20, "lat": 15.819}
+{"t": 54.848, "sample": 3, "q": 20, "rate": 2.7277}
+{"t": 55.222, "health": {"up": 92, "rx": 3992505, "temp": 85.6, "free": 72816, "low": 61268, "gap": 3147, "raw": 80, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 55.264, "sample": 3, "q": 20, "lat": 41.654}
+{"t": 55.339, "sample": 3, "q": 20, "lat": 75.126}
+{"t": 55.399, "sample": 3, "q": 20, "lat": 59.723}
+{"t": 55.434, "sample": 3, "q": 20, "lat": 34.885}
+{"t": 55.758, "sample": 3, "q": 20, "rate": 2.823}
+{"t": 56.119, "health": {"up": 93, "rx": 4032231, "temp": 86.6, "free": 72812, "low": 61268, "gap": 3147, "raw": 80, "client": [-52], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 56.15, "sample": 3, "q": 20, "lat": 30.394}
+{"t": 56.166, "sample": 3, "q": 20, "lat": 16.761}
+{"t": 56.184, "sample": 3, "q": 20, "lat": 17.286}
+{"t": 56.217, "sample": 3, "q": 20, "lat": 33.267}
+{"t": 56.641, "sample": 3, "q": 20, "rate": 2.1571}
+{"t": 56.981, "health": {"up": 94, "rx": 4069670, "temp": 85.6, "free": 72968, "low": 61268, "gap": 3147, "raw": 80, "client": [-52], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 56.997, "sample": 3, "q": 20, "lat": 15.731}
+{"t": 57.033, "sample": 3, "q": 20, "lat": 36.486}
+{"t": 57.049, "sample": 3, "q": 20, "lat": 15.499}
+{"t": 57.08, "sample": 3, "q": 20, "lat": 31.379}
+{"t": 57.446, "sample": 3, "q": 20, "rate": 2.4976}
+{"t": 57.799, "health": {"up": 95, "rx": 4105759, "temp": 86.6, "free": 72984, "low": 61268, "gap": 3147, "raw": 80, "client": [-52], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 57.82, "sample": 3, "q": 20, "lat": 21.601}
+{"t": 57.846, "sample": 3, "q": 20, "lat": 25.175}
+{"t": 57.865, "sample": 3, "q": 20, "lat": 19.292}
+{"t": 57.882, "sample": 3, "q": 20, "lat": 16.721}
+{"t": 58.222, "sample": 3, "q": 20, "rate": 2.6882}
+{"t": 58.59, "health": {"up": 96, "rx": 4140210, "temp": 86.6, "free": 72796, "low": 61268, "gap": 3147, "raw": 80, "client": [-52], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 58.628, "sample": 3, "q": 20, "lat": 38.062}
+{"t": 58.643, "sample": 3, "q": 20, "lat": 15.171}
+{"t": 58.666, "sample": 3, "q": 20, "lat": 22.387}
+{"t": 58.703, "sample": 3, "q": 20, "lat": 37.312}
+{"t": 59.045, "sample": 3, "q": 20, "rate": 2.6773}
+{"t": 59.414, "health": {"up": 97, "rx": 4176425, "temp": 86.6, "free": 72988, "low": 61268, "gap": 3249, "raw": 80, "client": [-53], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 59.43, "sample": 3, "q": 20, "lat": 15.83}
+{"t": 59.448, "sample": 3, "q": 20, "lat": 18.007}
+{"t": 59.464, "sample": 3, "q": 20, "lat": 16.056}
+{"t": 59.484, "sample": 3, "q": 20, "lat": 19.214}
+{"t": 59.853, "sample": 3, "q": 20, "rate": 2.4744}
+{"t": 60.192, "health": {"up": 97, "rx": 4210330, "temp": 86.6, "free": 73012, "low": 61268, "gap": 3249, "raw": 80, "client": [-53], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 60.209, "sample": 3, "q": 20, "lat": 16.584}
+{"t": 60.244, "sample": 3, "q": 20, "lat": 34.724}
+{"t": 60.279, "sample": 3, "q": 20, "lat": 34.692}
+{"t": 60.305, "sample": 3, "q": 20, "lat": 26.521}
+{"t": 60.732, "sample": 3, "q": 20, "rate": 2.1416}
+{"t": 61.087, "health": {"up": 98, "rx": 4249804, "temp": 86.6, "free": 72988, "low": 61268, "gap": 3249, "raw": 80, "client": [-51], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 61.103, "sample": 3, "q": 20, "lat": 15.361}
+{"t": 61.122, "sample": 3, "q": 20, "lat": 18.964}
+{"t": 61.148, "sample": 3, "q": 20, "lat": 25.946}
+{"t": 61.18, "sample": 3, "q": 20, "lat": 32.466}
+{"t": 61.51, "sample": 3, "q": 20, "rate": 2.7709}
+{"t": 61.889, "health": {"up": 99, "rx": 4284303, "temp": 86.6, "free": 73000, "low": 61268, "gap": 3249, "raw": 80, "client": [-51], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 66.079, "health": {"up": 103, "rx": 4468427, "temp": 84.6, "free": 71516, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 66.079, "block": 3, "q": 20, "lat": [39.274, 29.843, 16.848, 29.203, 36.0, 31.063, 38.032, 24.362, 37.898, 31.497, 31.887, 22.527, 36.614, 30.783, 30.715, 15.819, 41.654, 75.126, 59.723, 34.885, 30.394, 16.761, 17.286, 33.267, 15.731, 36.486, 15.499, 31.379, 21.601, 25.175, 19.292, 16.721, 38.062, 15.171, 22.387, 37.312, 15.83, 18.007, 16.056, 19.214, 16.584, 34.724, 34.692, 26.521, 15.361, 18.964, 25.946, 32.466], "rates": [2.4602, 2.5196, 2.2641, 2.7277, 2.823, 2.1571, 2.4976, 2.6882, 2.6773, 2.4744, 2.1416, 2.7709], "signal": -40}
+{"t": 66.779, "health": {"up": 104, "rx": 4498432, "temp": 84.6, "free": 72992, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 67.483, "health": {"up": 105, "rx": 4529943, "temp": 85.6, "free": 72992, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 68.214, "health": {"up": 105, "rx": 4561496, "temp": 85.6, "free": 72992, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 68.904, "health": {"up": 106, "rx": 4592660, "temp": 84.6, "free": 73000, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 69.617, "health": {"up": 107, "rx": 4623331, "temp": 85.6, "free": 73004, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 70.325, "health": {"up": 108, "rx": 4654548, "temp": 84.6, "free": 73004, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 71.032, "health": {"up": 108, "rx": 4685958, "temp": 85.6, "free": 72996, "low": 61268, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 71.712, "health": {"up": 109, "rx": 4715039, "temp": 84.6, "free": 73004, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 71.712, "rollback": [19.999, 20.679]}
+{"t": 72.097, "setpoint": 11}
+{"t": 72.448, "health": {"up": 110, "rx": 4747516, "temp": 84.6, "free": 72844, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 72.466, "sample": 4, "q": 11, "lat": 17.764}
+{"t": 72.495, "sample": 4, "q": 11, "lat": 28.943}
+{"t": 72.511, "sample": 4, "q": 11, "lat": 15.703}
+{"t": 72.544, "sample": 4, "q": 11, "lat": 33.355}
+{"t": 72.869, "sample": 4, "q": 11, "rate": 2.8118}
+{"t": 73.218, "health": {"up": 110, "rx": 4781337, "temp": 85.6, "free": 72988, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 73.233, "sample": 4, "q": 11, "lat": 14.644}
+{"t": 73.264, "sample": 4, "q": 11, "lat": 31.129}
+{"t": 73.282, "sample": 4, "q": 11, "lat": 17.595}
+{"t": 73.307, "sample": 4, "q": 11, "lat": 25.43}
+{"t": 73.663, "sample": 4, "q": 11, "rate": 2.5705}
+{"t": 74.011, "health": {"up": 111, "rx": 4816029, "temp": 85.6, "free": 73008, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 74.05, "sample": 4, "q": 11, "lat": 39.596}
+{"t": 74.068, "sample": 4, "q": 11, "lat": 17.38}
+{"t": 74.083, "sample": 4, "q": 11, "lat": 15.456}
+{"t": 74.101, "sample": 4, "q": 11, "lat": 17.403}
+{"t": 74.426, "sample": 4, "q": 11, "rate": 2.8138}
+{"t": 74.787, "health": {"up": 112, "rx": 4850144, "temp": 85.6, "free": 73220, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 74.81, "sample": 4, "q": 11, "lat": 22.969}
+{"t": 74.844, "sample": 4, "q": 11, "lat": 33.653}
+{"t": 74.859, "sample": 4, "q": 11, "lat": 15.737}
+{"t": 74.887, "sample": 4, "q": 11, "lat": 27.13}
+{"t": 75.199, "sample": 4, "q": 11, "rate": 2.9241}
+{"t": 75.583, "health": {"up": 113, "rx": 4884595, "temp": 85.6, "free": 72864, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 75.601, "sample": 4, "q": 11, "lat": 18.029}
+{"t": 75.618, "sample": 4, "q": 11, "lat": 17.484}
+{"t": 75.635, "sample": 4, "q": 11, "lat": 16.701}
+{"t": 75.652, "sample": 4, "q": 11, "lat": 16.619}
+{"t": 76.043, "sample": 4, "q": 11, "rate": 2.3355}
+{"t": 76.384, "health": {"up": 114, "rx": 4920516, "temp": 85.6, "free": 72988, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 76.399, "sample": 4, "q": 11, "lat": 15.133}
+{"t": 76.415, "sample": 4, "q": 11, "lat": 15.531}
+{"t": 76.432, "sample": 4, "q": 11, "lat": 17.589}
+{"t": 76.459, "sample": 4, "q": 11, "lat": 26.998}
+{"t": 76.847, "sample": 4, "q": 11, "rate": 2.3583}
+{"t": 77.198, "health": {"up": 114, "rx": 4955849, "temp": 85.6, "free": 72976, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 77.232, "sample": 4, "q": 11, "lat": 34.094}
+{"t": 77.264, "sample": 4, "q": 11, "lat": 31.805}
+{"t": 77.302, "sample": 4, "q": 11, "lat": 38.27}
+{"t": 77.32, "sample": 4, "q": 11, "lat": 17.5}
+{"t": 77.64, "sample": 4, "q": 11, "rate": 2.8525}
+{"t": 77.977, "health": {"up": 115, "rx": 4989575, "temp": 85.6, "free": 71492, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 78.019, "sample": 4, "q": 11, "lat": 41.542}
+{"t": 78.035, "sample": 4, "q": 11, "lat": 16.11}
+{"t": 78.052, "sample": 4, "q": 11, "lat": 17.094}
+{"t": 78.068, "sample": 4, "q": 11, "lat": 15.332}
+{"t": 78.455, "sample": 4, "q": 11, "rate": 2.3608}
+{"t": 78.787, "health": {"up": 116, "rx": 5025244, "temp": 85.6, "free": 72972, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 78.822, "sample": 4, "q": 11, "lat": 35.057}
+{"t": 78.84, "sample": 4, "q": 11, "lat": 18.497}
+{"t": 78.857, "sample": 4, "q": 11, "lat": 16.494}
+{"t": 78.885, "sample": 4, "q": 11, "lat": 27.744}
+{"t": 79.198, "sample": 4, "q": 11, "rate": 2.9177}
+{"t": 79.547, "health": {"up": 117, "rx": 5058813, "temp": 85.6, "free": 72868, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 79.563, "sample": 4, "q": 11, "lat": 15.546}
+{"t": 79.579, "sample": 4, "q": 11, "lat": 16.212}
+{"t": 79.595, "sample": 4, "q": 11, "lat": 15.973}
+{"t": 79.612, "sample": 4, "q": 11, "lat": 16.805}
+{"t": 79.936, "sample": 4, "q": 11, "rate": 2.8166}
+{"t": 80.275, "health": {"up": 117, "rx": 5090324, "temp": 85.6, "free": 73000, "low": 61268, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 80.29, "sample": 4, "q": 11, "lat": 15.628}
+{"t": 80.311, "sample": 4, "q": 11, "lat": 20.689}
+{"t": 80.335, "sample": 4, "q": 11, "lat": 23.308}
+{"t": 80.352, "sample": 4, "q": 11, "lat": 17.28}
+{"t": 80.686, "sample": 4, "q": 11, "rate": 2.7385}
+{"t": 81.04, "health": {"up": 118, "rx": 5124338, "temp": 85.6, "free": 72796, "low": 61268, "gap": 3249, "raw": 44, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 81.064, "sample": 4, "q": 11, "lat": 24.567}
+{"t": 81.092, "sample": 4, "q": 11, "lat": 28.024}
+{"t": 81.109, "sample": 4, "q": 11, "lat": 16.357}
+{"t": 81.13, "sample": 4, "q": 11, "lat": 20.529}
+{"t": 81.504, "sample": 4, "q": 11, "rate": 2.4396}
+{"t": 81.839, "health": {"up": 119, "rx": 5158585, "temp": 85.6, "free": 73012, "low": 61268, "gap": 3249, "raw": 44, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 81.863, "sample": 4, "q": 11, "lat": 24.058}
+{"t": 81.884, "sample": 4, "q": 11, "lat": 20.767}
+{"t": 81.901, "sample": 4, "q": 11, "lat": 17.168}
+{"t": 81.921, "sample": 4, "q": 11, "lat": 19.693}
+{"t": 82.297, "sample": 4, "q": 11, "rate": 2.4315}
+{"t": 82.638, "health": {"up": 120, "rx": 5194590, "temp": 85.6, "free": 73008, "low": 61268, "gap": 3249, "raw": 44, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 86.803, "health": {"up": 124, "rx": 5376872, "temp": 84.6, "free": 71520, "low": 61268, "gap": 3249, "raw": 44, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 86.803, "block": 4, "q": 11, "lat": [17.764, 28.943, 15.703, 33.355, 14.644, 31.129, 17.595, 25.43, 39.596, 17.38, 15.456, 17.403, 22.969, 33.653, 15.737, 27.13, 18.029, 17.484, 16.701, 16.619, 15.133, 15.531, 17.589, 26.998, 34.094, 31.805, 38.27, 17.5, 41.542, 16.11, 17.094, 15.332, 35.057, 18.497, 16.494, 27.744, 15.546, 16.212, 15.973, 16.805, 15.628, 20.689, 23.308, 17.28, 24.567, 28.024, 16.357, 20.529, 24.058, 20.767, 17.168, 19.693], "rates": [2.8118, 2.5705, 2.8138, 2.9241, 2.3355, 2.3583, 2.8525, 2.3608, 2.9177, 2.8166, 2.7385, 2.4396, 2.4315], "signal": -44}
+{"t": 87.181, "setpoint": 20}
+{"t": 87.52, "health": {"up": 125, "rx": 5408131, "temp": 85.6, "free": 72732, "low": 61268, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 87.555, "sample": 5, "q": 20, "lat": 35.407}
+{"t": 87.572, "sample": 5, "q": 20, "lat": 16.513}
+{"t": 87.588, "sample": 5, "q": 20, "lat": 16.356}
+{"t": 87.605, "sample": 5, "q": 20, "lat": 16.41}
+{"t": 88.034, "sample": 5, "q": 20, "rate": 2.1285}
+{"t": 88.369, "health": {"up": 126, "rx": 5444934, "temp": 85.6, "free": 72996, "low": 61268, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 88.386, "sample": 5, "q": 20, "lat": 16.942}
+{"t": 88.405, "sample": 5, "q": 20, "lat": 18.976}
+{"t": 88.436, "sample": 5, "q": 20, "lat": 31.632}
+{"t": 88.452, "sample": 5, "q": 20, "lat": 15.79}
+{"t": 88.849, "sample": 5, "q": 20, "rate": 2.3046}
+{"t": 89.188, "health": {"up": 126, "rx": 5481569, "temp": 86.6, "free": 72444, "low": 61268, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 89.207, "sample": 5, "q": 20, "lat": 19.595}
+{"t": 89.226, "sample": 5, "q": 20, "lat": 18.705}
+{"t": 89.244, "sample": 5, "q": 20, "lat": 18.027}
+{"t": 89.26, "sample": 5, "q": 20, "lat": 15.289}
+{"t": 89.663, "sample": 5, "q": 20, "rate": 2.267}
+{"t": 90.021, "health": {"up": 127, "rx": 5517353, "temp": 86.6, "free": 72632, "low": 61268, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 90.037, "sample": 5, "q": 20, "lat": 16.019}
+{"t": 90.073, "sample": 5, "q": 20, "lat": 35.009}
+{"t": 90.102, "sample": 5, "q": 20, "lat": 29.878}
+{"t": 90.118, "sample": 5, "q": 20, "lat": 15.657}
+{"t": 90.531, "sample": 5, "q": 20, "rate": 2.2137}
+{"t": 90.889, "health": {"up": 128, "rx": 5555206, "temp": 86.6, "free": 72672, "low": 59856, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 90.907, "sample": 5, "q": 20, "lat": 18.157}
+{"t": 90.934, "sample": 5, "q": 20, "lat": 26.466}
+{"t": 90.972, "sample": 5, "q": 20, "lat": 37.858}
+{"t": 90.99, "sample": 5, "q": 20, "lat": 18.003}
+{"t": 91.401, "sample": 5, "q": 20, "rate": 2.2232}
+{"t": 91.777, "health": {"up": 129, "rx": 5594655, "temp": 85.6, "free": 73012, "low": 59856, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 91.794, "sample": 5, "q": 20, "lat": 17.349}
+{"t": 91.811, "sample": 5, "q": 20, "lat": 16.918}
+{"t": 91.827, "sample": 5, "q": 20, "lat": 15.928}
+{"t": 91.843, "sample": 5, "q": 20, "lat": 16.054}
+{"t": 92.207, "sample": 5, "q": 20, "rate": 2.5143}
+{"t": 92.551, "health": {"up": 130, "rx": 5628308, "temp": 86.6, "free": 72528, "low": 59856, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 92.577, "sample": 5, "q": 20, "lat": 25.769}
+{"t": 92.604, "sample": 5, "q": 20, "lat": 26.212}
+{"t": 92.629, "sample": 5, "q": 20, "lat": 24.84}
+{"t": 92.644, "sample": 5, "q": 20, "lat": 15.474}
+{"t": 93.049, "sample": 5, "q": 20, "rate": 2.2565}
+{"t": 93.389, "health": {"up": 131, "rx": 5665363, "temp": 86.6, "free": 73016, "low": 59856, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 93.405, "sample": 5, "q": 20, "lat": 16.516}
+{"t": 93.421, "sample": 5, "q": 20, "lat": 15.85}
+{"t": 93.44, "sample": 5, "q": 20, "lat": 18.778}
+{"t": 93.461, "sample": 5, "q": 20, "lat": 21.148}
+{"t": 93.869, "sample": 5, "q": 20, "rate": 2.2439}
+{"t": 94.2, "health": {"up": 131, "rx": 5700864, "temp": 86.6, "free": 72808, "low": 58880, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 94.222, "sample": 5, "q": 20, "lat": 21.249}
+{"t": 94.243, "sample": 5, "q": 20, "lat": 21.502}
+{"t": 94.261, "sample": 5, "q": 20, "lat": 17.312}
+{"t": 94.275, "sample": 5, "q": 20, "lat": 14.766}
+{"t": 94.651, "sample": 5, "q": 20, "rate": 2.4348}
+{"t": 95.027, "health": {"up": 132, "rx": 5736648, "temp": 86.6, "free": 73232, "low": 58880, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 95.043, "sample": 5, "q": 20, "lat": 15.277}
+{"t": 95.064, "sample": 5, "q": 20, "lat": 21.504}
+{"t": 95.094, "sample": 5, "q": 20, "lat": 29.298}
+{"t": 95.126, "sample": 5, "q": 20, "lat": 32.22}
+{"t": 95.485, "sample": 5, "q": 20, "rate": 2.5438}
+{"t": 95.796, "health": {"up": 133, "rx": 5771267, "temp": 86.6, "free": 73004, "low": 58880, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 95.812, "sample": 5, "q": 20, "lat": 16.326}
+{"t": 95.836, "sample": 5, "q": 20, "lat": 23.673}
+{"t": 95.853, "sample": 5, "q": 20, "lat": 16.699}
+{"t": 95.871, "sample": 5, "q": 20, "lat": 17.639}
+{"t": 96.237, "sample": 5, "q": 20, "rate": 2.4931}
+{"t": 96.575, "health": {"up": 134, "rx": 5805508, "temp": 86.6, "free": 71352, "low": 58880, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 96.593, "sample": 5, "q": 20, "lat": 17.125}
+{"t": 96.612, "sample": 5, "q": 20, "lat": 19.059}
+{"t": 96.627, "sample": 5, "q": 20, "lat": 14.421}
+{"t": 96.643, "sample": 5, "q": 20, "lat": 16.089}
+{"t": 97.103, "sample": 5, "q": 20, "rate": 1.9835}
+{"t": 97.47, "health": {"up": 135, "rx": 5843781, "temp": 86.6, "free": 73016, "low": 58880, "gap": 3249, "raw": 80, "client": [-44], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 101.627, "health": {"up": 139, "rx": 6026903, "temp": 84.6, "free": 72996, "low": 58880, "gap": 3249, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 101.627, "block": 5, "q": 20, "lat": [35.407, 16.513, 16.356, 16.41, 16.942, 18.976, 31.632, 15.79, 19.595, 18.705, 18.027, 15.289, 16.019, 35.009, 29.878, 15.657, 18.157, 26.466, 37.858, 18.003, 17.349, 16.918, 15.928, 16.054, 25.769, 26.212, 24.84, 15.474, 16.516, 15.85, 18.778, 21.148, 21.249, 21.502, 17.312, 14.766, 15.277, 21.504, 29.298, 32.22, 16.326, 23.673, 16.699, 17.639, 17.125, 19.059, 14.421, 16.089], "rates": [2.1285, 2.3046, 2.267, 2.2137, 2.2232, 2.5143, 2.2565, 2.2439, 2.4348, 2.5438, 2.4931, 1.9835], "signal": -35}
+{"t": 102.338, "health": {"up": 140, "rx": 6057574, "temp": 85.6, "free": 71524, "low": 58880, "gap": 3249, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 103.04, "health": {"up": 140, "rx": 6088276, "temp": 85.6, "free": 73008, "low": 58880, "gap": 3249, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 103.754, "health": {"up": 141, "rx": 6119535, "temp": 85.6, "free": 71524, "low": 58880, "gap": 3249, "raw": 80, "client": [-43], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 104.465, "health": {"up": 142, "rx": 6150710, "temp": 85.6, "free": 71516, "low": 58880, "gap": 3249, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 105.147, "health": {"up": 142, "rx": 6180104, "temp": 85.6, "free": 72992, "low": 58880, "gap": 3249, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 105.82, "health": {"up": 143, "rx": 6210445, "temp": 84.6, "free": 72980, "low": 58880, "gap": 3249, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 106.53, "health": {"up": 144, "rx": 6240948, "temp": 84.6, "free": 72824, "low": 58880, "gap": 3249, "raw": 80, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 107.231, "health": {"up": 144, "rx": 6271871, "temp": 85.6, "free": 71520, "low": 58880, "gap": 3249, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 107.231, "rollback": [19.727, 20.428]}
+{"t": 107.612, "setpoint": 11}
+{"t": 107.959, "health": {"up": 145, "rx": 6303539, "temp": 84.6, "free": 72832, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 107.975, "sample": 6, "q": 11, "lat": 16.295}
+{"t": 107.992, "sample": 6, "q": 11, "lat": 16.375}
+{"t": 108.013, "sample": 6, "q": 11, "lat": 20.698}
+{"t": 108.05, "sample": 6, "q": 11, "lat": 37.406}
+{"t": 108.36, "sample": 6, "q": 11, "rate": 2.9472}
+{"t": 108.683, "health": {"up": 146, "rx": 6335890, "temp": 85.6, "free": 72964, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 108.727, "sample": 6, "q": 11, "lat": 43.536}
+{"t": 108.768, "sample": 6, "q": 11, "lat": 41.516}
+{"t": 108.805, "sample": 6, "q": 11, "lat": 36.675}
+{"t": 108.821, "sample": 6, "q": 11, "lat": 16.153}
+{"t": 109.12, "sample": 6, "q": 11, "rate": 3.0571}
+{"t": 109.456, "health": {"up": 147, "rx": 6369291, "temp": 85.6, "free": 72964, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 109.472, "sample": 6, "q": 11, "lat": 16.107}
+{"t": 109.49, "sample": 6, "q": 11, "lat": 17.603}
+{"t": 109.508, "sample": 6, "q": 11, "lat": 17.565}
+{"t": 109.523, "sample": 6, "q": 11, "lat": 15.266}
+{"t": 109.889, "sample": 6, "q": 11, "rate": 2.4986}
+{"t": 110.247, "health": {"up": 147, "rx": 6403742, "temp": 85.6, "free": 73208, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 110.264, "sample": 6, "q": 11, "lat": 16.437}
+{"t": 110.283, "sample": 6, "q": 11, "lat": 19.884}
+{"t": 110.3, "sample": 6, "q": 11, "lat": 16.178}
+{"t": 110.332, "sample": 6, "q": 11, "lat": 32.081}
+{"t": 110.644, "sample": 6, "q": 11, "rate": 2.9248}
+{"t": 110.979, "health": {"up": 148, "rx": 6436334, "temp": 85.6, "free": 72968, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 111.001, "sample": 6, "q": 11, "lat": 21.534}
+{"t": 111.017, "sample": 6, "q": 11, "lat": 15.763}
+{"t": 111.048, "sample": 6, "q": 11, "lat": 30.856}
+{"t": 111.067, "sample": 6, "q": 11, "lat": 19.473}
+{"t": 111.411, "sample": 6, "q": 11, "rate": 2.6585}
+{"t": 111.757, "health": {"up": 149, "rx": 6469693, "temp": 85.6, "free": 72968, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 111.772, "sample": 6, "q": 11, "lat": 15.534}
+{"t": 111.81, "sample": 6, "q": 11, "lat": 38.04}
+{"t": 111.828, "sample": 6, "q": 11, "lat": 17.175}
+{"t": 111.845, "sample": 6, "q": 11, "lat": 17.094}
+{"t": 112.185, "sample": 6, "q": 11, "rate": 2.6868}
+{"t": 112.531, "health": {"up": 150, "rx": 6504186, "temp": 85.6, "free": 72748, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 112.548, "sample": 6, "q": 11, "lat": 16.989}
+{"t": 112.564, "sample": 6, "q": 11, "lat": 15.227}
+{"t": 112.6, "sample": 6, "q": 11, "lat": 36.319}
+{"t": 112.616, "sample": 6, "q": 11, "lat": 15.455}
+{"t": 112.936, "sample": 6, "q": 11, "rate": 2.8552}
+{"t": 113.293, "health": {"up": 150, "rx": 6537335, "temp": 85.6, "free": 72968, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 113.309, "sample": 6, "q": 11, "lat": 15.888}
+{"t": 113.327, "sample": 6, "q": 11, "lat": 17.807}
+{"t": 113.346, "sample": 6, "q": 11, "lat": 18.809}
+{"t": 113.363, "sample": 6, "q": 11, "lat": 17.527}
+{"t": 113.668, "sample": 6, "q": 11, "rate": 3.0055}
+{"t": 114.009, "health": {"up": 151, "rx": 6568541, "temp": 85.6, "free": 72984, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 114.024, "sample": 6, "q": 11, "lat": 15.356}
+{"t": 114.043, "sample": 6, "q": 11, "lat": 18.521}
+{"t": 114.081, "sample": 6, "q": 11, "lat": 38.461}
+{"t": 114.097, "sample": 6, "q": 11, "lat": 15.311}
+{"t": 114.444, "sample": 6, "q": 11, "rate": 2.631}
+{"t": 114.792, "health": {"up": 152, "rx": 6603412, "temp": 85.6, "free": 72852, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 114.808, "sample": 6, "q": 11, "lat": 15.705}
+{"t": 114.827, "sample": 6, "q": 11, "lat": 19.343}
+{"t": 114.846, "sample": 6, "q": 11, "lat": 18.636}
+{"t": 114.862, "sample": 6, "q": 11, "lat": 15.487}
+{"t": 115.263, "sample": 6, "q": 11, "rate": 2.2742}
+{"t": 115.585, "health": {"up": 153, "rx": 6638535, "temp": 85.6, "free": 72864, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 115.619, "sample": 6, "q": 11, "lat": 33.315}
+{"t": 115.637, "sample": 6, "q": 11, "lat": 17.733}
+{"t": 115.656, "sample": 6, "q": 11, "lat": 19.534}
+{"t": 115.672, "sample": 6, "q": 11, "lat": 16.158}
+{"t": 116.04, "sample": 6, "q": 11, "rate": 2.4828}
+{"t": 116.375, "health": {"up": 154, "rx": 6673154, "temp": 85.6, "free": 71376, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 116.395, "sample": 6, "q": 11, "lat": 20.244}
+{"t": 116.419, "sample": 6, "q": 11, "lat": 23.749}
+{"t": 116.437, "sample": 6, "q": 11, "lat": 18.122}
+{"t": 116.453, "sample": 6, "q": 11, "lat": 15.634}
+{"t": 116.831, "sample": 6, "q": 11, "rate": 2.4145}
+{"t": 117.176, "health": {"up": 154, "rx": 6707815, "temp": 85.6, "free": 72864, "low": 58880, "gap": 3249, "raw": 44, "client": [-50], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 117.195, "sample": 6, "q": 11, "lat": 19.161}
+{"t": 117.228, "sample": 6, "q": 11, "lat": 32.286}
+{"t": 117.252, "sample": 6, "q": 11, "lat": 23.825}
+{"t": 117.29, "sample": 6, "q": 11, "lat": 38.167}
+{"t": 117.63, "sample": 6, "q": 11, "rate": 2.6862}
+{"t": 117.984, "health": {"up": 155, "rx": 6742759, "temp": 85.6, "free": 73000, "low": 58880, "gap": 3249, "raw": 44, "client": [-51], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 122.159, "health": {"up": 159, "rx": 6926102, "temp": 84.6, "free": 71544, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 122.159, "block": 6, "q": 11, "lat": [16.295, 16.375, 20.698, 37.406, 43.536, 41.516, 36.675, 16.153, 16.107, 17.603, 17.565, 15.266, 16.437, 19.884, 16.178, 32.081, 21.534, 15.763, 30.856, 19.473, 15.534, 38.04, 17.175, 17.094, 16.989, 15.227, 36.319, 15.455, 15.888, 17.807, 18.809, 17.527, 15.356, 18.521, 38.461, 15.311, 15.705, 19.343, 18.636, 15.487, 33.315, 17.733, 19.534, 16.158, 20.244, 23.749, 18.122, 15.634, 19.161, 32.286, 23.825, 38.167], "rates": [2.9472, 3.0571, 2.4986, 2.9248, 2.6585, 2.6868, 2.8552, 3.0055, 2.631, 2.2742, 2.4828, 2.4145, 2.6862], "signal": -50}
+{"t": 122.539, "setpoint": 20}
+{"t": 122.873, "health": {"up": 160, "rx": 6957308, "temp": 84.6, "free": 72412, "low": 58880, "gap": 3249, "raw": 80, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 122.897, "sample": 7, "q": 20, "lat": 23.616}
+{"t": 122.926, "sample": 7, "q": 20, "lat": 28.878}
+{"t": 122.954, "sample": 7, "q": 20, "lat": 28.298}
+{"t": 122.978, "sample": 7, "q": 20, "lat": 23.428}
+{"t": 123.463, "sample": 7, "q": 20, "rate": 1.8822}
+{"t": 123.795, "health": {"up": 161, "rx": 6998227, "temp": 85.6, "free": 72992, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 123.816, "sample": 7, "q": 20, "lat": 20.517}
+{"t": 123.857, "sample": 7, "q": 20, "lat": 40.696}
+{"t": 123.873, "sample": 7, "q": 20, "lat": 15.884}
+{"t": 123.892, "sample": 7, "q": 20, "lat": 18.754}
+{"t": 124.271, "sample": 7, "q": 20, "rate": 2.4068}
+{"t": 124.599, "health": {"up": 162, "rx": 7033350, "temp": 85.6, "free": 73020, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 124.615, "sample": 7, "q": 20, "lat": 15.711}
+{"t": 124.63, "sample": 7, "q": 20, "lat": 15.426}
+{"t": 124.651, "sample": 7, "q": 20, "lat": 20.093}
+{"t": 124.67, "sample": 7, "q": 20, "lat": 18.905}
+{"t": 125.056, "sample": 7, "q": 20, "rate": 2.3641}
+{"t": 125.41, "health": {"up": 163, "rx": 7067885, "temp": 85.6, "free": 69272, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 125.431, "sample": 7, "q": 20, "lat": 20.59}
+{"t": 125.451, "sample": 7, "q": 20, "lat": 20.799}
+{"t": 125.467, "sample": 7, "q": 20, "lat": 15.008}
+{"t": 125.492, "sample": 7, "q": 20, "lat": 25.083}
+{"t": 125.902, "sample": 7, "q": 20, "rate": 2.2286}
+{"t": 126.242, "health": {"up": 163, "rx": 7105192, "temp": 86.6, "free": 73000, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 126.259, "sample": 7, "q": 20, "lat": 16.55}
+{"t": 126.278, "sample": 7, "q": 20, "lat": 18.763}
+{"t": 126.294, "sample": 7, "q": 20, "lat": 15.661}
+{"t": 126.312, "sample": 7, "q": 20, "lat": 17.887}
+{"t": 126.72, "sample": 7, "q": 20, "rate": 2.2376}
+{"t": 127.064, "health": {"up": 164, "rx": 7140970, "temp": 86.6, "free": 73000, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 127.08, "sample": 7, "q": 20, "lat": 16.378}
+{"t": 127.121, "sample": 7, "q": 20, "lat": 40.619}
+{"t": 127.138, "sample": 7, "q": 20, "lat": 16.774}
+{"t": 127.155, "sample": 7, "q": 20, "lat": 17.147}
+{"t": 127.489, "sample": 7, "q": 20, "rate": 2.7351}
+{"t": 127.827, "health": {"up": 165, "rx": 7174083, "temp": 86.6, "free": 73016, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 127.843, "sample": 7, "q": 20, "lat": 15.291}
+{"t": 127.858, "sample": 7, "q": 20, "lat": 15.621}
+{"t": 127.898, "sample": 7, "q": 20, "lat": 39.951}
+{"t": 127.914, "sample": 7, "q": 20, "lat": 15.247}
+{"t": 128.297, "sample": 7, "q": 20, "rate": 2.3814}
+{"t": 128.643, "health": {"up": 166, "rx": 7210676, "temp": 86.6, "free": 73012, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 128.662, "sample": 7, "q": 20, "lat": 19.478}
+{"t": 128.678, "sample": 7, "q": 20, "lat": 15.682}
+{"t": 128.697, "sample": 7, "q": 20, "lat": 18.359}
+{"t": 128.722, "sample": 7, "q": 20, "lat": 24.809}
+{"t": 129.103, "sample": 7, "q": 20, "rate": 2.3991}
+{"t": 129.439, "health": {"up": 167, "rx": 7245253, "temp": 86.6, "free": 73004, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 129.467, "sample": 7, "q": 20, "lat": 27.676}
+{"t": 129.484, "sample": 7, "q": 20, "lat": 17.277}
+{"t": 129.505, "sample": 7, "q": 20, "lat": 20.84}
+{"t": 129.543, "sample": 7, "q": 20, "lat": 38.344}
+{"t": 130.109, "sample": 7, "q": 20, "rate": 1.6157}
+{"t": 130.47, "health": {"up": 168, "rx": 7289784, "temp": 86.6, "free": 73216, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 130.485, "sample": 7, "q": 20, "lat": 14.753}
+{"t": 130.509, "sample": 7, "q": 20, "lat": 24.127}
+{"t": 130.537, "sample": 7, "q": 20, "lat": 27.785}
+{"t": 130.562, "sample": 7, "q": 20, "lat": 24.597}
+{"t": 130.949, "sample": 7, "q": 20, "rate": 2.3611}
+{"t": 131.303, "health": {"up": 168, "rx": 7326797, "temp": 86.6, "free": 72976, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 131.338, "sample": 7, "q": 20, "lat": 35.057}
+{"t": 131.39, "sample": 7, "q": 20, "lat": 51.738}
+{"t": 131.406, "sample": 7, "q": 20, "lat": 16.094}
+{"t": 131.431, "sample": 7, "q": 20, "lat": 24.508}
+{"t": 131.801, "sample": 7, "q": 20, "rate": 2.4715}
+{"t": 132.125, "health": {"up": 169, "rx": 7362869, "temp": 86.6, "free": 73240, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 132.141, "sample": 7, "q": 20, "lat": 16.088}
+{"t": 132.158, "sample": 7, "q": 20, "lat": 17.05}
+{"t": 132.174, "sample": 7, "q": 20, "lat": 15.472}
+{"t": 132.194, "sample": 7, "q": 20, "lat": 20.421}
+{"t": 132.633, "sample": 7, "q": 20, "rate": 2.0815}
+{"t": 132.98, "health": {"up": 170, "rx": 7399972, "temp": 86.6, "free": 71532, "low": 58880, "gap": 3249, "raw": 80, "client": [-48], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 137.184, "health": {"up": 174, "rx": 7584197, "temp": 85.6, "free": 72988, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 137.184, "block": 7, "q": 20, "lat": [23.616, 28.878, 28.298, 23.428, 20.517, 40.696, 15.884, 18.754, 15.711, 15.426, 20.093, 18.905, 20.59, 20.799, 15.008, 25.083, 16.55, 18.763, 15.661, 17.887, 16.378, 40.619, 16.774, 17.147, 15.291, 15.621, 39.951, 15.247, 19.478, 15.682, 18.359, 24.809, 27.676, 17.277, 20.84, 38.344, 14.753, 24.127, 27.785, 24.597, 35.057, 51.738, 16.094, 24.508, 16.088, 17.05, 15.472, 20.421], "rates": [1.8822, 2.4068, 2.3641, 2.2286, 2.2376, 2.7351, 2.3814, 2.3991, 1.6157, 2.3611, 2.4715, 2.0815], "signal": -39}
+{"t": 137.882, "health": {"up": 175, "rx": 7614563, "temp": 85.6, "free": 72988, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 138.595, "health": {"up": 176, "rx": 7646494, "temp": 85.6, "free": 72988, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 139.309, "health": {"up": 177, "rx": 7677963, "temp": 85.6, "free": 72996, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 140.009, "health": {"up": 177, "rx": 7708203, "temp": 85.6, "free": 72996, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 140.727, "health": {"up": 178, "rx": 7739924, "temp": 85.6, "free": 71528, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 141.447, "health": {"up": 179, "rx": 7771309, "temp": 85.6, "free": 72992, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 142.136, "health": {"up": 179, "rx": 7801795, "temp": 84.6, "free": 71524, "low": 58880, "gap": 3249, "raw": 80, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 142.822, "health": {"up": 180, "rx": 7832220, "temp": 85.6, "free": 73008, "low": 58880, "gap": 3249, "raw": 44, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 142.822, "rollback": [19.977, 20.663]}
+{"t": 143.454, "setpoint": 11}
+{"t": 143.793, "health": {"up": 181, "rx": 7874315, "temp": 84.6, "free": 73220, "low": 58880, "gap": 3249, "raw": 44, "client": [-46], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 143.828, "sample": 8, "q": 11, "lat": 34.263}
+{"t": 143.864, "sample": 8, "q": 11, "lat": 36.448}
+{"t": 143.89, "sample": 8, "q": 11, "lat": 25.412}
+{"t": 143.921, "sample": 8, "q": 11, "lat": 31.124}
+{"t": 144.213, "sample": 8, "q": 11, "rate": 3.1264}
+{"t": 144.551, "health": {"up": 182, "rx": 7907422, "temp": 85.6, "free": 71300, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 144.568, "sample": 8, "q": 11, "lat": 17.051}
+{"t": 144.588, "sample": 8, "q": 11, "lat": 19.7}
+{"t": 144.602, "sample": 8, "q": 11, "lat": 14.903}
+{"t": 144.634, "sample": 8, "q": 11, "lat": 31.261}
+{"t": 144.931, "sample": 8, "q": 11, "rate": 3.0755}
+{"t": 145.279, "health": {"up": 182, "rx": 7939101, "temp": 85.6, "free": 72996, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 145.297, "sample": 8, "q": 11, "lat": 17.762}
+{"t": 145.313, "sample": 8, "q": 11, "lat": 16.482}
+{"t": 145.329, "sample": 8, "q": 11, "lat": 16.049}
+{"t": 145.347, "sample": 8, "q": 11, "lat": 17.738}
+{"t": 145.689, "sample": 8, "q": 11, "rate": 2.6714}
+{"t": 146.025, "health": {"up": 183, "rx": 7971945, "temp": 85.6, "free": 72988, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 146.063, "sample": 8, "q": 11, "lat": 38.435}
+{"t": 146.081, "sample": 8, "q": 11, "lat": 17.603}
+{"t": 146.114, "sample": 8, "q": 11, "lat": 32.802}
+{"t": 146.139, "sample": 8, "q": 11, "lat": 25.003}
+{"t": 146.445, "sample": 8, "q": 11, "rate": 2.9863}
+{"t": 146.8, "health": {"up": 184, "rx": 8005724, "temp": 85.6, "free": 73008, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 146.816, "sample": 8, "q": 11, "lat": 16.086}
+{"t": 146.833, "sample": 8, "q": 11, "lat": 16.612}
+{"t": 146.869, "sample": 8, "q": 11, "lat": 36.007}
+{"t": 146.886, "sample": 8, "q": 11, "lat": 17.055}
+{"t": 147.252, "sample": 8, "q": 11, "rate": 2.5005}
+{"t": 147.599, "health": {"up": 185, "rx": 8040931, "temp": 85.6, "free": 72996, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 147.614, "sample": 8, "q": 11, "lat": 15.011}
+{"t": 147.651, "sample": 8, "q": 11, "lat": 36.877}
+{"t": 147.677, "sample": 8, "q": 11, "lat": 26.055}
+{"t": 147.706, "sample": 8, "q": 11, "lat": 29.23}
+{"t": 148.078, "sample": 8, "q": 11, "rate": 2.4619}
+{"t": 148.417, "health": {"up": 186, "rx": 8076474, "temp": 85.6, "free": 72888, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 148.437, "sample": 8, "q": 11, "lat": 19.691}
+{"t": 148.466, "sample": 8, "q": 11, "lat": 28.857}
+{"t": 148.5, "sample": 8, "q": 11, "lat": 34.47}
+{"t": 148.531, "sample": 8, "q": 11, "lat": 30.301}
+{"t": 148.888, "sample": 8, "q": 11, "rate": 2.5616}
+{"t": 149.261, "health": {"up": 186, "rx": 8113025, "temp": 85.6, "free": 72832, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 149.282, "sample": 8, "q": 11, "lat": 21.149}
+{"t": 149.305, "sample": 8, "q": 11, "lat": 22.721}
+{"t": 149.339, "sample": 8, "q": 11, "lat": 33.442}
+{"t": 149.355, "sample": 8, "q": 11, "lat": 15.937}
+{"t": 149.677, "sample": 8, "q": 11, "rate": 2.8341}
+{"t": 150.045, "health": {"up": 187, "rx": 8147927, "temp": 85.6, "free": 71396, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 150.191, "sample": 8, "q": 11, "lat": 146.646}
+{"t": 150.208, "sample": 8, "q": 11, "lat": 16.277}
+{"t": 150.223, "sample": 8, "q": 11, "lat": 14.945}
+{"t": 150.239, "sample": 8, "q": 11, "lat": 16.115}
+{"t": 150.879, "sample": 8, "q": 11, "rate": 1.4282}
+{"t": 151.239, "health": {"up": 188, "rx": 8200701, "temp": 85.6, "free": 73020, "low": 58880, "gap": 3249, "raw": 44, "client": [-47], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 151.289, "sample": 8, "q": 11, "lat": 49.869}
+{"t": 151.36, "sample": 8, "q": 11, "lat": 71.432}
+{"t": 151.398, "sample": 8, "q": 11, "lat": 37.662}
+{"t": 151.413, "sample": 8, "q": 11, "lat": 15.104}
+{"t": 152.248, "sample": 8, "q": 11, "rate": 1.0944}
+{"t": 152.604, "health": {"up": 190, "rx": 8260142, "temp": 84.6, "free": 72996, "low": 58880, "gap": 3249, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 152.653, "sample": 8, "q": 11, "lat": 48.009}
+{"t": 152.675, "sample": 8, "q": 11, "lat": 22.55}
+{"t": 152.691, "sample": 8, "q": 11, "lat": 15.524}
+{"t": 152.833, "sample": 8, "q": 11, "lat": 142.546}
+{"t": 153.162, "sample": 8, "q": 11, "rate": 2.7778}
+{"t": 153.522, "health": {"up": 191, "rx": 8300305, "temp": 85.6, "free": 72984, "low": 58880, "gap": 3249, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 157.689, "health": {"up": 195, "rx": 8482923, "temp": 84.6, "free": 72984, "low": 58880, "gap": 3249, "raw": 44, "client": [-45], "errors": {"fifoOverflows": 0, "frameErrors": 0, "badRecords": 0, "bufferFull": 0, "writeFailures": 0, "deafEvents": 0, "chunkWriteFailures": 0}, "brownout": false}}
+{"t": 157.689, "block": 8, "q": 11, "lat": [34.263, 36.448, 25.412, 31.124, 17.051, 19.7, 14.903, 31.261, 17.762, 16.482, 16.049, 17.738, 38.435, 17.603, 32.802, 25.003, 16.086, 16.612, 36.007, 17.055, 15.011, 36.877, 26.055, 29.23, 19.691, 28.857, 34.47, 30.301, 21.149, 22.721, 33.442, 15.937, 146.646, 16.277, 14.945, 16.115, 49.869, 71.432, 37.662, 15.104, 48.009, 22.55, 15.524, 142.546], "rates": [3.1264, 3.0755, 2.6714, 2.9863, 2.5005, 2.4619, 2.5616, 2.8341, 1.4282, 1.0944, 2.7778], "signal": -47}
+{"t": 158.089, "setpoint": 11}
