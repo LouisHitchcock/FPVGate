@@ -30,7 +30,7 @@ across mixed video systems including **Analog 5.8 GHz, DJI O3 / O4 / O4 Pro,
 Walksnail Avatar, and HDZero**. Open the timer in any phone or laptop browser
 and fly; no Raspberry Pi or app install required.
 
-**FPVGate v1.9.1 (stable)** with **FPVGate C5MK 1.3.1** adds Practice Mode,
+**FPVGate v1.9.1** (available in pre-releases) with **FPVGate C5MK 1.3.1** adds Practice Mode,
 live mid-race calibration and lap editing, a reworked announcer, Ethernet
 Static IP and SD stop-save resilience. See [What's new](#whats-new-in-191), the
 [release notes and downloads](https://github.com/LouisHitchcock/FPVGate/releases/latest)
