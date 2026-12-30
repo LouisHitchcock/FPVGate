@@ -1,0 +1,8 @@
+# FPVGate lcd_sim golden screen hashes (fnv1a64 of 240x320 RGB888 frame)
+# Format: <name> <16 hex digits>. Regenerate with LCDSIM_UPDATE_GOLDENS=1
+calib 8e3c36ffb778dca4
+pilot f29329e9ab42cf6d
+pilots4 2fc67e2252c59269
+pilots8 fb3cc1bd6fd409c5
+racing e582f60a19688d6c
+system 73906060dc06ed3b

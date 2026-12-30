@@ -1,0 +1,473 @@
+# FPVGate lcd_sim self-check: must pass with zero failures.
+# Covers boot overlay, page swipe chain (pilots skipped at count 1 / included
+# at count > 1), swipe end stops, diagonal rejection, swipes starting on
+# controls, vertical scrolling on every page, brightness slider drag, pilot
+# tile taps / selection / tap slop, and pilots count -> 1 fallback.
+
+# ---- boot overlay -----------------------------------------------------------
+expect boot on
+expect page racing
+wait 200
+expect text Booting
+expect countdown off
+expect finish off
+boot
+wait 100
+expect boot off
+expect notext Booting
+expect page racing
+expect text START RACE
+
+# ---- swipe chain right->left at pilots count 1 (Pilots page skipped) --------
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilot
+expect text System
+swipe 200 200 40 200 8 200
+wait 100
+expect page calib
+expect text RSSI Calibration
+swipe 200 200 40 200 8 200
+wait 100
+expect page system
+expect text System Settings
+swipe 200 200 40 200 8 200
+wait 100
+expect page system
+
+# ---- swipe chain left->right: system -> calib -> pilot -> racing -> stop ----
+swipe 40 200 200 200 8 200
+wait 100
+expect page calib
+swipe 40 200 200 200 8 200
+wait 100
+expect page pilot
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+
+# ---- swipe starting on a control is tested on START at the end ---------------
+expect start 0
+
+# ---- pilots grid: count 3, chain includes Pilots page, tiles/taps/selection --
+pilots 3
+wait 100
+expect page racing
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilots
+expect text P1
+expect text P2
+expect text P3
+expect notext P4
+expect text 210
+expect text L3 5658
+expect text L2 5695
+expect px 60 32 00AAFF
+expect sel 0
+expect callback 0
+
+# diagonal swipe (40/40) is rejected and does not select on a tile
+swipe 90 100 50 60 8 200
+wait 100
+expect page pilots
+expect callback 0
+expect sel 0
+
+# tap tile 1 -> select seat 1 (highlight moves, callback fires, sticks)
+tap 170 100
+wait 100
+expect callback 1
+expect sel 1
+expect selected 1
+expect px 170 32 00AAFF
+expect px 60 32 313031
+wait 250
+expect sel 1
+expect callback 1
+
+# tap tile 2 -> select seat 2
+tap 60 200
+wait 100
+expect callback 2
+expect sel 2
+expect px 90 176 00AAFF
+expect px 170 32 313031
+
+# swipe starting on a tile switches page without selecting
+swipe 90 250 30 250 8 200
+wait 100
+expect page pilot
+expect callback 2
+expect sel 2
+
+# swipe back to pilots, then tap slop: press on a tile, move 30 px, release
+swipe 30 200 200 200 8 200
+wait 100
+expect page pilots
+down 60 100
+wait 30
+move 60 130
+wait 30
+up
+wait 100
+expect page pilots
+expect callback 2
+expect sel 2
+
+# chain with Pilots included, both directions (no wrap at either end)
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilot
+swipe 200 200 40 200 8 200
+wait 100
+expect page calib
+swipe 200 200 40 200 8 200
+wait 100
+expect page system
+swipe 200 200 40 200 8 200
+wait 100
+expect page system
+swipe 40 200 200 200 8 200
+wait 100
+expect page calib
+swipe 40 200 200 200 8 200
+wait 100
+expect page pilot
+swipe 40 200 200 200 8 200
+wait 100
+expect page pilots
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilots
+
+# count -> 1 while on Pilots returns to Racing
+pilots 1
+wait 100
+expect page racing
+expect sel 0
+expect callback 2
+
+# ---- vertical scroll + brightness slider on the System page ----------------
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilot
+swipe 200 200 40 200 8 200
+wait 100
+expect page calib
+swipe 200 200 40 200 8 200
+wait 100
+expect page system
+expect scroll 0
+expect text 100%
+# vertical drag on a blank area: stays on system, no click, no deep sleep
+swipe 120 200 120 60 10 300
+wait 500
+expect page system
+expect scroll 0
+expect deepsleep 0
+expect text System Settings
+# brightness slider drag: value changes, stays on system
+swipe 150 116 50 116 8 200
+wait 200
+expect page system
+expect notext 100%
+expect deepsleep 0
+
+# ---- vertical scroll on Calib, Pilot, Racing --------------------------------
+swipe 40 200 200 200 8 200
+wait 100
+expect page calib
+expect scroll 0
+swipe 120 280 120 140 10 300
+wait 800
+expect page calib
+expect scroll 100 110
+swipe 40 200 200 200 8 200
+wait 100
+expect page pilot
+expect scroll 0
+swipe 120 280 120 140 10 300
+wait 800
+expect page pilot
+expect scroll 30 40
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+expect scroll 0
+swipe 120 260 120 120 10 300
+wait 800
+expect page racing
+expect scroll 100 200
+expect text START RACE
+expect start 0
+expect deepsleep 0
+
+# ---- swipe starting on a control (START RACE button, scrolled up): the page
+# ---- switches but the button must not fire its click / start a countdown ----
+swipe 200 163 40 163 8 200
+wait 100
+expect page pilot
+expect countdown off
+expect start 0
+
+# ---- regression: drags starting on CLICKED controls cancel the click in ANY -----
+# ---- direction (reported: vertical drag on Sleep on the non-scrolling System ----
+# ---- page still fired CLICKED -> deep sleep). Clean taps must still fire. -------
+
+# End state above: pilot page, count 1, racing scrolled. Go back to Racing, top.
+expect page pilot
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+swipe 120 100 120 300 10 300
+wait 600
+expect scroll 0
+
+# vertical drag starting on START RACE: page scrolls, no click, no countdown
+expect start 0
+swipe 120 312 120 220 8 200
+wait 300
+expect page racing
+expect start 0
+expect countdown off
+swipe 120 100 120 300 10 300
+wait 600
+expect scroll 0
+
+# clean tap START RACE fires the countdown; start request lands when it ends
+tap 120 312
+wait 150
+expect countdown on
+expect start 0
+wait 11200
+expect countdown off
+expect start 1
+expect stop 0
+
+# vertical drag starting on STOP must not stop the race
+swipe 120 312 120 220 8 200
+wait 300
+expect page racing
+expect stop 0
+expect finish off
+swipe 120 100 120 300 10 300
+wait 600
+expect scroll 0
+
+# clean tap STOP still fires (STOPPED overlay + stop request)
+tap 120 312
+wait 150
+expect stop 1
+expect finish on
+wait 2300
+expect finish off
+
+# CLEAR: scroll racing so START/CLEAR are in view (scroll ~86)
+swipe 120 280 120 200 8 200
+wait 300
+expect scroll 70 110
+expect clear 0
+# vertical drag starting on CLEAR must not clear
+swipe 120 269 120 200 8 200
+wait 300
+expect page racing
+expect clear 0
+swipe 120 100 120 300 10 300
+wait 600
+expect scroll 0
+swipe 120 280 120 200 8 200
+wait 300
+expect scroll 70 110
+# clean tap CLEAR still fires
+tap 120 269
+wait 150
+expect clear 1
+
+# System page: vertical drag starting on the Sleep button must NOT deep sleep
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilot
+swipe 200 200 40 200 8 200
+wait 100
+expect page calib
+swipe 200 200 40 200 8 200
+wait 100
+expect page system
+expect scroll 0
+expect deepsleep 0
+swipe 120 266 120 150 8 200
+wait 300
+expect page system
+expect text System Settings
+expect deepsleep 0
+# 20 px horizontal drag on Sleep: below swipe threshold, still a drag -> no click
+swipe 124 266 104 266 4 120
+wait 200
+expect page system
+expect deepsleep 0
+# brightness slider drag still adjusts brightness and never deep sleeps
+swipe 150 116 50 116 8 200
+wait 200
+expect page system
+expect notext 100%
+expect deepsleep 0
+# clean tap on Sleep still fires deep sleep
+tap 124 266
+wait 100
+expect deepsleep 1
+
+# ============================================================================
+# External race state (extstate) + countdown start/cancel request counters
+# ============================================================================
+
+# Back to Racing at scroll top (end state above: System page, count 1).
+swipe 40 200 200 200 8 200
+wait 100
+expect page calib
+swipe 40 200 200 200 8 200
+wait 100
+expect page pilot
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+swipe 120 100 120 300 10 300
+wait 600
+expect scroll 0
+expect countdownstart 1
+expect countdowncancel 0
+expect start 1
+expect stop 1
+expect clear 1
+expect finish off
+expect countdown off
+expect text START RACE
+expect notext STOP
+
+# --- extstate started: hides START RACE, shows STOP, no overlays ------------
+extstate started
+expect page racing
+expect notext START RACE
+expect text STOP
+expect countdown off
+expect finish off
+shot ext_started
+
+# --- extstate stopped: STOPPED overlay + START RACE back, STOP hidden; the
+# --- finish overlay auto-hides after 2 s (START RACE label stays visible under
+# --- the translucent overlay; 'notext STOP' cannot be checked while the
+# --- STOPPED label itself is visible because STOP is a substring) ------------
+extstate stopped
+expect page racing
+expect finish on
+expect text STOPPED
+expect text START RACE
+expect countdown off
+shot ext_stopped
+wait 2300
+expect finish off
+expect notext STOPPED
+expect text START RACE
+expect notext STOP
+
+# --- extstate cleared removes an active STOPPED overlay and resets buttons ---
+extstate stopped
+wait 50
+expect finish on
+expect text STOPPED
+extstate cleared
+expect finish off
+expect notext STOPPED
+expect page racing
+expect text START RACE
+expect notext STOP
+expect countdown off
+
+# --- tap START RACE: countdown overlay + countdownstart request consumed -----
+# (the earlier START tap at line ~248 already consumed one countdownstart)
+expect countdownstart 1
+expect start 1
+tap 120 312
+wait 150
+expect countdown on
+expect text Tap to cancel
+expect countdownstart 2
+expect stop 1
+deltas
+
+# Tapping the countdown overlay cancels it (previous KNOWN GAP: STOP position
+# was unreachable by touch). The overlay disappears, START RACE is re-enabled
+# and still visible, main consumes countdowncancel, and no start request lands.
+tap 120 312
+wait 150
+expect page racing
+expect countdown off
+expect notext Tap to cancel
+expect countdowncancel 1
+expect countdownstart 2
+expect start 1
+expect stop 1
+expect text START RACE
+expect notext STOP
+
+# Tapping the "Tap to cancel" hint label itself (non-clickable child) also
+# cancels: start a fresh countdown, then tap the bottom-centre hint position.
+tap 120 312
+wait 150
+expect countdown on
+expect text Tap to cancel
+expect countdownstart 3
+expect start 1
+tap 120 290
+wait 150
+expect page racing
+expect countdown off
+expect notext Tap to cancel
+expect countdowncancel 2
+expect countdownstart 3
+expect start 1
+expect text START RACE
+
+# --- external started while countdown is active cancels countdown + swaps ----
+tap 120 312
+wait 150
+expect countdown on
+expect text Tap to cancel
+expect countdownstart 4
+expect countdowncancel 2
+expect start 1
+extstate started
+expect countdown off
+expect notext Tap to cancel
+expect page racing
+expect notext START RACE
+expect text STOP
+expect finish off
+expect countdownstart 4
+expect countdowncancel 2
+expect stop 1
+shot ext_started_from_countdown
+
+# --- extstate cleared resets cleanly (START RACE back, no overlays/buttons) ---
+extstate cleared
+expect countdown off
+expect finish off
+expect page racing
+expect text START RACE
+expect notext STOP
+expect notext STOPPED
+expect start 1
+expect stop 1
+expect clear 1
+expect countdownstart 4
+expect countdowncancel 2
+deltas

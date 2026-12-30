@@ -1,0 +1,16 @@
+# Deliberately failing script: every line below is expected to fail one check
+# or command. Running it must exit non-zero (see `sim: N check(s), M failed`).
+# Use this to verify that failures are reported and propagate to the exit code.
+expect page pilots                 # FAIL: on racing
+expect text NO_SUCH_LABEL          # FAIL: absent
+expect notext FPVGate              # FAIL: visible
+expect px 0 0 FF00FF               # FAIL: wrong colour at (0,0)
+expect countdown on                # FAIL: not active
+expect finish on                   # FAIL: not active
+expect boot off                    # FAIL: boot overlay still active
+expect sel 3                       # FAIL: selected 0
+expect callback 1                  # FAIL: 0 callbacks
+expect start 1                     # FAIL: 0 starts
+expect scroll 50                   # FAIL: racing scroll is 0
+waitfor 50 text GO!                # FAIL: timeout
+bogus_command 1 2                  # FAIL: unknown command

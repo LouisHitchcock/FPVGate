@@ -50,6 +50,7 @@ bool C5RaceControl::requestStartAfterCountdown(uint32_t timestamp) {
     if (accepted) {
         countdownRequested_ = true;
         countdownActive_ = true;
+        countdownLcdOwned_ = false;
         // As requestStart(): the last race's timestamp would make Stop ignore
         // the countdown, and its roster would pass for the coming race's.
         status_ = {};
@@ -57,6 +58,47 @@ bool C5RaceControl::requestStartAfterCountdown(uint32_t timestamp) {
         requestedTimestamp_ = timestamp;
         countdownUntilMs_ = deadline;
         event_ = "starting";
+    }
+    portEXIT_CRITICAL(&mux_);
+    return accepted;
+}
+
+bool C5RaceControl::requestLcdCountdownStart(uint32_t timestamp) {
+    if (!config_ || config_->getReceiverRadio() != 2) return false;
+    const bool eventStart = events_ && config_->getEventMode();
+    if (!eventStart && config_->getMaxLaps() >= C5MultiPilot::MAX_RACE_LAPS) return false;
+    bool racer = false;
+    for (uint8_t i = 0; i < 8; ++i)
+        racer |= config_->getC5Frequency(i) && ((config_->getC5RaceMask() >> i) & 1);
+    if (!eventStart && !racer) return false;
+    portENTER_CRITICAL(&mux_);
+    const bool accepted = !status_.running && !status_.busy && !status_.saveFailed;
+    if (accepted) {
+        status_ = {};
+        status_.busy = true;
+        countdownRequested_ = false;   // LCD is already showing its own countdown
+        countdownActive_ = true;
+        countdownLcdOwned_ = true;
+        requestedTimestamp_ = timestamp;
+        // Safety ceiling only: completeCountdownStart() moves the deadline to
+        // now when the LCD reaches GO; this deadline cancels a lost countdown.
+        countdownUntilMs_ = millis() + 13000u;
+        event_ = "starting";
+    }
+    portEXIT_CRITICAL(&mux_);
+    return accepted;
+}
+
+bool C5RaceControl::cancelCountdown() {
+    portENTER_CRITICAL(&mux_);
+    const bool accepted = countdownActive_ && !status_.running;
+    if (accepted) {
+        countdownActive_ = false;
+        countdownRequested_ = false;
+        countdownLcdOwned_ = false;
+        stopAfterStart_ = false;
+        status_.busy = false;
+        event_ = "cancelled";
     }
     portEXIT_CRITICAL(&mux_);
     return accepted;
@@ -73,7 +115,10 @@ bool C5RaceControl::consumeCountdownRequest() {
 bool C5RaceControl::completeCountdownStart() {
     portENTER_CRITICAL(&mux_);
     const bool accepted = countdownActive_ && !status_.running && status_.busy && !status_.saveFailed;
-    if (accepted) countdownUntilMs_ = millis();
+    if (accepted) {
+        countdownUntilMs_ = millis();
+        countdownLcdOwned_ = false;   // countdown confirmed: start on the next update()
+    }
     portEXIT_CRITICAL(&mux_);
     return accepted;
 }
@@ -152,6 +197,18 @@ void C5RaceControl::update() {
         }
         countdownActive_ = false;
         countdownRequested_ = false;
+        const bool lcdOwned = countdownLcdOwned_;
+        countdownLcdOwned_ = false;
+        if (lcdOwned) {
+            // The LCD never reached GO (hung): free the gate instead of
+            // starting a race nobody confirmed.
+            status_ = {};
+            status_.error = "Start was not confirmed";
+            stopAfterStart_ = false;
+            event_ = "startFailed";
+            portEXIT_CRITICAL(&mux_);
+            return;
+        }
         command_ = Command::Start;
     }
     command = command_;

@@ -1,0 +1,48 @@
+# Page swipes, control taps (deltas), and swiping from a control without
+# firing its click.
+boot
+wait 100
+expect page racing
+
+# Racing -> Pilot (pilots count 1 skips the Pilots page); tap the Pilot controls
+swipe 200 200 40 200 8 200
+wait 100
+expect page pilot
+expect text System
+tap 199 85            # System >
+wait 120
+expect page pilot
+deltas
+tap 49 173            # Band <
+wait 120
+deltas
+tap 199 173           # Band >
+wait 120
+deltas
+tap 49 261            # Channel <
+wait 120
+deltas
+
+# Back to Racing; a swipe starting on the START RACE button switches page and
+# must not fire the button's click (no countdown, no start request)
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+expect start 0
+expect countdown off
+swipe 200 304 40 304 8 300
+wait 100
+expect page pilot
+expect start 0
+expect countdown off
+swipe 40 200 200 200 8 200
+wait 100
+expect page racing
+
+# A plain tap on START RACE does fire the click (countdown starts)
+tap 120 304
+wait 80
+expect page racing
+expect countdown on
+expect start 0
+deltas

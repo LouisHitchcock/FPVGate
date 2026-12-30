@@ -70,7 +70,7 @@ only in expert mode. They are not part of the release packages.
 | --- | --- | --- | --- | --- | --- |
 | ESP32-S3 Super Mini | `ESP32S3SuperMini` | 4 MB / `0x290000` | No | No | [Wiring](wiring/ESP32-S3-SuperMini.md) |
 | LilyGO T-Energy S3 | `LilyGOTEnergyS3` | 8 MB layout / `0x410000` | No | Yes (built in, GPIO3) | [Wiring](wiring/LilyGO-T-Energy-S3.md) |
-| Waveshare ESP32-S3-LCD-2 | `WaveshareESP32S3LCD2` | 16 MB chip, 8 MB layout / `0x410000` | No | Yes (built in, GPIO5) | [Wiring](wiring/Waveshare-ESP32-S3-LCD-2.md) |
+| Waveshare ESP32-S3-LCD-2 | `WaveshareESP32S3LCD2` | 16 MB / `0x610000` | No | Yes (built in, GPIO5) | [Wiring](wiring/Waveshare-ESP32-S3-LCD-2.md) |
 | XIAO ESP32S3 Plus | `XIAOS3Plus` | 16 MB / `0x610000` | No | Yes | [Wiring](wiring/XIAO-ESP32S3-Plus.md) |
 
 Not buildable release targets: `targets/FPVGateLCDAIO.ini` exists but is not

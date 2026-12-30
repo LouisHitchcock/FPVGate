@@ -69,7 +69,7 @@ class Webserver : public TransportInterface {
     void sendLapToMaster(uint32_t lapTimeMs);
     
     // Public triggers (used by LCD UI to invoke the same logic as HTTP handlers)
-    void triggerStart();
+    bool triggerStart();
     void triggerStop();
     void triggerClearLaps();
     void triggerConfigUpdated();  // Notify web clients that config changed from LCD

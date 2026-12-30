@@ -48,6 +48,8 @@ byte ID derived from it, the same way ExpressLRS does.
   no beep means it was refused.
 - Stop only works during a race, or to retry a failed save, as the Stop button
   does.
+- On a gate with a touchscreen, tapping the countdown cancels the start. The
+  switch is still in the Start position, so flip it off and on to start again.
 - Losing the radio link never stops a race.
 - The radio sends each change once. If the gate misses one, the next flip looks
   like a repeat and is ignored; the status says so. Flip off and on again.

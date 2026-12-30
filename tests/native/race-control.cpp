@@ -355,6 +355,62 @@ int main() {
         assert(!f.control.status().running);
     }
     {
+        // Cancelling from the LCD stops an ELRS countdown on the gate itself.
+        Fixture f;
+        assert(!f.control.cancelCountdown());
+        assert(f.control.requestStartAfterCountdown());
+        f.control.takeStateEvent();
+        assert(f.control.cancelCountdown());
+        assert(std::string(f.control.takeStateEvent()) == "cancelled");
+        assert(!f.control.consumeCountdownRequest() && !f.control.status().busy);
+        g_nowUs += 20000000;
+        f.control.update();
+        assert(!f.control.completeCountdownStart()); // a late GO starts nothing
+        f.control.update();
+        assert(!f.control.status().running && f.timer.starts == 0);
+        // A Stop sent before the cancel must not end the next race.
+        assert(f.control.requestStartAfterCountdown());
+        f.control.requestStop();
+        assert(f.control.cancelCountdown());
+        f.start();
+        assert(!f.control.cancelCountdown() && f.control.status().running);
+    }
+    {
+        // LCD countdown: GO starts it; cancelled or past the ceiling it cannot.
+        Fixture f;
+        assert(f.control.requestLcdCountdownStart());
+        assert(!f.control.consumeCountdownRequest()); // LCD already shows it
+        g_nowUs += 10600000;
+        f.control.update();
+        assert(!f.control.status().running);
+        assert(f.control.completeCountdownStart());
+        f.control.update();
+        assert(f.control.status().running && f.timer.starts == 1);
+        f.control.requestStop(); f.control.update();
+        assert(f.control.requestLcdCountdownStart());
+        assert(f.control.cancelCountdown() && !f.control.completeCountdownStart());
+        assert(f.control.requestLcdCountdownStart());
+        f.control.takeStateEvent();
+        g_nowUs += 13000000;
+        f.control.update();
+        assert(std::string(f.control.takeStateEvent()) == "startFailed");
+        assert(!f.control.status().busy && f.control.status().error[0]);
+        assert(!f.control.completeCountdownStart());
+        f.control.update();
+        assert(!f.control.status().running && f.timer.starts == 1);
+    }
+    {
+        // ELRS reaches its deadline first: the LCD's GO is refused, and the
+        // race it would have started is already running.
+        Fixture f;
+        assert(f.control.requestStartAfterCountdown());
+        g_nowUs += 10600000;
+        f.control.update();
+        assert(f.control.status().running);
+        assert(!f.control.completeCountdownStart());
+        assert(f.control.status().running && f.timer.starts == 1);
+    }
+    {
         Fixture f(1, 0, 1);
         f.detector.setPassStream(true); // RH owns its own race/limits.
         f.start();

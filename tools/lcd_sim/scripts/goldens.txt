@@ -1,0 +1,34 @@
+# Golden screens: hashes in tools/lcd_sim/goldens/screens.txt.
+# Run normally to compare. Re-record all with:
+#   LCDSIM_UPDATE_GOLDENS=1 tools/lcd_sim/build/lcdsim tools/lcd_sim/scripts/goldens.txt
+# (or use `golden NAME record` for a single screen).
+# Default feed state: RSSI 0, timers 0, battery '---', WiFi off, boot dismissed.
+boot
+wait 150
+golden racing
+
+pilots 8
+wait 100
+swipe 200 200 40 200 8 200
+wait 150
+expect page pilots
+golden pilots8
+
+pilots 4
+wait 150
+golden pilots4
+
+swipe 200 200 40 200 8 200
+wait 150
+expect page pilot
+golden pilot
+
+swipe 200 200 40 200 8 200
+wait 150
+expect page calib
+golden calib
+
+swipe 200 200 40 200 8 200
+wait 150
+expect page system
+golden system

@@ -147,7 +147,7 @@ class GateSyncTests(unittest.TestCase):
         web = (ROOT / "lib/WEBSERVER/webserver.cpp").read_text(encoding="utf-8")
         self.assertNotIn("HTTPClient", web)
         self.assertNotIn("releaseRx", web)
-        for start in ("void Webserver::triggerStart()", "auto handleStart = "):
+        for start in ("bool Webserver::triggerStart()", "auto handleStart = "):
             body = web[web.index(start):][:2600]
             self.assertLess(body.index("timer->start()"), body.index("Command::Start"))
 

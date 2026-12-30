@@ -39,7 +39,7 @@ Select the environment explicitly:
 | `WaveshareS3ETH` | W5500 Ethernet board, 16 MB |
 | `ESP32S3SuperMini` | Retained 4 MB custom target |
 | `LilyGOTEnergyS3` | Retained custom target, 8 MB layout |
-| `WaveshareESP32S3LCD2` | Retained LCD target, pioarduino, 8 MB layout on 16 MB flash |
+| `WaveshareESP32S3LCD2` | Retained LCD target, pioarduino, 16 MB layout |
 | `XIAOS3Plus` | Retained 16 MB custom target |
 | `FPVGateC5MKAIO_EMAProbe` | Bench isolation only, inherited C5MK AIO environment |
 

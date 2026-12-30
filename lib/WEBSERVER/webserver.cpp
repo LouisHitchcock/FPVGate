@@ -495,15 +495,17 @@ void Webserver::finishSdMountRetry(bool mounted, bool busy) {
     sdRetry_.store(busy ? SdRetry::Busy : mounted ? SdRetry::Mounted : SdRetry::Failed);
 }
 
-void Webserver::triggerStart() {
-    if (sdRetry_.load() == SdRetry::Mounting || sdSetup_.active()) return;
+bool Webserver::triggerStart() {
+    if (sdRetry_.load() == SdRetry::Mounting || sdSetup_.active()) return false;
     if (conf->getReceiverRadio() == 2 && c5RaceControl) {
-        c5RaceControl->completeCountdownStart();
-        return;
+        // GO only confirms an armed countdown. If it was cancelled, timed out
+        // or already started the race, a late GO must not start another.
+        return c5RaceControl->completeCountdownStart();
     }
     timer->start();
     gateSync_.command(GateSync::Command::Start);
     pendingRaceState = "started";
+    return true;
 }
 
 void Webserver::triggerStop() {
