@@ -27,6 +27,14 @@
 - Leader colour ignores the Gate 1 pass when it compares lap times, follows C5 pilots in every mode, and gives equal lap counts to whoever got there first.
 - Broadcast overlay: the first crossing of a single-pilot race is Gate 1, not lap 1.
 
+- Touchscreen (Waveshare LCD):
+  - The board now uses its full 16 MB flash, because this version no longer fits the old layout. Updating from an earlier version needs one full USB flash.
+  - The Pilots tab shows up to eight C5 pilots. Tap one to edit its band, channel and thresholds.
+  - Tap the countdown to cancel it. This cancels the race itself, including one started from ELRS or an open web page.
+  - A race started on the LCD shows its countdown on open web pages, and the LCD's buttons follow races started elsewhere.
+  - The Racing tab shows the selected pilot's laps, lap clock and best laps when several pilots race. It stayed empty before.
+  - System, Band and Channel reach every band a C5 can tune. RaceBand frequencies are shared between systems, so System used to loop between DJI and HDZero.
+
 - RX5808 races (single receiver) no longer lose or mix laps:
   - Each race starts with an empty lap table. Laps from the last race used to carry over, so max laps could end the next one on its first pass.
   - If the gate does not answer Stop, the race stays running on the page with Stop still available. Lap and heat limits keep trying.
