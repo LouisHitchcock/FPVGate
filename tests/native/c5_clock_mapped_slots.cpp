@@ -1,9 +1,9 @@
-// Regression: every C5 slot must show RSSI when scan records are clock-mapped
-// the way C5Link maps them.
+// Regression: every C5 slot must show RSSI even when samples are stamped ahead
+// of the S3's clock.
 //
-// C5Link sets clockOffset = min(receipt - t0), so a record's first slot lands on
-// its receipt time and slot i on receipt + dt_i: later slots are stamped up to a
-// cycle ahead of the S3's clock when C5MultiPilot reads them. With the shared
+// C5Link once set clockOffset = min(receipt - t0), so a record's first slot landed
+// on its receipt time and slot i on receipt + dt_i: later slots were stamped up to
+// a cycle ahead when C5MultiPilot read them. With the shared
 // median, an unsigned sample age wrapped there, reset the per-slot filters on
 // almost every sample and left R3-R8 at 0 on the AIO (fixed in 64e0559).
 //

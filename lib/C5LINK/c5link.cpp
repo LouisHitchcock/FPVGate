@@ -688,7 +688,15 @@ void C5Link::handleRecord(uint32_t nowMs) {
 
     uint32_t t0;
     memcpy(&t0, p + 2, sizeof(t0));
-    const uint32_t candidate = micros() - t0;
+    // The record is sent after its last sample, so measure from that one:
+    // from t0, later slots would be stamped ahead of this clock.
+    uint16_t lastDt = 0;
+    for (uint8_t i = 0; i < slots; ++i) {
+        const uint8_t *slot = p + 7 + 4u * i;
+        const uint16_t dt = (uint16_t)(slot[2] | (slot[3] << 8));
+        if (!(slot[1] & 0x80u) && dt > lastDt) lastDt = dt;
+    }
+    const uint32_t candidate = micros() - (t0 + lastDt);
     const int32_t late = (int32_t)(candidate - clockOffset_);
     if (!clockValid_ || late < 0) {
         clockOffset_ = candidate;
