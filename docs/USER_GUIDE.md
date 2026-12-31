@@ -10,7 +10,7 @@ for wiring, flashing and SD preparation. Every control is listed in the
 | --- | --- |
 | Wi-Fi access point | Join `FPVGate_XXXX`, password `fpvgate1`; open `http://192.168.4.1` |
 | Wi-Fi station | **Configuration > Connections > Wi-Fi network**, apply (the gate restarts), then use the router-assigned address or `http://fpvgate.local` |
-| USB networking | Native USB on the six shipping boards; open `http://192.168.7.1` (Windows/Linux) |
+| USB networking | Native USB on the six shipping boards; open `http://192.168.7.1` (macOS/Windows/Linux) |
 | Ethernet (S3-ETH) | DHCP; after the fallback timeout (default 45 s) `192.168.8.1/24`; or a Static IP |
 
 `http://fpvgate.local` needs mDNS. Use IP addresses when several gates share

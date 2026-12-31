@@ -1,6 +1,6 @@
 # USB networking
 
-FPVGate v1.9.1 exposes RNDIS networking and CDC serial together on the six
+FPVGate v1.9.1 exposes a USB network adapter and CDC serial together on the six
 shipping targets: `ESP32S3`, `SeeedXIAOESP32S3`, `FPVGateAIO`,
 `FPVGateC5MKAIO`, `FPVGateSolo` and `WaveshareS3ETH`. It is enabled by `FPVGATE_USB_NET`;
 the community Plus, LCD, LilyGO and Super Mini targets do not define that
@@ -8,11 +8,26 @@ flag. User-facing setup for every connection type: [Networking](NETWORKING.md).
 
 ## Connect
 
-Use a data cable on the S3's native USB port. Windows/Linux should enumerate
+Use a data cable on the S3's native USB port. The computer should show
 a network adapter and serial port. The gate is `192.168.7.1/24` and normally
 leases `192.168.7.2` to the host. Open `http://192.168.7.1`; there is no
 COM-port connection step in the browser. The serial port is for diagnostics
-and flashing. macOS cannot use this RNDIS transport; use Wi-Fi or Ethernet.
+and flashing.
+
+## NCM and RNDIS
+
+The gate starts as a CDC-NCM adapter, which macOS, Linux and Windows 11 support without a download. Windows 10 has no automatic NCM driver. If the host configures the gate but does not turn the NCM interface on within 8 seconds, the gate disconnects for a second and returns as RNDIS. The serial port disconnects with it. The gate returns to NCM after the USB bus has been suspended for 3 seconds, which happens when the cable is unplugged and also when the computer sleeps.
+
+The two modes use different USB serial numbers (NCM adds `-NCM`), so Windows does not apply the driver it remembers for one to the other. `mode` and `modeSwitches` in `/api/usbnet/status` show the current mode and how often it changed since boot.
+
+| Host | Tested with the NCM and RNDIS build |
+| --- | --- |
+| macOS 27 | NCM: page loads and an hour of mixed requests without a failure |
+| Windows 11 | NCM: 300 requests without a failure. Replug and sleep not tested |
+| Windows 10 | Not tested |
+| Linux | Not tested. The notes below are from the RNDIS-only build |
+
+Windows 11 rejects an NCM adapter that advertises an NTB alignment divisor below 4 and reports Code 10. TinyUSB 0.17 to 0.21 advertised 1. Keep the value in `ncm_device.c` at 4.
 
 Wi-Fi remains available. S3-ETH suspends USB networking while an Ethernet
 link is connected; its USB descriptors/serial port can remain visible even
@@ -76,7 +91,7 @@ and the [hardware validation procedure](engineering/LINUX_USB_RNDIS_INVESTIGATIO
 ## Implementation
 
 The shipping legacy-core environments use espressif32 6.9.0 / Arduino-ESP32
-2.0.17. Their target flags select native TinyUSB, RNDIS and CDC and enable
+2.0.17. Their target flags select native TinyUSB, the USB network and CDC and enable
 linker wrappers. Do not assume those fixes can be dropped unchanged into the
 pioarduino LCD target.
 
@@ -99,7 +114,7 @@ Useful endpoints include:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `/api/usbnet/status` | DHCP counters, RNDIS readiness, early RX drops, pool and transfer counters |
+| `/api/usbnet/status` | DHCP counters, USB mode, interface readiness, early RX drops, pool and transfer counters |
 | `/api/usbnet/regs` | Low-level endpoint/register diagnostics |
 | `/api/system/info` | Board/build, memory, app and filesystem sizes |
 | `/version` | Device firmware label |

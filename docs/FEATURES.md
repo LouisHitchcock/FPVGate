@@ -11,13 +11,13 @@ for operating steps and [Hardware](HARDWARE_GUIDE.md) for board differences.
 | --- | --- |
 | Wi-Fi AP | `FPVGate_XXXX`, `fpvgate1`, `192.168.4.1`; 2.4 GHz, channel 6, maximum four AP clients |
 | Wi-Fi station | Saved SSID/password, router-assigned IP, initial failure fallback to AP |
-| USB RNDIS | `192.168.7.1/24`, Windows/Linux, six shipping environments |
+| USB network (NCM, RNDIS fallback) | `192.168.7.1/24`, macOS/Windows/Linux, six shipping environments |
 | Ethernet | W5500 on S3-ETH: DHCP, then the Static/Fallback IP (default `192.168.8.1/24`) after the DHCP Fallback Timeout (default 45 s, 5-120 s); or Static IP immediately on link-up. See [Networking](NETWORKING.md) |
 
 HTTP is port 80; the browser uses SSE `/events`. CDC serial remains for
 diagnostics/flashing, not the current browser connection. USB is full-speed;
 12 Mbit/s signaling is not a measured application throughput guarantee.
-RNDIS is not supported by macOS. On S3-ETH, Ethernet link-up suspends USB
+On S3-ETH, Ethernet link-up suspends USB
 networking while Wi-Fi remains available.
 
 ## Receiver modules and timing

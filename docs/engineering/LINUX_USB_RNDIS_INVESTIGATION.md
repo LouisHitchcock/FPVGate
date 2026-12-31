@@ -139,7 +139,7 @@ natural lease renewal. Avoid releasing the uplink adapter.
 | Second USB-enabled hardware configuration | Verify a non-AIO target and the intended Ethernet/USB switching on Waveshare S3-ETH. Confirm two units report distinct host MACs. |
 
 Collect `/api/usbnet/status` from Wi-Fi when USB fails, and again after
-recovery. `rndisDataReady` describes RNDIS packet-filter negotiation.
+recovery. `mode` is `ncm` or `rndis`, and `dataReady` says whether the host has turned that network interface on.
 `rxBeforeReady` includes any frame dropped before application IPv4
 readiness, including while USB networking is intentionally suspended.
 `dhcp.ready` reports the USB DHCP socket. DHCP reply counters reflect
