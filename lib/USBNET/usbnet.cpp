@@ -1,8 +1,8 @@
 #ifdef FPVGATE_USB_NET
 #include "usbnet.h"
-#include "usbnet_diagnostics.h"
+#include "usbnet_drivers.h"
+#include "usbnet_mode.h"
 #include "esp32-hal-tinyusb.h"
-#include "device/usbd_pvt.h"
 #include "class/net/net_device.h"
 #include "esp_netif.h"
 #include "esp_netif_defaults.h"
@@ -22,14 +22,16 @@
 
 extern "C" {
 uint8_t tud_network_mac_address[6] = {0x02, 0, 0, 0, 0, 1};
+CFG_TUSB_MEM_ALIGN uint8_t usbnet_rx_buffer[USBNET_RX_BUFFER_SIZE];
+CFG_TUSB_MEM_ALIGN uint8_t usbnet_tx_buffer[USBNET_TX_BUFFER_SIZE];
 esp_err_t usbnet_dhcp_start(struct netif *interface);
 void usbnet_dhcp_stop(struct netif *interface);
 }
 
 static esp_netif_t *netif;
 // Set only once the netif is fully up and lwIP can accept input. The USB
-// stack is started by the core in app_main(), so RNDIS can reach
-// data_initialized and the host can start sending BEFORE usbnet_begin()
+// stack is started by the core in app_main(), so the host can
+// activate the network interface and start sending BEFORE usbnet_begin()
 // runs. Handing a packet to esp_netif_receive() before lwIP is ready
 // aborts in tcpip_inpkt ("Invalid mbox") - confirmed by core dump.
 static std::atomic<bool> netifReady{false};
@@ -58,7 +60,8 @@ static std::atomic<uint32_t> inCtl{0}, inInt{0}, inSize{0}, inFifo{0}, inFifoCon
 
 static void sampleDriverStatus() {
     usbnet_driver_status_t status = {};
-    usbnet_driver_status(&status);
+    if (usbnet_is_rndis()) rndis_driver_status(&status);
+    else ncm_driver_status(&status);
     rxArmFailures = status.arm_failures;
     rxErrors = status.rx_errors;
     lastRxLength = status.last_rx_length;
@@ -90,22 +93,8 @@ struct SendAttempt {
     bool sent;
 };
 
-static uint16_t descriptor(uint8_t *dst, uint8_t *itf) {
-    uint8_t notification = tinyusb_get_free_in_endpoint();
-    uint8_t data = tinyusb_get_free_duplex_endpoint();
-    if (!notification || !data) return 0;
-    uint8_t str = tinyusb_add_string_descriptor("FPVGate USB Network");
-    const uint8_t desc[] = {
-        TUD_RNDIS_DESCRIPTOR(*itf, str, static_cast<uint8_t>(0x80 | notification), 8,
-                             data, static_cast<uint8_t>(0x80 | data), 64)
-    };
-    memcpy(dst, desc, sizeof(desc));
-    *itf += 2;
-    return sizeof(desc);
-}
-
-// Arduino starts USB before setup(). Slot zero makes RNDIS precede CDC;
-// USBMSC must not be used alongside this module.
+// Arduino starts USB before setup(). Slot zero puts the network before CDC,
+// which Windows needs for RNDIS. USBMSC must not be used alongside this module.
 class RegisterUsbNet {
 public:
     RegisterUsbNet() {
@@ -115,20 +104,25 @@ public:
             tud_network_mac_address[0] = (mac[0] | 2) & 0xfe;
         }
         registrationResult = tinyusb_enable_interface(
-            USB_INTERFACE_MSC, TUD_RNDIS_DESC_LEN, descriptor);
+            USB_INTERFACE_MSC, TUD_CDC_NCM_DESC_LEN, usbnet_mode_descriptor);
     }
 };
 static RegisterUsbNet registration;
 
 extern "C" const usbd_class_driver_t *usbd_app_driver_get_cb(uint8_t *count) {
-    static const usbd_class_driver_t driver = {
+    static const usbd_class_driver_t drivers[] = {{
+#if CFG_TUSB_DEBUG >= CFG_TUD_LOG_LEVEL
+        "NCM",
+#endif
+        ncmd_init, ncmd_reset, ncmd_open, ncmd_control_xfer_cb, ncmd_xfer_cb, nullptr
+    }, {
 #if CFG_TUSB_DEBUG >= CFG_TUD_LOG_LEVEL
         "RNDIS",
 #endif
-        netd_init, netd_reset, netd_open, netd_control_xfer_cb, netd_xfer_cb, nullptr
-    };
-    *count = 1;
-    return &driver;
+        rndisd_init, rndisd_reset, rndisd_open, rndisd_control_xfer_cb, rndisd_xfer_cb, nullptr
+    }};
+    *count = 2;
+    return drivers;
 }
 
 // All TinyUSB transmit operations run on its task. A bounded queue owns
@@ -136,9 +130,12 @@ extern "C" const usbd_class_driver_t *usbd_app_driver_get_cb(uint8_t *count) {
 static void sendOnUsbTask(void *arg) {
     ++txCallbacks;
     auto *attempt = static_cast<SendAttempt *>(arg);
-    attempt->sent = tud_ready() && tud_network_can_xmit(attempt->packet->length);
+    const bool rndis = usbnet_is_rndis();
+    const uint16_t length = attempt->packet->length;
+    attempt->sent = tud_ready() && (rndis ? rndis_can_xmit(length) : ncm_can_xmit(length));
     if (attempt->sent) {
-        tud_network_xmit(attempt->packet, attempt->packet->length);
+        if (rndis) rndis_xmit(attempt->packet, length);
+        else ncm_xmit(attempt->packet, length);
         ++txSent;
     }
     sampleDriverStatus();
@@ -265,7 +262,7 @@ extern "C" bool tud_network_recv_cb(const uint8_t *src, uint16_t len) {
             esp_netif_receive(netif, copy, len, nullptr);
         }
     }
-    // RNDIS renews the OUT transfer when false is returned. No recursive renew.
+    // The driver renews the OUT transfer. No recursive renew.
     return false;
 }
 
@@ -310,7 +307,9 @@ void usbnet_print_status(void) {
         txCallbacks.load(), static_cast<unsigned>(uxQueueMessagesWaiting(txQueue)));
     Serial.printf("[USB EP] state=0x%x arm_fail=%u rx_error=%u last_rx=%u\n",
         endpointState.load(), rxArmFailures.load(), rxErrors.load(), lastRxLength.load());
-    Serial.printf("[USB RNDIS] ctrl=%u report=%u msgs=%u last_msg=0x%x state=%u\n",
+    Serial.printf("[USB MODE] %s data=%d switches=%u\n", usbnet_is_rndis() ? "RNDIS" : "NCM",
+        (int)(usbnet_is_rndis() ? usbnet_rndis_data_ready() : ncm_data_ready()), usbnet_mode_switches());
+    Serial.printf("[USB CTRL] ctrl=%u report=%u msgs=%u last_msg=0x%x state=%u\n",
         ctrlCalls.load(), reportCalls.load(), rndisMsgs.load(),
         lastRndisMsg.load(), rndisState.load());
     Serial.printf("[USB TX] in_fail=%u in_done=%u defer_lost=%u pool=%u/%u low=%u\n",
@@ -336,7 +335,9 @@ void usbnet_print_status(void) {
 void usbnet_counters(usbnet_counters_t *counters) {
     counters->rx = rxPackets.load();
     counters->rx_before_ready = rxBeforeReady.load();
-    counters->rndis_data_ready = usbnet_rndis_data_ready();
+    counters->rndis = usbnet_is_rndis();
+    counters->data_ready = counters->rndis ? usbnet_rndis_data_ready() : ncm_data_ready();
+    counters->mode_switches = usbnet_mode_switches();
     counters->queued = txQueued.load();
     counters->sent = txSent.load();
     counters->dropped = txDropped.load();
@@ -411,6 +412,7 @@ esp_err_t usbnet_begin(void) {
     }
     netif = created;
     usbnet_txfe_start();
+    usbnet_mode_start();
     esp_netif_action_start(netif, nullptr, 0, nullptr);
     if (!esp_netif_is_netif_up(netif)) return ESP_FAIL;
     startupResult = esp_netif_tcpip_exec(startDhcp, esp_netif_get_netif_impl(netif));
