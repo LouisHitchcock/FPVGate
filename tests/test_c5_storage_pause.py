@@ -53,3 +53,17 @@ int main(){
             subprocess.run([compiler, '-std=c++17', str(path / 'test.cpp'), '-o', str(path / 'test.exe')],
                            check=True, capture_output=True)
             subprocess.run([str(path / 'test.exe')], check=True, capture_output=True)
+
+    def test_selftest_pauses_c5_around_flash_writes(self):
+        source = (ROOT / 'lib/WEBSERVER/webserver.cpp').read_text(encoding='utf-8')
+        start = source.index('server.on("/api/selftest"')
+        block = source[start:start + 3000]
+        pause_idx = block.index('c5Link->pauseForStorage()')
+        storage_idx = block.index('selftest->testStorage()')
+        littlefs_idx = block.index('selftest->testLittleFS()')
+        eeprom_idx = block.index('selftest->testEEPROM()')
+        resume_idx = block.index('c5Link->resumeAfterStorage()')
+        self.assertLess(pause_idx, storage_idx)
+        self.assertLess(storage_idx, littlefs_idx)
+        self.assertLess(littlefs_idx, eeprom_idx)
+        self.assertLess(eeprom_idx, resume_idx)

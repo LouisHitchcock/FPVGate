@@ -5065,9 +5065,14 @@ EEPROM:\n";
         tests.push_back(selftest->testRaceHistory(history));
         tests.push_back(selftest->testWebServer());
         tests.push_back(selftest->testOTA());
+        // Pause C5 streaming before SPI flash writes (LittleFS, EEPROM, and
+        // LittleFS-backed Storage) so flash cache disable cannot overflow the
+        // non-IRAM UART RX FIFO.
+        const bool pausedC5ForFlash = usesC5 && c5Link && c5Link->pauseForStorage();
         tests.push_back(selftest->testStorage());
         tests.push_back(selftest->testLittleFS());
         tests.push_back(selftest->testEEPROM());
+        if (pausedC5ForFlash) c5Link->resumeAfterStorage();
         tests.push_back(selftest->testWiFi());
         tests.push_back(selftest->testBattery());
         tests.push_back(selftest->testTrackManager());
