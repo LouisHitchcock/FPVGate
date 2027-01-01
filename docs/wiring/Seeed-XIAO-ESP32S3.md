@@ -1,45 +1,67 @@
 # Seeed Studio XIAO ESP32S3 wiring
 
-Alpha branch mapping from `lib/CONFIG/config.h`. Environment: `SeeedXIAOESP32S3`.
-GPIO numbers are not physical header positions.
+![XIAO ESP32S3 + RX5808 wiring diagram](diagrams/xiao-s3-rx5808.svg)
 
-## Pin configuration
-
-| Signal | Pin / GPIO |
+| | |
 | --- | --- |
-| RX5808 RSSI | D2 / GPIO3 |
-| RX5808 DATA / CH1 | D4 / GPIO5 |
-| RX5808 SELECT / CH2 | D5 / GPIO6 |
-| RX5808 CLOCK / CH3 | D3 / GPIO4 |
-| SD CS | D1 / GPIO2 |
-| SD SCK | D8 / GPIO7 |
-| SD MOSI | D9 / GPIO8 |
-| SD MISO | D10 / GPIO9 |
-| Battery divider midpoint | D0 / GPIO1 |
-| Active buzzer | D6 / GPIO43 |
-| WS2812 data; count | D7 / GPIO44; 2 LEDs |
-| Onboard user LED | GPIO21 |
-| C5 host TX / RX | D3 / GPIO4; D4 / GPIO5 |
+| Status | **Official shipping board** (FPVGate v1.9.1) |
+| Firmware environment | `SeeedXIAOESP32S3` (flasher: *Seeed Studio XIAO ESP32S3 (8MB)*) |
+| Flash layout | 8 MB, filesystem at `0x410000` |
+| USB networking | Yes (`http://192.168.7.1`) |
+| Battery monitoring | Compiled in; needs an external divider on D0 |
 
-## Board-specific notes
+The same pin map is used internally by the prebuilt **FPVGate Novacore AIO**
+(factory-wired) and by the [XIAO ESP32S3 Plus](XIAO-ESP32S3-Plus.md). Want up to
+eight pilots? Wire an ESP32-C5 instead of the RX5808:
+[XIAO S3 + C5 diagram](diagrams/xiao-s3-c5mk.svg) and the
+[C5 multi-pilot guide](../C5_MULTI_PILOT.md#wiring).
 
-Use the 8 MB XIAO S3 build; the Plus has its own `XIAOS3Plus` target and 16 MB layout. The bare XIAO has no battery divider on D0: fit an external divider before connecting a battery sense lead. C5 UART uses the RX5808 CLOCK/DATA pins, so disconnect those RX5808 control wires when fitting a C5. XIAO C5 D4/D5 refer to GPIO23/24, not the same numbers as the S3. USB networking is enabled on `SeeedXIAOESP32S3`. AIO and Solo have their own board identities and LED counts; use their matching firmware.
+## Pin map
 
-## Power and setup
+| Signal | XIAO label | ESP32-S3 GPIO |
+| --- | --- | --- |
+| RX5808 RSSI | D2 | GPIO3 |
+| RX5808 CH1 / DATA | D4 | GPIO5 |
+| RX5808 CH2 / SELECT (LE) | D5 | GPIO6 |
+| RX5808 CH3 / CLOCK | D3 | GPIO4 |
+| microSD CS | D1 | GPIO2 |
+| microSD SCK | D8 | GPIO7 |
+| microSD MOSI | D9 | GPIO8 |
+| microSD MISO | D10 | GPIO9 |
+| Active buzzer | D6 | GPIO43 |
+| WS2812 / NeoPixel data (2 LEDs) | D7 | GPIO44 |
+| Battery divider midpoint | D0 | GPIO1 |
+| Onboard user LED | - | GPIO21 |
+| C5 link: S3 TX to C5 RX | D3 | GPIO4 |
+| C5 link: S3 RX from C5 TX | D4 | GPIO5 |
 
-Use a regulated board supply, common ground and 3.3 V signal levels.
-SD cards need 3.3 V at the card; check whether the breakout includes a regulator.
-Match an RX5808 carrier's VCC to its regulator/input specification.
-Optional buzzers must stay within the GPIO drive rating or use a transistor.
-There is no GPIO Wi-Fi/RotorHazard mode switch in this firmware.
+## Notes
 
-Build and upload both firmware and web assets from the repository root:
+- **RX5808 or C5, not both.** The C5 UART uses D3/D4, the same pins as RX5808
+  CLOCK/DATA. Disconnect the RX5808 control wires before fitting a C5.
+- **D-labels are board-local.** XIAO C5 D4/D5 are GPIO23/24, not the S3's
+  GPIO5/6.
+- The bare XIAO has **no battery divider** on D0. Fit R1/R2 before connecting a
+  battery lead; see [Battery monitoring](../BATTERY_MONITORING.md).
+- microSD: **up to 32 GB, formatted FAT32**, with 3.3 V at the card.
+- Use a 330 Ω series resistor on the NeoPixel data line and a 470-1000 µF
+  capacitor across the LED supply.
+
+## Power
+
+Use a regulated 5 V supply (USB-C or the 5V pad), a common ground for every
+module, and 3.3 V logic on every GPIO. Power the RX5808 carrier to its own
+regulator specification; most carriers accept 5 V. Keep buzzers within the
+GPIO drive rating or switch them with a transistor.
+
+## Build from source
 
 ```sh
 pio run -e SeeedXIAOESP32S3 -t upload
 pio run -e SeeedXIAOESP32S3 -t uploadfs
 ```
 
-Back up races before filesystem uploads. See the [hardware guide](../HARDWARE_GUIDE.md),
-[battery guide](../BATTERY_MONITORING.md) and
-[C5 receiver guide](../C5_MULTI_PILOT.md) for the rest of the procedure.
+Back up races before any filesystem upload. Enclosures for this board:
+[3D print files](https://fpvgate.xyz/print-files.html) (XIAO + RX5808 and
+XIAO + Novacore cases). See also the [hardware guide](../HARDWARE_GUIDE.md) and
+the [calibration guide](../CALIBRATION_GUIDE.md).

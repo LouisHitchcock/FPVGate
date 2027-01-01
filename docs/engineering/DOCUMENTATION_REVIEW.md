@@ -9,7 +9,7 @@ deploy the website/bot, flash hardware or change the firmware.
 The follow-on code pass now implements gate-side C5 Event result recording,
 schedule progression, frozen roster/rules, revision conflict protection and
 reconciliation with already saved history after reboot. See
-[Event progression](GATE_EVENT_PROGRESSION.md) for the contract and hardware
+[Event progression](../GATE_EVENT_PROGRESSION.md) for the contract and hardware
 checklist. It also repairs the manual release workflow: filesystem failure is
 fatal, the canonical packager supplies actual bootloaders/partition offsets and
 boot_app0, and all delivered layouts receive checksums. Missing inputs fail
@@ -37,7 +37,7 @@ native-test and library READMEs, the integration README, and versioned
 release notes. Current procedures were reconciled with code; attribution
 and dated release/experiment results remain historical records.
 
-The [documentation index](README.md) links the current guide set. Main changes:
+The [documentation index](../README.md) links the current guide set. Main changes:
 
 | Area | Correction |
 | --- | --- |

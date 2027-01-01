@@ -52,6 +52,8 @@ int ethnet_w5500_rxbuf_kb(void);
 // PHYCFGR just after Ethernet started.
 int ethnet_boot_phycfgr(void);
 void ethnet_ip_string(char *out, size_t len);   // "" without an address
+void ethnet_configure(bool staticEnabled, const uint8_t ip[4], const uint8_t subnet[4],
+                      const uint8_t gateway[4], const uint8_t dns[4], uint8_t dhcpTimeoutSec);
 
 #ifdef __cplusplus
 }

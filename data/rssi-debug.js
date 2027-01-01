@@ -262,11 +262,6 @@
       buildC5Chart();
       buildLegend();
       renderC5Header();
-  }
-
-  function setConnected(ok, key, fallback) {
-    if (ok) {
-      connDot.classList.add('connected');
     } else {
       if (typeof cfg.enterRssi === 'number') enterRssi = cfg.enterRssi;
       if (typeof cfg.exitRssi === 'number') exitRssi = cfg.exitRssi;
@@ -281,6 +276,12 @@
     }
   }
 
+  function setConnected(ok, key, fallback) {
+    if (ok) {
+      connDot.classList.add('connected');
+    } else {
+      connDot.classList.remove('connected');
+    }
     if (key) {
       lastStatusKey = key;
       connLabel.textContent = tr(key, fallback);

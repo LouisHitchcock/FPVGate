@@ -31,15 +31,65 @@ static volatile bool isStatic;
 static volatile unsigned long linkUpMs;
 static esp_ip4_addr_t address;
 static int bootPhycfgr = -1;
+static bool cfgStatic = false;
+static uint8_t cfgIp[4] = {192, 168, 8, 1};
+static uint8_t cfgSubnet[4] = {255, 255, 255, 0};
+static uint8_t cfgGateway[4] = {0, 0, 0, 0};
+static uint8_t cfgDns[4] = {0, 0, 0, 0};
+static unsigned long cfgTimeoutMs = ETHNET_DHCP_TIMEOUT_MS;
+
+static void applyConfiguredStaticIp(const char *reason) {
+    if (!netif) return;
+    esp_netif_dhcpc_stop(netif);
+    esp_netif_ip_info_t ip = {};
+    IP4_ADDR(&ip.ip, cfgIp[0], cfgIp[1], cfgIp[2], cfgIp[3]);
+    IP4_ADDR(&ip.netmask, cfgSubnet[0], cfgSubnet[1], cfgSubnet[2], cfgSubnet[3]);
+    IP4_ADDR(&ip.gw, cfgGateway[0], cfgGateway[1], cfgGateway[2], cfgGateway[3]);
+    isStatic = true;
+    if (esp_netif_set_ip_info(netif, &ip) == ESP_OK) {
+        if (cfgDns[0] || cfgDns[1] || cfgDns[2] || cfgDns[3]) {
+            esp_netif_dns_info_t dns = {};
+            dns.ip.type = ESP_IPADDR_TYPE_V4;
+            IP4_ADDR(&dns.ip.u_addr.ip4, cfgDns[0], cfgDns[1], cfgDns[2], cfgDns[3]);
+            esp_netif_set_dns_info(netif, ESP_NETIF_DNS_MAIN, &dns);
+        }
+        address = ip.ip;
+        hasIp = true;
+        DEBUG("[ETH] %s: %u.%u.%u.%u\n", reason, cfgIp[0], cfgIp[1], cfgIp[2], cfgIp[3]);
+    }
+}
+
+void ethnet_configure(bool staticEnabled, const uint8_t ip[4], const uint8_t subnet[4],
+                      const uint8_t gateway[4], const uint8_t dns[4], uint8_t dhcpTimeoutSec) {
+    cfgStatic = staticEnabled;
+    if (ip && (ip[0] || ip[1] || ip[2] || ip[3])) memcpy(cfgIp, ip, 4);
+    if (subnet && (subnet[0] || subnet[1] || subnet[2] || subnet[3])) memcpy(cfgSubnet, subnet, 4);
+    if (gateway) memcpy(cfgGateway, gateway, 4);
+    if (dns) memcpy(cfgDns, dns, 4);
+    const uint8_t secs = (dhcpTimeoutSec >= 5 && dhcpTimeoutSec <= 120) ? dhcpTimeoutSec : 45;
+    cfgTimeoutMs = (unsigned long)secs * 1000UL;
+    if (!netif || !linkUp) return;
+    if (cfgStatic) {
+        applyConfiguredStaticIp("Static IP applied");
+    } else if (isStatic) {
+        isStatic = false;
+        hasIp = false;
+        linkUpMs = millis();
+        esp_netif_dhcpc_start(netif);
+        DEBUG("[ETH] Switched to DHCP (fallback after %u s)\n", (unsigned)secs);
+    }
+}
 
 // A new link may be a different network: drop the old address and ask for
-// one again, even after falling back to the fixed one.
+// one again, unless Static IP mode is explicitly configured.
 static void onEthEvent(void *, esp_event_base_t, int32_t id, void *) {
     switch (id) {
         case ETHERNET_EVENT_CONNECTED:
             linkUpMs = millis();
             linkUp = true;
-            if (isStatic && netif) {
+            if (cfgStatic) {
+                applyConfiguredStaticIp("Static IP on link up");
+            } else if (isStatic && netif) {
                 isStatic = false;
                 esp_netif_dhcpc_start(netif);
             }
@@ -138,19 +188,12 @@ int ethnet_boot_phycfgr(void) { return bootPhycfgr; }
 
 void ethnet_update(unsigned long nowMs) {
     if (!netif || !linkUp || hasIp || isStatic) return;
-    if (!ethnetDhcpExpired(nowMs, linkUpMs, ETHNET_DHCP_TIMEOUT_MS)) return;
-    // No DHCP server answered: a cable straight to a computer.
-    esp_netif_dhcpc_stop(netif);
-    esp_netif_ip_info_t ip = {};
-    IP4_ADDR(&ip.ip, 192, 168, 8, 1);
-    IP4_ADDR(&ip.gw, 0, 0, 0, 0);
-    IP4_ADDR(&ip.netmask, 255, 255, 255, 0);
-    isStatic = true;
-    if (esp_netif_set_ip_info(netif, &ip) == ESP_OK) {
-        address = ip.ip;
-        hasIp = true;
-        DEBUG("[ETH] No DHCP after %lu s: fixed address 192.168.8.1\n", (unsigned long)(ETHNET_DHCP_TIMEOUT_MS / 1000));
+    if (cfgStatic) {
+        applyConfiguredStaticIp("Static IP applied");
+        return;
     }
+    if (!ethnetDhcpExpired(nowMs, linkUpMs, cfgTimeoutMs)) return;
+    applyConfiguredStaticIp("No DHCP, fixed fallback address");
 }
 
 bool ethnet_link_up(void) { return linkUp; }

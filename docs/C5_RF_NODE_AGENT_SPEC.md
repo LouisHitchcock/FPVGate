@@ -1,6 +1,7 @@
 # ESP32-C5 receiver integration contract
 
-This is the alpha S3/C5 integration reference, replacing the early
+This is the S3/C5 integration reference (FPVGate v1.9.1 with C5MK 1.3.1),
+replacing the early
 single-frequency-only build specification. C5 firmware is maintained separately
 in [FPVGateC5MK](https://github.com/LouisHitchcock/FPVGateC5MK).
 The S3 implementation is `lib/C5LINK/c5link.h/.cpp` and
@@ -15,7 +16,7 @@ peak detection, browser/API presentation and C5 race completion/storage.
 Select `receiverRadio=2`; C5MK AIO enforces this value.
 
 UART is 921600 baud, 8N1, no hardware flow control, 3.3 V logic.
-Cross TX/RX and share ground. Host pins are board-specific: XIAO S3/AIO/Solo
+Cross TX/RX and share ground. Host pins are board-specific: XIAO S3 / Novacore AIO / C5MK AIO
 use TX GPIO4/RX GPIO5; DevKitC and S3-ETH use TX43/RX44.
 C5 RX/TX depend on its board (XIAO C5 GPIO23/24 versus C5-Zero GPIO4/5).
 The [user wiring guide](C5_MULTI_PILOT.md#what-you-need) has the connection table.
@@ -90,7 +91,7 @@ Nominal 20 ms SD review frames are a separate, lower-resolution recording
 pipeline. Their plotted peaks must not be treated as the full-rate detector
 input or proof of absolute physical timing accuracy.
 The production EMA remains enabled; `FPVGateC5MKAIO_EMAProbe` is diagnostic
-only. See [the post-soak evidence](RH_POST_SOAK_INVESTIGATION.md).
+only. See [the post-soak evidence](engineering/RH_POST_SOAK_INVESTIGATION.md).
 
 ## Firmware update contract
 

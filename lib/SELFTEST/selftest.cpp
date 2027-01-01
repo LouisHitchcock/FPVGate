@@ -400,6 +400,19 @@ TestResult SelfTest::testConfig(Config* config) {
     uint8_t  enterRssi = config->getEnterRssi();
     uint8_t  exitRssi  = config->getExitRssi();
 
+    // The C5 keeps a channel per pilot, so the single-pilot one may be off.
+    if (config->getReceiverRadio() == 2) {
+        uint8_t pilots = 0;
+        for (uint8_t i = 0; i < 8; ++i) {
+            if (!config->getC5Frequency(i)) continue;
+            ++pilots;
+            if (config->getC5EnterRssi(i) <= config->getC5ExitRssi(i)) {
+                return makeFail("Configuration", String("Pilot ") + String(i + 1) + ": Enter must be above Exit", start);
+            }
+        }
+        return pilots ? makePass("Configuration", String(pilots) + " C5 pilots set up", start)
+                      : makeFail("Configuration", "No C5 pilot has a channel", start);
+    }
     if (freq < 5300 || freq > 5950) {
         return makeFail("Configuration", String("Invalid frequency: ") + freq, start);
     }
@@ -459,9 +472,12 @@ TestResult SelfTest::testTrackManager() {
     if (!storage) {
         return makeFail("Track Manager", "Storage not available", start);
     }
-    bool tracksFileExists = storage->exists("/tracks.json");
+    std::vector<String> files;
+    unsigned tracks = 0;
+    storage->listDir("/tracks", files);
+    for (const String& name : files) if (name.endsWith(".json")) ++tracks;
     return makePass("Track Manager",
-                    tracksFileExists ? "tracks.json found" : "No tracks configured yet",
+                    tracks ? String(tracks) + " tracks stored" : String("No tracks configured yet"),
                     start);
 }
 
@@ -591,7 +607,12 @@ String SelfTest::getResultsJSON() {
         JsonObject test = testsArray.add<JsonObject>();
         test["name"]     = result.name;
         test["status"]   = result.statusString();    // "pass" | "fail" | "skip"
-        test["passed"]   = result.passed();          // legacy (skip counts as not-failed)
+        if (result.skipped()) {
+            test["passed"] = nullptr;
+        } else {
+            test["passed"] = result.passed();
+        }
+        test["skipped"]  = result.skipped();
         test["details"]  = result.details;
         test["duration"] = result.duration_ms;
     }

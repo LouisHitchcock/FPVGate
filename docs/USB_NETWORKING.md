@@ -1,9 +1,10 @@
 # USB networking
 
-Current alpha exposes RNDIS networking and CDC serial together on the six
-shipping targets: `ESP32S3`, `SeeedXIAOESP32S3`, `FPVGateAIO`, `FPVGateSolo`,
-`FPVGateC5MKAIO` and `WaveshareS3ETH`. It is enabled by `FPVGATE_USB_NET`;
-retained Plus, LCD, LilyGO and Super Mini targets do not define that flag.
+FPVGate v1.9.1 exposes RNDIS networking and CDC serial together on the six
+shipping targets: `ESP32S3`, `SeeedXIAOESP32S3`, `FPVGateAIO`,
+`FPVGateC5MKAIO`, `FPVGateSolo` and `WaveshareS3ETH`. It is enabled by `FPVGATE_USB_NET`;
+the community Plus, LCD, LilyGO and Super Mini targets do not define that
+flag. User-facing setup for every connection type: [Networking](NETWORKING.md).
 
 ## Connect
 
@@ -22,6 +23,55 @@ After flashing, power-cycle if the board stays in its bootloader. Check the
 native-versus-UART connector and close serial monitors before trying another
 flash. BOOT recovery is available if normal firmware does not start.
 See [user connection instructions](USER_GUIDE.md#connecting-to-fpvgate).
+
+## Debian / NetworkManager workaround
+
+A Debian 13 host with XFCE and NetworkManager enumerated the C5MK AIO as
+`2886:0056` and loaded `rndis_host`, `cdc_ether` and `usbnet`. The USB
+interface was up but NetworkManager showed it disconnected. Hazard confirmed
+that the dedicated static profile below made the gate reachable and
+reconnected after a gate power cycle. This confirms the static path, while
+automatic DHCP and the cause of the earlier home Ethernet interruption
+remain unverified.
+
+Find the USB adapter with `nmcli device status`. Replace the example
+interface name with the USB adapter on your machine. If you already created
+the profile, skip the `con add` command and reactivate the existing profile.
+Leave the home Ethernet or Wi-Fi profile alone.
+
+```sh
+sudo nmcli con add type ethernet ifname enx7e4fad1e1bec con-name FPVGate-USB \
+  ipv4.method manual ipv4.addresses 192.168.7.2/24 ipv4.never-default yes \
+  ipv6.method disabled connection.autoconnect yes connection.autoconnect-priority 100
+sudo nmcli con up FPVGate-USB
+nmcli device status
+ip -4 route show default
+ping -c 3 192.168.7.1
+```
+
+Open `http://192.168.7.1`. Use the numeric address when checking the USB
+path. If `fpvgate.local` resolves through another interface, it does not
+prove USB is working. If the home network already uses `192.168.7.0/24`,
+capture its routes first. The dedicated profile protects the default route
+but still adds a connected route for that subnet.
+
+To retest automatic addressing, clone the temporary profile, set the clone to
+`ipv4.method auto`, clear its stored address, and activate only that clone.
+Keep `ipv4.never-default yes` and `ipv4.ignore-auto-dns yes` for this
+isolation test. With a separate clean host/profile, also test a normal
+automatic connection without these overrides.
+
+```sh
+sudo nmcli con clone FPVGate-USB FPVGate-USB-DHCP
+sudo nmcli con modify FPVGate-USB-DHCP ipv4.method auto ipv4.addresses "" \
+  ipv4.never-default yes ipv4.ignore-auto-dns yes connection.autoconnect no
+sudo nmcli con up FPVGate-USB-DHCP
+# Restore the known-working fallback if the DHCP test cannot connect.
+sudo nmcli con up FPVGate-USB
+```
+
+See the [NetworkManager settings reference](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nm-settings-nmcli.html)
+and the [hardware validation procedure](engineering/LINUX_USB_RNDIS_INVESTIGATION.md#hardware-validation).
 
 ## Implementation
 
@@ -49,7 +99,7 @@ Useful endpoints include:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `/api/usbnet/status` | Interface/readiness, pool and transfer counters |
+| `/api/usbnet/status` | DHCP counters, RNDIS readiness, early RX drops, pool and transfer counters |
 | `/api/usbnet/regs` | Low-level endpoint/register diagnostics |
 | `/api/system/info` | Board/build, memory, app and filesystem sizes |
 | `/version` | Device firmware label |
@@ -75,8 +125,7 @@ The earlier engineering diary, including superseded hypotheses and measured
 bench runs, is preserved in
 [USB networking investigation](archive/USB_NETWORKING_INVESTIGATION.md).
 Its "pending" statements are historical, not present release status.
-The alpha source includes the fixes; this documentation pass does not flash
-a board or requalify USB on every target.
+The released source includes the fixes.
 
 ## Core dumps
 

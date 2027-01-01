@@ -1,0 +1,1623 @@
+/* FPVGate multi-pilot broadcast overlay (broadcast.html).
+   Sized for a 1920 x 1080 OBS Browser Source with a transparent background.
+   Panel sizes use rem so the ?scale= option resizes them; the feed grid
+   uses pixels because it must line up with the video underneath.
+   Themes (body.theme-*) set the variables below and a few shape rules.
+   Show and hide use opacity and transform only: OBS ships an older
+   Chromium, so newer properties are avoided. */
+
+:root {
+  --scale: 1;
+  --panel: rgba(9, 13, 21, 0.9);
+  --panel-2: rgba(20, 27, 40, 0.94);
+  --card: rgba(9, 13, 21, 0.96);
+  --edge: rgba(255, 255, 255, 0.1);
+  --ink: #ffffff;
+  --muted: rgba(255, 255, 255, 0.62);
+  --accent: #ffcc00;
+  --accent-ink: #111111;
+  --live: #ff3b3b;
+  --gold: #f5c542;
+  --silver: #cfd6de;
+  --bronze: #d4894f;
+  --fastest: #b45cff;
+  --pb: #2ee07a;
+  --down: #ff5a5a;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --radius: 0;
+  --shadow: 0 0.4rem 1.6rem rgba(0, 0, 0, 0.5);
+  --font: "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --num-style: italic;
+  --cut: 0.7rem;
+}
+
+html {
+  font-size: calc(16px * var(--scale));
+}
+
+html,
+body {
+  width: 1920px;
+  height: 1080px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  position: relative;
+  color: var(--ink);
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+.bc-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.bc-hidden {
+  display: none !important;
+}
+
+/* ------------------------------------------------------------ feed grid and guides */
+
+.bc-tiles,
+.bc-feeds {
+  position: absolute;
+  display: grid;
+}
+
+.bc-tile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Placeholder video for the preview and for lining up OBS (?bg=1). */
+.bc-feed {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #1b2533 0%, #0d131c 100%);
+  outline: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bc-feed::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 120%, rgba(90, 140, 90, 0.35), transparent 60%),
+    linear-gradient(180deg, rgba(120, 160, 210, 0.22), transparent 55%);
+}
+
+.bc-feed span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font: 700 22px/1 "Segoe UI", Arial, sans-serif;
+  letter-spacing: 0.3em;
+  color: rgba(255, 255, 255, 0.16);
+}
+
+.bc-reserved {
+  position: absolute;
+  background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.03) 0 14px, rgba(255, 255, 255, 0.06) 14px 28px), #0a0e14;
+}
+
+.bc-reserved-right {
+  top: 0;
+  right: 0;
+  width: 400px;
+  height: 1080px;
+}
+
+.bc-reserved-bottom {
+  left: 0;
+  bottom: 0;
+  width: 1920px;
+  height: 150px;
+}
+
+/* Reserved regions: the feeds leave this space free in OBS. */
+.bc-side {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 400px;
+  height: 1080px;
+  box-sizing: border-box;
+  padding: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.bc-band {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1920px;
+  height: 150px;
+  box-sizing: border-box;
+  padding: 0 1.1rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* ------------------------------------------------------------ pilot tags */
+
+.bc-tag {
+  --pc: #888888;
+  position: absolute;
+  left: 0.75rem;
+  max-width: calc(100% - 1.5rem);
+  display: flex;
+  align-items: stretch;
+  height: 3.6rem;
+  background: var(--panel);
+  border-left: 0.42rem solid var(--pc);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: opacity 0.4s var(--ease), transform 0.5s var(--ease);
+}
+
+.bc-tag.at-bottom {
+  bottom: 0.75rem;
+}
+
+.bc-tag.at-top {
+  top: 0.75rem;
+}
+
+body.has-strip:not(.area-bottom) .last-row .bc-tag.at-bottom {
+  bottom: 5.4rem;
+}
+
+.bc-tag.is-off {
+  opacity: 0;
+  transform: translateY(1rem);
+}
+
+.bc-tag.at-top.is-off {
+  transform: translateY(-1rem);
+}
+
+.bc-pos {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 3.3rem;
+  flex: none;
+  background: var(--panel-2);
+  font-size: 1.55rem;
+  font-weight: 800;
+  font-style: var(--num-style);
+  overflow: hidden;
+}
+
+.bc-pos span {
+  display: block;
+}
+
+.bc-pos.p1 {
+  background: var(--gold);
+  color: #1b1405;
+}
+
+.bc-pos.is-up span {
+  animation: bc-roll-up 0.6s var(--ease);
+}
+
+.bc-pos.is-down span {
+  animation: bc-roll-down 0.6s var(--ease);
+}
+
+.bc-pos.is-up::after,
+.bc-pos.is-down::after {
+  content: "";
+  position: absolute;
+  right: 0.25rem;
+  top: 0.35rem;
+  border: 0.3rem solid transparent;
+  animation: bc-fade-out 2.4s ease forwards;
+}
+
+.bc-pos.is-up::after {
+  border-bottom-color: var(--pb);
+  border-top-width: 0;
+}
+
+.bc-pos.is-down::after {
+  border-top-color: var(--down);
+  border-bottom-width: 0;
+}
+
+.bc-id {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 0.9rem 0 0.8rem;
+}
+
+.bc-name {
+  font-size: 1.35rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.1;
+}
+
+.bc-ch {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.bc-ch b {
+  color: var(--pc);
+  font-weight: 800;
+  margin-right: 0.35rem;
+}
+
+/* Lap and time: shown after a crossing, then folded away (auto-hide). */
+.bc-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  flex: none;
+  max-width: 9rem;
+  padding: 0 0.85rem 0 0.4rem;
+  border-left: 1px solid var(--edge);
+  overflow: hidden;
+  white-space: nowrap;
+  transition: max-width 0.45s var(--ease), padding 0.45s var(--ease), opacity 0.3s ease;
+}
+
+.bc-tag.is-compact .bc-stats {
+  max-width: 0;
+  padding: 0;
+  opacity: 0;
+  border-left-width: 0;
+}
+
+.bc-laps {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+}
+
+.bc-laps b {
+  font-size: 1.05rem;
+  color: var(--ink);
+  margin-left: 0.25rem;
+}
+
+.bc-tag.is-finished .bc-laps b {
+  font-size: 0.8rem;
+  letter-spacing: 0.14em;
+  padding: 0 0.3rem;
+  background: rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+}
+
+.bc-last {
+  font-size: 1.3rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.bc-last.is-pb {
+  color: var(--pb);
+}
+
+.bc-last.is-fastest {
+  color: var(--fastest);
+}
+
+/* The lap just completed, popping out beside the tag (a sibling, because
+   the tag clips its own content for the sweep). */
+.bc-pop {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 4.75rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+  background: var(--panel);
+  border-left: 0.25rem solid var(--pc);
+  border-radius: var(--radius);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bc-pop.at-top {
+  bottom: auto;
+  top: 4.75rem;
+}
+
+body.has-strip:not(.area-bottom) .last-row .bc-pop.at-bottom {
+  bottom: 9.4rem;
+}
+
+.bc-pop.is-pb {
+  border-left-color: var(--pb);
+  color: var(--pb);
+}
+
+.bc-pop.is-fastest {
+  border-left-color: var(--fastest);
+  color: var(--fastest);
+}
+
+.bc-pop.go {
+  animation: bc-pop 2.2s var(--ease) forwards;
+}
+
+/* Lap flash: a sweep of the pilot colour across the tag. */
+.bc-tag::after,
+.bc-row::after,
+.bc-cell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 0%, var(--pc) 45%, transparent 90%);
+  opacity: 0;
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+.bc-tag.flash::after,
+.bc-row.flash::after,
+.bc-cell.flash::after {
+  animation: bc-sweep 0.9s var(--ease);
+}
+
+.bc-tag.is-fastest-flash::after {
+  background: linear-gradient(100deg, transparent 0%, var(--fastest) 45%, transparent 90%);
+}
+
+/* Finished: chequered band. */
+.bc-flag {
+  position: absolute;
+  inset: 0;
+  background: repeating-conic-gradient(rgba(255, 255, 255, 0.95) 0 25%, rgba(0, 0, 0, 0.95) 0 50%) 0 0 / 0.9rem 0.9rem;
+  -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 75%);
+  mask-image: linear-gradient(90deg, transparent 30%, #000 75%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bc-tag.is-finished .bc-flag {
+  opacity: 0.28;
+}
+
+.bc-tag.is-finished.just-finished .bc-flag {
+  animation: bc-flag-in 1.1s var(--ease);
+}
+
+/* ------------------------------------------------------------ race clock */
+
+.bc-clock {
+  position: absolute;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: stretch;
+  height: 3.4rem;
+  transform: translateX(-50%);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: opacity 0.4s ease, transform 0.5s var(--ease);
+}
+
+.bc-clock.at-top {
+  top: 1.1rem;
+}
+
+.bc-clock.at-center {
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.bc-clock.at-bottom {
+  bottom: 1.1rem;
+}
+
+body.has-strip .bc-clock.at-bottom {
+  bottom: 5.6rem;
+}
+
+.bc-clock.is-hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-0.8rem);
+}
+
+.bc-clock.at-center.is-hidden {
+  transform: translate(-50%, -50%) scale(0.85);
+}
+
+.bc-clock.at-bottom.is-hidden {
+  transform: translateX(-50%) translateY(0.8rem);
+}
+
+/* Docked in the side panel or bottom band. */
+.bc-side .bc-clock,
+.bc-band .bc-clock {
+  position: relative;
+  left: auto;
+  top: auto;
+  bottom: auto;
+  transform: none;
+  flex: none;
+}
+
+.bc-side .bc-clock .bc-time {
+  flex: 1;
+}
+
+/* The panel is too narrow for the logo beside the clock, so it wraps below. */
+.bc-side .bc-clock {
+  flex-wrap: wrap;
+  height: auto;
+}
+
+.bc-side .bc-clock > .bc-chip,
+.bc-side .bc-clock > .bc-time,
+.bc-side .bc-clock > .bc-clock-info {
+  height: 3.4rem;
+}
+
+.bc-side .bc-clock-info {
+  min-width: 0;
+  flex: 1 1 auto;
+  border-top: 1px solid var(--edge);
+}
+
+.bc-side .bc-clock-logo {
+  flex: 0 0 9rem;
+  height: 3.4rem;
+  border-top: 1px solid var(--edge);
+}
+
+body.card-lineup .bc-stage > .bc-clock.at-center,
+body.card-results .bc-stage > .bc-clock.at-center {
+  opacity: 0;
+}
+
+.bc-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0 0.9rem 0 1rem;
+  background: var(--panel-2);
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+
+.bc-chip i {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.bc-clock.is-running .bc-chip i {
+  background: var(--live);
+  animation: bc-pulse 1.2s ease-in-out infinite;
+}
+
+.bc-clock.is-finished .bc-chip i {
+  background: var(--accent);
+}
+
+.bc-clock.is-countdown .bc-chip i {
+  background: var(--accent);
+  animation: bc-pulse 0.5s ease-in-out infinite;
+}
+
+.bc-time {
+  display: grid;
+  place-items: center;
+  min-width: 8.2rem;
+  padding: 0 1rem;
+  background: var(--panel);
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.bc-time.is-low {
+  color: var(--live);
+}
+
+.bc-clock-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 1.1rem 0 0.9rem;
+  background: var(--panel-2);
+  min-width: 5.5rem;
+}
+
+.bc-clock-info b {
+  font-size: 1.1rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.bc-clock-info small {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bc-go {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 2rem;
+  font-weight: 900;
+  font-style: var(--num-style);
+  letter-spacing: 0.1em;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bc-go.go {
+  animation: bc-go 1.4s var(--ease) forwards;
+}
+
+/* ------------------------------------------------------------ sponsor logos */
+
+.bc-logo {
+  position: relative;
+  flex: none;
+}
+
+.bc-logo.is-empty {
+  display: none;
+}
+
+.bc-logo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 0.8s ease, transform 0.8s var(--ease);
+}
+
+.bc-logo img.on {
+  opacity: 1;
+  transform: none;
+}
+
+.bc-clock-logo {
+  width: 7.5rem;
+  background: var(--panel-2);
+  border-left: 1px solid var(--edge);
+}
+
+.bc-clock-logo img {
+  inset: 0.45rem 0.7rem;
+  width: calc(100% - 1.4rem);
+  height: calc(100% - 0.9rem);
+}
+
+.bc-corner {
+  position: absolute;
+  right: 1.1rem;
+  bottom: 1.1rem;
+  width: 13rem;
+  height: 4.6rem;
+}
+
+body.has-strip .bc-stage > .bc-corner {
+  bottom: 5.6rem;
+}
+
+.bc-side .bc-corner {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+  height: 8rem;
+  margin-top: auto;
+}
+
+.bc-band .bc-corner {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  width: 20rem;
+  height: 6rem;
+  margin-left: auto;
+}
+
+.bc-break {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.6rem 3rem 2rem;
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transform: translate(-50%, -50%) scale(0.95);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.5s ease, transform 0.6s var(--ease), visibility 0s linear 0.6s;
+}
+
+.bc-break.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.5s ease, transform 0.6s var(--ease), visibility 0s;
+}
+
+.bc-break small {
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  color: var(--accent);
+}
+
+.bc-break-logo {
+  width: 30rem;
+  height: 10rem;
+}
+
+/* ------------------------------------------------------------ timing tower */
+
+.bc-tower {
+  position: absolute;
+  top: 1.1rem;
+  z-index: 2;
+  width: 18rem;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: opacity 0.4s ease, transform 0.55s var(--ease);
+}
+
+.bc-tower.at-left {
+  left: 1.1rem;
+}
+
+.bc-tower.at-right {
+  right: 1.1rem;
+}
+
+.bc-tower.at-mid {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.bc-tower.at-left.is-hidden {
+  opacity: 0;
+  transform: translateX(-2rem);
+}
+
+.bc-tower.at-right.is-hidden {
+  opacity: 0;
+  transform: translateX(2rem);
+}
+
+.bc-tower.at-left.at-mid.is-hidden {
+  transform: translate(-2rem, -50%);
+}
+
+.bc-tower.at-right.at-mid.is-hidden {
+  transform: translate(2rem, -50%);
+}
+
+.bc-tower.is-docked {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: 100%;
+  transform: none;
+  flex: none;
+}
+
+.bc-tower-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  height: 2.4rem;
+  padding: 0 0.9rem;
+  background: var(--panel-2);
+  border-bottom: 0.18rem solid var(--accent);
+}
+
+.bc-tower-head b {
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bc-tower-head span {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.bc-tower-body {
+  position: relative;
+  background: var(--panel);
+  transition: height 0.4s var(--ease);
+}
+
+.bc-row {
+  --pc: #888888;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  height: 2.5rem;
+  border-bottom: 1px solid var(--edge);
+  box-sizing: border-box;
+  transition: transform 0.55s var(--ease), opacity 0.4s ease;
+  overflow: hidden;
+}
+
+.bc-row-pos {
+  width: 2.3rem;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-style: var(--num-style);
+}
+
+.bc-row.p1 .bc-row-pos {
+  color: var(--gold);
+}
+
+.bc-row.p2 .bc-row-pos {
+  color: var(--silver);
+}
+
+.bc-row.p3 .bc-row-pos {
+  color: var(--bronze);
+}
+
+.bc-row-bar {
+  width: 0.3rem;
+  height: 1.5rem;
+  background: var(--pc);
+  flex: none;
+}
+
+.bc-row-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0 0.6rem;
+  font-size: 1rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bc-row-laps {
+  width: 2.2rem;
+  text-align: right;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.bc-row-gap {
+  width: 5rem;
+  padding-right: 0.8rem;
+  text-align: right;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.bc-row-gap.is-fastest {
+  color: var(--fastest);
+}
+
+.bc-row.is-finished .bc-row-name::after {
+  content: "";
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-left: 0.45rem;
+  vertical-align: -0.05rem;
+  background: repeating-conic-gradient(#ffffff 0 25%, #000000 0 50%) 0 0 / 0.4rem 0.4rem;
+}
+
+.bc-row.has-fastest .bc-row-bar {
+  box-shadow: 0 0 0 0.12rem var(--fastest);
+}
+
+/* ------------------------------------------------------------ standings strip */
+
+.bc-strip {
+  position: absolute;
+  left: 50%;
+  bottom: 1.1rem;
+  z-index: 2;
+  height: 3.6rem;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: width 0.4s var(--ease), opacity 0.4s ease, transform 0.55s var(--ease);
+  overflow: hidden;
+}
+
+.bc-strip.is-hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(2rem);
+}
+
+.bc-strip.is-docked {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.bc-cell {
+  --pc: #888888;
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 13.5rem;
+  height: 100%;
+  padding: 0 0.7rem;
+  box-sizing: border-box;
+  border-right: 1px solid var(--edge);
+  transition: transform 0.55s var(--ease);
+  overflow: hidden;
+}
+
+.bc-cell-pos {
+  font-size: 1.3rem;
+  font-weight: 800;
+  font-style: var(--num-style);
+  width: 1.6rem;
+  text-align: center;
+}
+
+.bc-cell.p1 .bc-cell-pos {
+  color: var(--gold);
+}
+
+.bc-cell-bar {
+  width: 0.28rem;
+  height: 2.2rem;
+  background: var(--pc);
+  flex: none;
+}
+
+.bc-cell-id {
+  min-width: 0;
+  flex: 1;
+}
+
+.bc-cell-name {
+  font-size: 1rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bc-cell-gap {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.bc-cell.is-finished .bc-cell-gap::before {
+  content: "FIN  ";
+  color: var(--ink);
+}
+
+/* ------------------------------------------------------------ callouts */
+
+.bc-toasts {
+  position: absolute;
+  left: 50%;
+  top: 1.1rem;
+  z-index: 6;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+body.clock-top.area-full .bc-toasts {
+  top: 5.4rem;
+}
+
+.bc-side .bc-toasts {
+  position: relative;
+  left: auto;
+  top: auto;
+  transform: none;
+  align-items: stretch;
+}
+
+.bc-toast {
+  --pc: var(--accent);
+  --kc: var(--accent);
+  display: flex;
+  align-items: stretch;
+  height: 3.2rem;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  animation: bc-toast-in 0.55s var(--ease) both;
+}
+
+.bc-toast.out {
+  animation: bc-toast-out 0.45s ease-in forwards;
+}
+
+.bc-toast-kind {
+  display: grid;
+  place-items: center;
+  padding: 0 1rem;
+  background: var(--kc);
+  color: #111111;
+  font-size: 0.85rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+}
+
+.bc-toast.k-fastest {
+  --kc: var(--fastest);
+}
+
+.bc-toast.k-fastest .bc-toast-kind,
+.bc-toast.k-leader .bc-toast-kind {
+  color: #ffffff;
+}
+
+.bc-toast.k-leader {
+  --kc: var(--live);
+}
+
+.bc-toast.k-winner {
+  --kc: var(--gold);
+}
+
+.bc-toast-body {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 1.3rem 0 0.9rem;
+  background: var(--panel);
+  border-left: 0.35rem solid var(--pc);
+  flex: 1;
+}
+
+.bc-toast-body b {
+  font-size: 1.3rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.bc-toast-body span {
+  margin-left: auto;
+  font-size: 1.3rem;
+  font-weight: 800;
+  color: var(--kc);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------ lineup and results cards */
+
+.bc-card {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 50%;
+  width: 44rem;
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -46%) scale(0.97);
+  transition: opacity 0.45s var(--ease), transform 0.6s var(--ease), visibility 0s linear 0.6s;
+}
+
+.bc-card.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, -50%) scale(1);
+  transition: opacity 0.45s var(--ease), transform 0.6s var(--ease), visibility 0s;
+}
+
+/* With a side panel the cards centre on the feeds. */
+body.area-right .bc-card,
+body.area-right .bc-break {
+  left: 760px;
+}
+
+body.area-bottom .bc-card,
+body.area-bottom .bc-break {
+  top: 465px;
+}
+
+.bc-card-head {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.4rem 0.9rem;
+  background: var(--panel-2);
+  border-bottom: 0.22rem solid var(--accent);
+  overflow: hidden;
+}
+
+.bc-card-head small {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: var(--accent);
+}
+
+.bc-card-head b {
+  display: block;
+  font-size: 1.9rem;
+  font-weight: 900;
+  font-style: var(--num-style);
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.bc-card-head span {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.bc-card-head::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 30%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.12), transparent);
+  transform: translateX(-120%) skewX(-20deg);
+}
+
+.bc-card.show .bc-card-head::after {
+  animation: bc-shine 1.6s 0.3s var(--ease);
+}
+
+.bc-card-list {
+  padding: 0.5rem 0;
+}
+
+.bc-line {
+  --pc: #888888;
+  display: grid;
+  align-items: center;
+  height: 2.75rem;
+  padding: 0 1.4rem;
+  border-bottom: 1px solid var(--edge);
+  opacity: 0;
+  transform: translateX(-1.5rem);
+}
+
+.bc-card.show .bc-line {
+  animation: bc-line-in 0.5s var(--ease) forwards;
+  animation-delay: calc(0.25s + var(--i, 0) * 0.09s);
+}
+
+.bc-line:last-child {
+  border-bottom: 0;
+}
+
+.bc-lineup .bc-line {
+  grid-template-columns: 0.35rem 1fr 5rem 4rem;
+  column-gap: 0.9rem;
+}
+
+.bc-results .bc-line {
+  grid-template-columns: 2.4rem 0.35rem 1fr 3.5rem 6.5rem 5.5rem;
+  column-gap: 0.8rem;
+}
+
+.bc-line-bar {
+  width: 0.35rem;
+  height: 1.7rem;
+  background: var(--pc);
+}
+
+.bc-line-name {
+  font-size: 1.2rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bc-line-ch {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--pc);
+  text-align: right;
+}
+
+.bc-line-mhz,
+.bc-line-num {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: right;
+}
+
+.bc-line-num b {
+  color: var(--ink);
+}
+
+.bc-line-pos {
+  font-size: 1.35rem;
+  font-weight: 900;
+  font-style: var(--num-style);
+  text-align: center;
+}
+
+.bc-line.p1 {
+  background: linear-gradient(90deg, rgba(245, 197, 66, 0.22), transparent 70%);
+}
+
+.bc-line.p1 .bc-line-pos {
+  color: var(--gold);
+}
+
+.bc-line.p2 .bc-line-pos {
+  color: var(--silver);
+}
+
+.bc-line.p3 .bc-line-pos {
+  color: var(--bronze);
+}
+
+.bc-line-num.is-fastest b {
+  color: var(--fastest);
+}
+
+.bc-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.55rem 1.4rem 0.7rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  background: var(--panel-2);
+}
+
+.bc-card-foot b {
+  color: var(--fastest);
+}
+
+.bc-card-sponsor {
+  border-top: 1px solid var(--edge);
+}
+
+.bc-card-logo {
+  width: 11rem;
+  height: 2.6rem;
+}
+
+/* ------------------------------------------------------------ connection state */
+
+.bc-offline {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 9;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  background: rgba(0, 0, 0, 0.7);
+  color: rgba(255, 255, 255, 0.7);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.bc-offline.show {
+  opacity: 1;
+}
+
+/* ================================================================ themes */
+
+/* Pitlane (default): dark motorsport panels with angled ends. */
+.theme-pitlane .bc-chip,
+.theme-pitlane .bc-toast-kind {
+  clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%);
+  margin-right: calc(var(--cut) * -0.5);
+  padding-left: 1.2rem;
+}
+
+.theme-pitlane .bc-clock {
+  overflow: visible;
+}
+
+/* Neon: deep violet glass with glowing cyan outlines. */
+body.theme-neon {
+  --panel: rgba(10, 6, 28, 0.82);
+  --panel-2: rgba(28, 12, 58, 0.88);
+  --card: rgba(10, 6, 28, 0.94);
+  --edge: rgba(34, 229, 255, 0.18);
+  --accent: #22e5ff;
+  --accent-ink: #050312;
+  --live: #ff2d95;
+  --gold: #ffe45c;
+  --fastest: #ff4dff;
+  --pb: #4dffb8;
+  --radius: 0.8rem;
+  --num-style: normal;
+  --shadow: 0 0 0 1px rgba(34, 229, 255, 0.45), 0 0 1.4rem rgba(34, 229, 255, 0.28);
+}
+
+.theme-neon .bc-tag {
+  border-left: 0;
+  /* No color-mix(): OBS 30 ships Chromium 103. */
+  box-shadow: 0 0 0 1px var(--pc), 0 0 0.9rem -0.2rem var(--pc);
+}
+
+.theme-neon .bc-pos {
+  background: transparent;
+  color: var(--pc);
+  text-shadow: 0 0 0.7rem var(--pc);
+  border-right: 1px solid var(--edge);
+}
+
+.theme-neon .bc-pos.p1 {
+  background: transparent;
+  color: var(--gold);
+  text-shadow: 0 0 0.8rem var(--gold);
+}
+
+.theme-neon .bc-name,
+.theme-neon .bc-time,
+.theme-neon .bc-card-head b {
+  text-shadow: 0 0 0.6rem rgba(34, 229, 255, 0.55);
+}
+
+.theme-neon .bc-time {
+  color: #e9fdff;
+}
+
+.theme-neon .bc-tower-head,
+.theme-neon .bc-card-head {
+  border-bottom: 1px solid var(--accent);
+  box-shadow: 0 0.3rem 1rem -0.4rem var(--accent);
+}
+
+.theme-neon .bc-row-bar,
+.theme-neon .bc-cell-bar,
+.theme-neon .bc-line-bar {
+  border-radius: 99px;
+  box-shadow: 0 0 0.6rem var(--pc);
+}
+
+.theme-neon .bc-toast-kind {
+  background: transparent;
+  color: var(--kc) !important;
+  text-shadow: 0 0 0.6rem var(--kc);
+  border-right: 1px solid var(--kc);
+}
+
+/* Clean: white cards and soft shadows, like a studio graphics package. */
+body.theme-clean {
+  --panel: rgba(255, 255, 255, 0.96);
+  --panel-2: #eef1f5;
+  --card: rgba(255, 255, 255, 0.98);
+  --edge: rgba(15, 23, 42, 0.09);
+  --ink: #111827;
+  --muted: #5b6472;
+  --accent: #e11d48;
+  --accent-ink: #ffffff;
+  --gold: #d99a00;
+  --silver: #8a94a3;
+  --bronze: #b0652b;
+  --fastest: #8b2cf5;
+  --pb: #0e9f5b;
+  --radius: 0.6rem;
+  --num-style: normal;
+  --shadow: 0 0.6rem 1.6rem rgba(15, 23, 42, 0.28);
+  --font: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+.theme-clean .bc-tag {
+  border-left: 0;
+}
+
+.theme-clean .bc-pos {
+  background: var(--pc);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.theme-clean .bc-pos.p1 {
+  background: var(--pc);
+  color: #ffffff;
+  box-shadow: inset 0 -0.3rem 0 var(--gold);
+}
+
+.theme-clean .bc-name,
+.theme-clean .bc-row-name,
+.theme-clean .bc-cell-name,
+.theme-clean .bc-line-name,
+.theme-clean .bc-card-head b {
+  text-transform: none;
+  font-weight: 700;
+}
+
+.theme-clean .bc-chip {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.theme-clean .bc-chip i {
+  background: #ffffff !important;
+}
+
+.theme-clean .bc-tower-head,
+.theme-clean .bc-card-head {
+  background: #ffffff;
+  border-bottom: 0.18rem solid var(--accent);
+}
+
+/* The demo placeholders are white line art; flip them for light panels. */
+.theme-clean .bc-clock-logo img[src^="data:"],
+.theme-clean .bc-card-logo img[src^="data:"],
+.theme-clean .bc-break-logo img[src^="data:"] {
+  filter: invert(1);
+}
+
+.theme-clean .bc-tag.is-finished .bc-flag {
+  opacity: 0.14;
+}
+
+.theme-clean .bc-line.p1 {
+  background: linear-gradient(90deg, rgba(217, 154, 0, 0.16), transparent 70%);
+}
+
+.theme-clean .bc-card-head::after {
+  background: linear-gradient(100deg, transparent, rgba(0, 0, 0, 0.05), transparent);
+}
+
+/* Arcade: chunky blocks, hard shadows and a monospace scoreboard. */
+body.theme-arcade {
+  --panel: #15152e;
+  --panel-2: #26265a;
+  --card: #15152e;
+  --edge: rgba(255, 255, 255, 0.14);
+  --accent: #ffe600;
+  --accent-ink: #000000;
+  --live: #ff3355;
+  --gold: #ffe600;
+  --fastest: #ff4df0;
+  --pb: #3dff7a;
+  --radius: 0;
+  --num-style: normal;
+  --shadow: 0.35rem 0.35rem 0 rgba(0, 0, 0, 0.85);
+  --font: "Consolas", "Lucida Console", "Courier New", monospace;
+}
+
+.theme-arcade .bc-tag,
+.theme-arcade .bc-clock,
+.theme-arcade .bc-tower,
+.theme-arcade .bc-strip,
+.theme-arcade .bc-toast,
+.theme-arcade .bc-card,
+.theme-arcade .bc-break {
+  border: 0.2rem solid #000000;
+}
+
+.theme-arcade .bc-tag {
+  border-left: 0.5rem solid var(--pc);
+}
+
+.theme-arcade .bc-pos {
+  background: var(--pc);
+  color: #000000;
+}
+
+.theme-arcade .bc-pos.p1 {
+  background: var(--gold);
+}
+
+.theme-arcade .bc-name,
+.theme-arcade .bc-time,
+.theme-arcade .bc-card-head b {
+  letter-spacing: 0.06em;
+}
+
+.theme-arcade .bc-time {
+  color: var(--accent);
+}
+
+.theme-arcade .bc-tower-head,
+.theme-arcade .bc-card-head {
+  background: var(--accent);
+  color: #000000;
+  border-bottom: 0.2rem solid #000000;
+}
+
+.theme-arcade .bc-tower-head span,
+.theme-arcade .bc-card-head small,
+.theme-arcade .bc-card-head span {
+  color: #000000;
+}
+
+.theme-arcade .bc-tag.flash::after,
+.theme-arcade .bc-row.flash::after,
+.theme-arcade .bc-cell.flash::after {
+  background: var(--pc);
+  transform: none;
+  animation: bc-blink 0.6s steps(2, jump-none) 2;
+}
+
+.theme-arcade .bc-chip i {
+  border-radius: 0;
+}
+
+/* ------------------------------------------------------------ animations */
+
+@keyframes bc-sweep {
+  0% { opacity: 0; transform: translateX(-100%); }
+  25% { opacity: 0.55; }
+  100% { opacity: 0; transform: translateX(100%); }
+}
+
+@keyframes bc-blink {
+  0% { opacity: 0.6; }
+  100% { opacity: 0; }
+}
+
+@keyframes bc-pop {
+  0% { opacity: 0; transform: translateY(0.6rem) scale(0.9); }
+  14% { opacity: 1; transform: translateY(0) scale(1.06); }
+  22% { transform: scale(1); }
+  78% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-0.5rem); }
+}
+
+@keyframes bc-roll-up {
+  0% { transform: translateY(110%); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes bc-roll-down {
+  0% { transform: translateY(-110%); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes bc-fade-out {
+  0%, 70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes bc-flag-in {
+  0% { opacity: 0; background-position: -3rem 0; }
+  40% { opacity: 0.8; }
+  100% { opacity: 0.28; background-position: 0 0; }
+}
+
+@keyframes bc-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+
+@keyframes bc-go {
+  0% { opacity: 0; transform: scaleX(0.4); }
+  15% { opacity: 1; transform: scaleX(1.04); }
+  25% { transform: scaleX(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes bc-toast-in {
+  0% { opacity: 0; transform: translateY(-1.2rem) scaleX(0.6); }
+  100% { opacity: 1; transform: translateY(0) scaleX(1); }
+}
+
+@keyframes bc-toast-out {
+  0% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-0.8rem); }
+}
+
+@keyframes bc-line-in {
+  0% { opacity: 0; transform: translateX(-1.5rem); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes bc-shine {
+  0% { transform: translateX(-120%) skewX(-20deg); }
+  100% { transform: translateX(420%) skewX(-20deg); }
+}
+
+/* ?anim=0, or the system asks for reduced motion. */
+body.no-anim *,
+body.no-anim *::before,
+body.no-anim *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+body.no-anim .bc-line {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

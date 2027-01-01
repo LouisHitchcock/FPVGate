@@ -142,9 +142,11 @@ test('switching from C5 to another receiver preserves browser stopping and savin
     audioAnnouncer: null, timerInterval: 0, clearInterval: () => {},
     document: { getElementById: () => null }, addLapButton: {},
     hasRaceLaps: () => true, saveCurrentRace: jest.fn(async () => 123),
-    updateDistanceDisplay: () => {}, fetch: jest.fn(async () => ({ json: async () => ({ status: 'OK' }) })),
+    fetchJsonWithin: jest.fn(async () => ({ status: 'OK' })), syncSoloRace: jest.fn(async () => null),
+    setRaceNotice: () => {}, stopRequest: null,
   });
-  vm.runInContext('var raceStopAnnouncementQueued = false;\n' + extract('announceRaceStoppedOnce') + '\n' + extract('stopRace'), p);
+  vm.runInContext('var raceStopAnnouncementQueued = false;\n' +
+    ['announceRaceStoppedOnce', 'cancelHeatLimit', 'requestStop', 'stopRace'].map((name) => extract(name)).join('\n'), p);
   await p.stopRace();
   expect(p.saveCurrentRace).toHaveBeenCalledTimes(1);
   expect(p.currentRaceSessionTimestamp).toBeNull();
@@ -159,11 +161,11 @@ test('switching away from C5 retains the browser heat-time limit', async () => {
     c5MultiMode: () => false, c5RacePilotsNow: () => [], beepAudioContext: null,
     audioEnabled: false, audioAnnouncer: null, beep: () => {}, navigator: {},
     startTimer: async () => {}, startDistancePolling: () => {},
-    heatTimeoutId: null, maxHeatTime30s: 1,
+    heatTimeoutId: null, maxHeatTime30s: 1, finishGraceS: 0, stopRequest: null, lapTimes: [], beginFreshLaps: () => {},
     fetch: jest.fn(async () => ({})),
     setTimeout: jest.fn((fn, delay) => { if (delay === 10500) fn(); return 1; }),
   });
-  vm.runInContext(extract('startRace'), p);
+  vm.runInContext(['cancelHeatLimit', 'armHeatLimit', 'startRace'].map((name) => extract(name)).join('\n'), p);
   await p.startRace();
   expect(p.setTimeout).toHaveBeenCalledWith(expect.any(Function), 30000);
 });
@@ -210,5 +212,5 @@ test('rejected native start does not confirm a running race',async()=>{
 test('C5 GO cue waits for confirmed native start, not the queued request',async()=>{
  const p=page([snapshot()]);let release;const armed=new Promise(resolve=>{release=resolve});const classList={add:jest.fn(),remove:jest.fn()};
  Object.assign(p,{raceSyncMode:3,raceCountdownMode:1,c5GateManaged:true,c5RacePilotsNow:()=>[{}],C5UI:{saveState:()=>"saved"},c5RaceResync:async()=>snapshot(),document:{getElementById:()=>null},updateLapCounter:()=>{},startRaceButton:{classList},addLapButton:{},c5MultiMode:()=>true,beepAudioContext:null,audioEnabled:false,audioAnnouncer:null,beep:jest.fn(),navigator:{},startTimer:jest.fn(()=>armed),startDistancePolling:()=>{},heatTimeoutId:null,maxHeatTime30s:0,fetch:jest.fn(async()=>({})),setTimeout:fn=>{fn();return 1}});
- vm.runInContext(extract('startRace'),p);const pending=p.startRace();for(let i=0;i<20&&!p.startTimer.mock.calls.length;i++)await Promise.resolve();expect(p.startTimer).toHaveBeenCalledTimes(1);expect(p.beep).not.toHaveBeenCalled();release();await pending;expect(p.beep).toHaveBeenCalledWith(500,880,'square');
+ p.armHeatLimit=()=>{};vm.runInContext(extract('startRace'),p);const pending=p.startRace();for(let i=0;i<20&&!p.startTimer.mock.calls.length;i++)await Promise.resolve();expect(p.startTimer).toHaveBeenCalledTimes(1);expect(p.beep).not.toHaveBeenCalled();release();await pending;expect(p.beep).toHaveBeenCalledWith(500,880,'square');
 });

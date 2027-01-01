@@ -133,6 +133,17 @@ def filesystem_offset(environment):
     return None
 
 
+def source_version(path=os.path.join("lib", "VERSION", "version.h")):
+    """The release tag the firmware source reports, e.g. v1.9.1-rc.1.
+
+    Uses the release stage, not the bench diagnostic one under #ifdef."""
+    text = open(path, encoding="utf-8").read()
+    version = re.search(r'#define FPVGATE_VERSION "([^"]+)"', text).group(1)
+    stages = re.findall(r'#define FPVGATE_VERSION_STAGE "([^"]*)"', text)
+    stage = stages[-1] if stages else ""
+    return f"v{version}-{stage}" if stage else f"v{version}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -214,6 +225,12 @@ def main():
 
     shutil.copy2(BOOT_APP0, os.path.join(root, "boot_app0.bin"))
 
+    # The release's own notes travel with the package, so the R2 publisher can
+    # serve them beside the images.
+    notes = os.path.join("docs", "release-notes", f"{args.version}.md")
+    if os.path.isfile(notes):
+        shutil.copy2(notes, os.path.join(root, "RELEASE_NOTES.md"))
+
     with open(os.path.join(root, "Supported_Boards.txt"), "w") as handle:
         handle.write(f"FPVGate {args.version} - Supported Boards\n\n")
         for environment, size, description in boards:
@@ -240,8 +257,7 @@ def main():
 
     print(f"\npackaged into {root}")
     print(f"  {len(boards)} boards, {len(boards) * len(PARTS)} board binaries, three copies each, plus boot_app0.bin")
-    print("\nNext: commit boards/*.bin (they are what the web flasher fetches),")
-    print("      tag, push, then verify at https://fpvgate.xyz/flasher.html")
+    print("\nVerify SHA256SUMS and see docs/RELEASE_PROCESS.md for R2 delivery.")
     return 0
 
 

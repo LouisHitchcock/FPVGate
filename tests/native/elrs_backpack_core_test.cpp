@@ -73,6 +73,40 @@ static void debounce() {
     CHECK(b.poll(4300, false) == Command::Start);
 }
 
+// The same position again is ignored but reported, unless the other one was
+// heard in between (a brush).
+static void repeat() {
+    SwitchControl s(300);
+    s.received(true, 0);
+    CHECK(s.poll(300, false) == Command::Start && !s.takeRepeat());
+    s.received(true, 1000);
+    CHECK(s.poll(1300, false) == Command::None);
+    CHECK(s.takeRepeat() && s.position());
+    CHECK(!s.takeRepeat());
+    s.received(false, 2000);
+    s.received(true, 2100);
+    CHECK(s.poll(2400, false) == Command::None && !s.takeRepeat());
+}
+
+static void guards() {
+    HotspotGuard starts;
+    CHECK(!starts.startFailed() && starts.startFailed());
+    starts.started();
+    CHECK(!starts.startFailed());
+    HotspotGuard checks;
+    CHECK(!checks.check(false) && !checks.check(false) && !checks.check(true));
+    CHECK(!checks.check(false) && !checks.check(false) && checks.check(false));
+
+    BootGuard boot = {0x12345678, 99};                        // power on: random RTC memory
+    CHECK(boot.allow(true) && boot.crashes == 0);
+    CHECK(boot.allow(true) && boot.allow(true));
+    CHECK(!boot.allow(true) && !boot.allow(true));            // stays off while it keeps crashing
+    CHECK(boot.allow(false));                                 // an ordinary restart tries again
+    CHECK(boot.allow(true) && boot.allow(true));
+    boot.stable();
+    CHECK(boot.allow(true) && boot.allow(true));              // crashes far apart do not add up
+}
+
 static void invert() {
     SwitchControl s(300);
     s.received(true, 0);
@@ -124,6 +158,8 @@ static void policy() {
 int main() {
     parser();
     debounce();
+    repeat();
+    guards();
     invert();
     wrap();
     policy();

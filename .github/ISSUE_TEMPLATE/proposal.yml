@@ -1,0 +1,31 @@
+name: "Improvement or development proposal"
+description: "Suggest a feature, documentation change or larger development proposal."
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Use this repository for FPVGate’s S3 firmware, embedded web UI and race system. For receiver firmware or the C5MK browser tools, see [FPVGateC5MK](https://github.com/LouisHitchcock/FPVGateC5MK/issues). For a shared link issue, include both versions and the transport. Remove credentials and identifying details from attachments.
+  - type: dropdown
+    id: category
+    attributes:
+      label: "Kind of improvement"
+      description: "Choose an area if you know it."
+      options:
+        - "Feature or usability"
+        - "Documentation"
+        - "Performance"
+        - "Hardware compatibility"
+        - "Architecture or protocol"
+        - "Other"
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What would you like to improve?"
+      description: "Explain the use case or obstacle. For a documentation change, include the page link and what would make it clearer."
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: "Possible approach and validation"
+      description: "If you have an idea, describe the smallest useful change, compatibility implications and how a contributor could test it."

@@ -55,6 +55,14 @@ describe("C5 receiver checks", () => {
     expect(r).toMatchObject({ connected: "fail", version: "fail", tuning: "fail", samples: "fail" });
   });
 
+  test("a receiver that sends but can't hear the gate fails the hearing check", () => {
+    const r = evaluateC5Checks([frame({ hears: false }), frame({ hears: false, samples: 1000 })], update, pilots, 6);
+    expect(statusOf(r)).toMatchObject({ connected: "pass", hears: "fail", samples: "fail" });
+    expect(r.find((x) => x.key === "hears").detail).toContain("not hearing the gate");
+    const ok = statusOf(evaluateC5Checks([frame({ hears: true }), frame({ hears: true, samples: 1600 })], update, pilots, 6));
+    expect(ok).toMatchObject({ connected: "pass", hears: "pass", samples: "pass" });
+  });
+
   test("another receiver version, no racing slots and new link errors are warnings", () => {
     const r = evaluateC5Checks([frame(), frame({ samples: 1500, seqGaps: 2, badRecords: 1 })],
       { c5: { version: "1.2.4", board: "c5zero" } }, [{ frequency: 0, race: 1 }], 6);

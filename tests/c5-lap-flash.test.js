@@ -25,8 +25,14 @@ test('every batch of C5 laps flashes the gate LEDs once', () => {
 });
 
 test('the C5 lap webhook honours the same settings as an RX5808 lap', () => {
+  // The master switch gates it here; each controller's own Lap choice is
+  // applied by WebhookManager::triggerLap, the same as for RX5808 laps.
   const after = lapDrain().slice(lapDrain().indexOf('if (lapTaken)'));
-  expect(after).toMatch(/conf->getGateLEDsEnabled\(\) && conf->getWebhookLap\(\)\)\s*{\s*webhooks->triggerLap\(\);/);
+  expect(after).toMatch(/conf->getGateLEDsEnabled\(\)\)\s*{\s*webhooks->triggerLap\(\);/);
+  const laptimer = fs.readFileSync(path.join(__dirname, '../lib/LAPTIMER/laptimer.cpp'), 'utf8');
+  expect(laptimer).toMatch(/conf->getGateLEDsEnabled\(\)\)\s*{\s*webhooks->triggerLap\(\);/);
+  const manager = fs.readFileSync(path.join(__dirname, '../lib/WEBHOOK/webhook.cpp'), 'utf8');
+  expect(manager).toMatch(/queueRequest\("\/Lap", WEBHOOK_EV_LAP/);
 });
 
 test('the lap flash does not depend on a browser stream being free', () => {
