@@ -59,7 +59,7 @@ Full guide: [Networking](NETWORKING.md).
 | --- | --- |
 | Can't find the `FPVGate_XXXX` network | Wait for boot; move closer; if the gate joined your home Wi-Fi it may not show the hotspot until that fails. |
 | `fpvgate.local` does not load | Use the IP (`192.168.4.1` hotspot, router address in station mode). Some Android browsers have no mDNS. |
-| USB shows only a COM port | Board without USB networking (Plus, Super Mini, LilyGO, LCD-2), wrong USB connector (UART bridge), charge-only cable, or the board is still in its bootloader: unplug and replug. macOS has no RNDIS support. |
+| USB shows only a COM port | Board without USB networking (Plus, Super Mini, LilyGO, LCD-2), wrong USB connector (UART bridge), charge-only cable, or the board is still in its bootloader: unplug and replug. On Windows 10, wait about 15 seconds for the gate to change to RNDIS. |
 | USB adapter has no address on the S3-ETH | Expected while an Ethernet cable is linked: USB networking pauses. Unplug Ethernet or use the Ethernet address. |
 | Ethernet: no address from my router | Check the link LEDs and the Ethernet status line. Without DHCP the gate falls back to `192.168.8.1` after the timeout (default 45 s). |
 | Ethernet: direct cable to a laptop | Wait 45 s (or enable Use Static IP), set the laptop to `192.168.8.2` / `255.255.255.0`, open `http://192.168.8.1`. |

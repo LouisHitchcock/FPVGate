@@ -69,6 +69,7 @@
 
 - ELRS: stop enabling Wi-Fi Long Range on the gate, which hid the hotspot with ELRS on. Confirmed on a C5MK AIO.
 - **Restore UART** in Diagnostics resets the link to the C5 receiver and sends its gain and channels again, without a power cycle. Refused during a race or C5 update.
+- USB networking works on Macs. The gate now appears as an NCM network adapter, and changes to RNDIS by itself if the computer does not use NCM (Windows 10). `/api/usbnet/status` reports `mode`, `modeSwitches` and `dataReady`; `rndisDataReady` is gone.
 - USB networking: the gate reads DHCP requests with padding, split packets or client IDs correctly, no longer offers itself as a gateway, and answers at once when a computer asks for its previous address after a gate restart. `/api/usbnet/status` shows DHCP progress. Linux and NetworkManager help is in [USB networking](docs/USB_NETWORKING.md).
 - ELRS: the hotspot now comes first. If it cannot run with ELRS on, or the gate keeps crashing, the gate starts it without ELRS and says why.
 - ELRS: a goggle OSD fault no longer stops the radio switch mid-race, a link that failed to start is retried, and lost OSD packets are sent again.

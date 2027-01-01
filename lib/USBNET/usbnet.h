@@ -56,7 +56,9 @@ typedef struct {
     uint32_t pool_bytes;
     uint32_t rx_before_ready;
     bool pool_external;
-    bool rndis_data_ready;
+    bool data_ready;
+    bool rndis;             // false: NCM
+    uint32_t mode_switches;
 } usbnet_counters_t;
 void usbnet_counters(usbnet_counters_t *counters);
 

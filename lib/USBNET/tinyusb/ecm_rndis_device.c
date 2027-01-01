@@ -34,7 +34,7 @@
 
 #include "class/net/net_device.h"
 #include "rndis_protocol.h"
-#include "../usbnet_diagnostics.h"
+#include "../usbnet_drivers.h"
 #include "portable/synopsys/dwc2/dwc2_type.h"
 
 
@@ -69,11 +69,12 @@ typedef struct
 #define CFG_TUD_NET_PACKET_PREFIX_LEN sizeof(rndis_data_packet_t)
 #define CFG_TUD_NET_PACKET_SUFFIX_LEN 0
 
-CFG_TUD_MEM_SECTION CFG_TUSB_MEM_ALIGN tu_static
-uint8_t received[CFG_TUD_NET_PACKET_PREFIX_LEN + CFG_TUD_NET_MTU + CFG_TUD_NET_PACKET_PREFIX_LEN];
-
-CFG_TUD_MEM_SECTION CFG_TUSB_MEM_ALIGN tu_static
-uint8_t transmitted[CFG_TUD_NET_PACKET_PREFIX_LEN + CFG_TUD_NET_MTU + CFG_TUD_NET_PACKET_PREFIX_LEN];
+// Shared with the NCM driver, which is never active at the same time.
+#define RNDIS_BUFFER_SIZE (CFG_TUD_NET_PACKET_PREFIX_LEN + CFG_TUD_NET_MTU + CFG_TUD_NET_PACKET_PREFIX_LEN)
+#define received usbnet_rx_buffer
+#define transmitted usbnet_tx_buffer
+TU_VERIFY_STATIC(RNDIS_BUFFER_SIZE <= USBNET_RX_BUFFER_SIZE, "receive buffer too small");
+TU_VERIFY_STATIC(RNDIS_BUFFER_SIZE <= USBNET_TX_BUFFER_SIZE, "transmit buffer too small");
 
 struct ecm_notify_struct
 {
@@ -126,7 +127,7 @@ static uint32_t in_submit_len, in_complete_len;
 static uint8_t *in_next;
 static uint16_t in_remaining;
 
-void usbnet_driver_status(usbnet_driver_status_t *status)
+void rndis_driver_status(usbnet_driver_status_t *status)
 {
   status->arm_failures = rx_arm_failures;
   status->rx_errors = rx_errors;
@@ -163,9 +164,9 @@ void usbnet_driver_status(usbnet_driver_status_t *status)
   }
 }
 
-void tud_network_recv_renew(void)
+static void rndis_recv_renew(void)
 {
-  if (!usbd_edpt_xfer(0, _netd_itf.ep_out, received, sizeof(received))) {
+  if (!usbd_edpt_xfer(0, _netd_itf.ep_out, received, RNDIS_BUFFER_SIZE)) {
     ++rx_arm_failures;
   }
 }
@@ -204,7 +205,7 @@ void netd_report(uint8_t *buf, uint16_t len)
 //--------------------------------------------------------------------+
 // USBD Driver API
 //--------------------------------------------------------------------+
-void netd_init(void)
+void rndisd_init(void)
 {
   in_remaining = 0;
   in_next = NULL;
@@ -212,14 +213,14 @@ void netd_init(void)
   tu_memclr(&_netd_itf, sizeof(_netd_itf));
 }
 
-void netd_reset(uint8_t rhport)
+void rndisd_reset(uint8_t rhport)
 {
   (void) rhport;
 
-  netd_init();
+  rndisd_init();
 }
 
-uint16_t netd_open(uint8_t rhport, tusb_desc_interface_t const * itf_desc, uint16_t max_len)
+uint16_t rndisd_open(uint8_t rhport, tusb_desc_interface_t const * itf_desc, uint16_t max_len)
 {
   bool const is_rndis = (TUD_RNDIS_ITF_CLASS    == itf_desc->bInterfaceClass    &&
                          TUD_RNDIS_ITF_SUBCLASS == itf_desc->bInterfaceSubClass &&
@@ -296,7 +297,7 @@ uint16_t netd_open(uint8_t rhport, tusb_desc_interface_t const * itf_desc, uint1
     can_xmit = true;
 
     // prepare for incoming packets
-    tud_network_recv_renew();
+    rndis_recv_renew();
   }
 
   drv_len += 2*sizeof(tusb_desc_endpoint_t);
@@ -314,7 +315,7 @@ static void ecm_report(bool nc)
 // Invoked when a control transfer occurred on an interface of this class
 // Driver response accordingly to the request and the transfer stage (setup/data/ack)
 // return false to stall control endpoint (e.g unsupported request)
-bool netd_control_xfer_cb (uint8_t rhport, uint8_t stage, tusb_control_request_t const * request)
+bool rndisd_control_xfer_cb (uint8_t rhport, uint8_t stage, tusb_control_request_t const * request)
 {
   ++control_calls;
   if ( stage == CONTROL_STAGE_SETUP )
@@ -359,7 +360,7 @@ bool netd_control_xfer_cb (uint8_t rhport, uint8_t stage, tusb_control_request_t
                 // Also should have opposite callback for application to disable network !!
                 tud_network_init_cb();
                 can_xmit = true; // we are ready to transmit a packet
-                tud_network_recv_renew(); // prepare for incoming packets
+                rndis_recv_renew(); // prepare for incoming packets
               }
             }else
             {
@@ -451,11 +452,11 @@ static void handle_incoming_packet(uint32_t len)
   if (!tud_network_recv_cb(pnt, (uint16_t) size))
   {
     /* if a buffer was never handled by user code, we must renew on the user's behalf */
-    tud_network_recv_renew();
+    rndis_recv_renew();
   }
 }
 
-bool netd_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes)
+bool rndisd_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes)
 {
   (void) rhport;
   (void) result;
@@ -498,7 +499,7 @@ bool netd_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_
   return true;
 }
 
-bool tud_network_can_xmit(uint16_t size)
+bool rndis_can_xmit(uint16_t size)
 {
   (void)size;
 
@@ -507,7 +508,7 @@ bool tud_network_can_xmit(uint16_t size)
   return can_xmit;
 }
 
-void tud_network_xmit(void *ref, uint16_t arg)
+void rndis_xmit(void *ref, uint16_t arg)
 {
   uint8_t *data;
   uint16_t len;

@@ -7,7 +7,7 @@ and several can run at the same time.
 | --- | --- | --- | --- |
 | [Wi-Fi access point](#wi-fi-access-point-hotspot) | `http://192.168.4.1` (or `http://fpvgate.local`) | All | Phones at the field; zero setup |
 | [Wi-Fi station](#wi-fi-station-your-network) | Address from your router, or `http://fpvgate.local` | All | Home/club network, RotorHazard, several gates |
-| [USB networking](#usb-networking-rndis) | `http://192.168.7.1` | The six shipping boards (Windows / Linux) | A laptop plugged into the gate |
+| [USB networking](#usb-networking) | `http://192.168.7.1` | The six shipping boards (macOS / Windows / Linux) | A laptop plugged into the gate |
 | [Wired Ethernet](#wired-ethernet-waveshare-esp32-s3-eth) | DHCP address, a Static IP, or `http://192.168.8.1` fallback | Waveshare ESP32-S3-ETH | Race control desks, PoE, long cable runs, RotorHazard |
 
 `http://fpvgate.local` needs mDNS (works on most laptops and iOS; some Android
@@ -56,10 +56,10 @@ topic and saving turns notifications off.
 with `{"topic":"..."}` saves it (up to 64 letters, digits, `_` or `-`). Both
 refuse requests sent from other websites (403).
 
-## USB networking (RNDIS)
+## USB networking
 
 Plug a **data** USB-C cable into the S3's **native** USB port and open
-**`http://192.168.7.1`**. The gate appears as a network adapter (RNDIS) plus a
+**`http://192.168.7.1`**. The gate appears as a network adapter plus a
 serial port; it hands your computer `192.168.7.2`. Nothing to install, and
 Wi-Fi keeps working at the same time.
 
@@ -67,7 +67,7 @@ Wi-Fi keeps working at the same time.
 | --- | --- |
 | Boards | `FPVGateC5MKAIO`, `FPVGateAIO`, `SeeedXIAOESP32S3`, `ESP32S3` (DevKitC-1), `WaveshareS3ETH` |
 | Not available on | `XIAOS3Plus`, `ESP32S3SuperMini`, `LilyGOTEnergyS3`, `WaveshareESP32S3LCD2` (Wi-Fi and serial only) |
-| Operating systems | **Windows and Linux.** macOS removed RNDIS support: use Wi-Fi or Ethernet on a Mac. |
+| Operating systems | **macOS, Windows and Linux.** On Windows 10 the gate takes about 10 seconds longer to appear, and its serial port disconnects once while it changes mode. |
 | With Ethernet | On the S3-ETH, USB networking **pauses while an Ethernet cable is linked**. The USB serial port stays visible but the network adapter gets no address. |
 
 **Nothing appears?** Unplug and replug. After a firmware update the board can

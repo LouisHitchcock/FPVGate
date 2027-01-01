@@ -86,7 +86,7 @@ lose it. Partition changes need a full wired flash, not OTA; see
 | `lib/RACECONTROL` | C5 lifecycle, frozen race settings, completion and persistence |
 | `lib/RACEHISTORY` | History and RSSI sidecars |
 | `lib/WEBSERVER` | HTTP routes, Wi-Fi and SSE |
-| `lib/USBNET`, `lib/ETHNET` | RNDIS/CDC and W5500 networking |
+| `lib/USBNET`, `lib/ETHNET` | NCM/RNDIS/CDC and W5500 networking |
 | `lib/LCD_UI`, `lib/POWER` | Optional LCD/power behavior |
 | `data/script.js` | Main page behavior |
 | `data/c5-multipilot.js`, `data/event.js` | C5 setup and Event director |

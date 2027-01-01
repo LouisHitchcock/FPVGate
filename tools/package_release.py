@@ -77,8 +77,7 @@ Notes
 * The easier route is the web flasher at https://fpvgate.xyz, which does all
   of this from a browser.
 * After flashing, the gate is reachable over USB-C at http://192.168.7.1 as
-  well as over WiFi. USB networking works on Windows and Linux; macOS is not
-  supported, because Apple removed RNDIS.
+  well as over WiFi. USB networking works on macOS, Windows and Linux.
 """
 
 
@@ -236,7 +235,7 @@ def main():
         for environment, size, description in boards:
             handle.write(f"  - {description}\n")
         handle.write("\nUSB networking (http://192.168.7.1 over USB-C) is available on all of\n"
-                     "these. Windows and Linux only; macOS does not support RNDIS.\n")
+                     "these, on macOS, Windows and Linux.\n")
 
     # Cover every delivered layout and its instructions, not just one copy.
     checksums = []
